@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest, type TestConvex } from "convex-test"
-import { describe, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import schema from "@/convex/schema"
@@ -16,6 +16,17 @@ import type { WcaCompetitionObservation } from "@/convex/plugins/wca/validators"
 
 const WCA_ID = "SpringOpen2026"
 const NOW = Date.UTC(2026, 5, 15)
+
+// The observations below describe a competition in December 2026, so pin the
+// clock before it: on a real clock the competition would read as already held.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(NOW)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 function observation(
   overrides: Partial<WcaCompetitionObservation> = {}

@@ -318,6 +318,14 @@ function makeProxyPortalCtx(input: {
             }),
           }
         }
+        if (table === "tasks") {
+          // The competition has no Sponsorship task to keep in step.
+          return {
+            withIndex: () => ({
+              first: async () => null,
+            }),
+          }
+        }
         if (table === "sponsorshipEmailDispatches") {
           return {
             withIndex: (

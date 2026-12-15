@@ -31,7 +31,10 @@ import {
   syncAuctionActiveReminders,
 } from "./reminders"
 import { isExpectedPendingSchedule } from "./scheduledFunctions"
-import { syncSponsorshipTaskDueDate } from "./sponsorshipTask"
+import {
+  restoreSponsorshipTaskDueDate,
+  syncSponsorshipTaskDueDate,
+} from "./sponsorshipTask"
 
 function buildReadinessSnapshot(
   competition: Doc<"competitions">
@@ -359,6 +362,7 @@ export const start = mutation({
       const refreshed = await ctx.db.get("sponsorshipAuctions", auction._id)
       if (refreshed) {
         await sendAuctionScheduledEmails(ctx, refreshed)
+        await syncSponsorshipTaskDueDate(ctx, refreshed)
         await scheduleAuctionActivation(ctx, refreshed)
       }
     }
@@ -390,6 +394,18 @@ export const close = mutation({
     await cancelScheduledIfPending(ctx, auction.activationScheduledFunctionId)
     await cancelScheduledIfPending(ctx, auction.closureScheduledFunctionId)
     await closeAuctionInternal(ctx, auction)
+    if (auction.state === "active") {
+      // Closed early: follow-up work is due the day after bidding actually
+      // stopped, not the day after the planned end.
+      await syncSponsorshipTaskDueDate(
+        ctx,
+        auction,
+        Math.min(Date.now(), auction.endsAt)
+      )
+    } else if (auction.state !== "closed") {
+      // Closed before bidding opened: the auction never happened.
+      await restoreSponsorshipTaskDueDate(ctx, auction)
+    }
     await scheduleCompetitionSnapshotRefresh(ctx, auction._id)
     return null
   },

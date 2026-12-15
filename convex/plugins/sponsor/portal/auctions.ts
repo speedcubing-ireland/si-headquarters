@@ -17,6 +17,7 @@ import { competitionSponsorPropertyStatus } from "@/convex/plugins/sponsor/lib/v
 import { sendEbayAuctionOutbidEmail } from "../admin/auctions/emails"
 import { scheduleAuctionClosure } from "../admin/auctions/lifecycle"
 import { syncAuctionActiveReminders } from "../admin/auctions/reminders"
+import { syncSponsorshipTaskDueDate } from "../admin/auctions/sponsorshipTask"
 import {
   isBidHistoryVisibleToSponsor,
   isSponsorVisibleAuctionState,
@@ -56,6 +57,7 @@ async function rescheduleClosureWhenExtended(
   await Promise.all([
     scheduleAuctionClosure(ctx, updatedAuction),
     syncAuctionActiveReminders(ctx, updatedAuction),
+    syncSponsorshipTaskDueDate(ctx, updatedAuction),
   ])
 }
 
