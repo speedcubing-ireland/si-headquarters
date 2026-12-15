@@ -251,11 +251,16 @@ export function WorkingOnATask() {
       />
       {isFeatureEnabled("sponsors") ? (
         <Note>
-          When a sponsorship auction opens for a competition, the{" "}
-          <Ui>Sponsorship</Ui> task's due date is moved to the day after the
-          auction ends, replacing any date already set. Closing the auction does
-          not change the task — mark the steps done yourself once the sponsor is
-          confirmed.
+          As soon as a sponsorship auction is scheduled for a competition, the{" "}
+          <Ui>Sponsorship</Ui> task's due date is moved to the day after bidding
+          ends, so the task is not flagged as overdue while it waits for bidding
+          to open. The date follows the auction: it moves when the end time is
+          edited or a late bid extends bidding, and closing an auction early
+          makes it the day after the close. Removing or closing an auction
+          before bidding opens puts back the due date the task had before. If
+          you change the due date by hand, it is left alone from then on.
+          Closing the auction does not change the task's status — mark the steps
+          done yourself once the sponsor is confirmed.
         </Note>
       ) : null}
       <p>

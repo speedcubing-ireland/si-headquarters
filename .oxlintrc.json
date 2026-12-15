@@ -286,7 +286,12 @@
       "plugins": ["react"]
     },
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.behavior.test.ts"],
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.behavior.test.ts",
+        "**/*.testSupport.ts"
+      ],
       "rules": {
         "typescript/consistent-type-assertions": "off",
         "typescript/no-restricted-types": "off",

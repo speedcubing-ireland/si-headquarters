@@ -57,6 +57,17 @@ export const sponsorTables = {
     settlementAmountCents: v.optional(v.number()),
     competitionSnapshot: v.optional(competitionSnapshot),
     readinessSnapshotJson: v.optional(v.string()),
+    // Set the first time this auction moves its competition's Sponsorship
+    // task due date, so the move can follow the auction and be undone if it
+    // never opens. See admin/auctions/sponsorshipTask.ts.
+    sponsorshipTaskDueDate: v.optional(
+      v.object({
+        // The task's due date before this auction first moved it.
+        previous: v.union(v.string(), v.null()),
+        // The due date this auction last set on the task.
+        applied: v.string(),
+      })
+    ),
     createdById: v.id("users"),
     updatedById: v.id("users"),
     updatedAt: v.number(),

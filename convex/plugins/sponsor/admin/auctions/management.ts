@@ -42,6 +42,10 @@ import {
   scheduleCompetitionSnapshotRefresh,
 } from "./competitionSnapshot"
 import { scheduleAuctionActivation } from "./lifecycle"
+import {
+  restoreSponsorshipTaskDueDate,
+  syncSponsorshipTaskDueDate,
+} from "./sponsorshipTask"
 import { buildCompetitionSponsorStatusByCompetition } from "@/convex/plugins/sponsor/lib/competitionSponsorStatus"
 import { getCompetitionSponsorOverridesByCompetitionId } from "@/convex/plugins/sponsor/lib/competitionSponsorOverrides"
 import {
@@ -285,6 +289,7 @@ export const removeBeforeOpen = mutation({
     const budget = createDeletionBudget()
     const plan = await prepareAuctionDeletion(ctx, auction, budget)
     await requireDeletionHeadroom(ctx, budget)
+    await restoreSponsorshipTaskDueDate(ctx, auction)
     await executeAuctionDeletion(ctx, plan)
     return null
   },
@@ -412,8 +417,13 @@ export const update = mutation({
     await scheduleCompetitionSnapshotRefresh(ctx, auction._id)
 
     const updated = await ctx.db.get("sponsorshipAuctions", auction._id)
-    if (updated?.state === "scheduled" && args.startsAt !== undefined) {
-      await scheduleAuctionActivation(ctx, updated)
+    if (updated?.state === "scheduled") {
+      if (args.startsAt !== undefined) {
+        await scheduleAuctionActivation(ctx, updated)
+      }
+      if (args.endsAt !== undefined) {
+        await syncSponsorshipTaskDueDate(ctx, updated)
+      }
     }
 
     return null
