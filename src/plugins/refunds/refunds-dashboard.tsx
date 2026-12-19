@@ -42,77 +42,74 @@ export function RefundsDashboard() {
   const [activeTab, setActiveTab] = useState<string>("refunds")
 
   return (
-    <Page.Shell
-      title="Refunds"
-      header={
-        <Page.Header>
-          <Page.Title>Refunds</Page.Title>
-          <Page.Actions>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setActiveTab("volunteers")
-              }}
-            >
-              <Users className="size-4" />
-              {stats.totalVolunteers} volunteers
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void refresh()}
-              disabled={isLoading || isRefreshing}
-            >
-              {isRefreshing ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <RefreshCw className="size-4" />
-              )}
-              Refresh
-            </Button>
-          </Page.Actions>
-        </Page.Header>
-      }
-      contentClassName={PAGE_CONTENT_PADDING}
-    >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-        <StatsRow
-          periodStartDate={analysis?.periodStartDate}
-          periodEndDate={analysis?.periodEndDate}
-          stats={stats}
-          isLoading={isLoading}
-        />
+    <Page.Root>
+      <Page.Header>
+        <Page.Title>Refunds</Page.Title>
+        <Page.Actions>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setActiveTab("volunteers")
+            }}
+          >
+            <Users className="size-4" />
+            {stats.totalVolunteers} volunteers
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void refresh()}
+            disabled={isLoading || isRefreshing}
+          >
+            {isRefreshing ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
+            Refresh
+          </Button>
+        </Page.Actions>
+      </Page.Header>
+      <Page.Content className={PAGE_CONTENT_PADDING}>
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+          <StatsRow
+            periodStartDate={analysis?.periodStartDate}
+            periodEndDate={analysis?.periodEndDate}
+            stats={stats}
+            isLoading={isLoading}
+          />
 
-        <Tabs
-          value={activeTab}
-          onValueChange={setActiveTab}
-          className="flex flex-1 flex-col"
-        >
-          <TabsList className="grid w-full max-w-md grid-cols-2">
-            <TabsTrigger value="refunds">Refunds</TabsTrigger>
-            <TabsTrigger value="volunteers">Volunteers</TabsTrigger>
-          </TabsList>
+          <Tabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            className="flex flex-1 flex-col"
+          >
+            <TabsList className="grid w-full max-w-md grid-cols-2">
+              <TabsTrigger value="refunds">Refunds</TabsTrigger>
+              <TabsTrigger value="volunteers">Volunteers</TabsTrigger>
+            </TabsList>
 
-          <TabsContent value="refunds" className="mt-4">
-            <CompetitionList
-              analysis={analysis}
-              isLoading={isLoading}
-              error={error}
-            />
-          </TabsContent>
+            <TabsContent value="refunds" className="mt-4">
+              <CompetitionList
+                analysis={analysis}
+                isLoading={isLoading}
+                error={error}
+              />
+            </TabsContent>
 
-          <TabsContent value="volunteers" className="mt-4">
-            <VolunteersTab
-              volunteers={volunteers}
-              isLoading={volunteersLoading}
-              onRefresh={() => {
-                void refresh()
-              }}
-            />
-          </TabsContent>
-        </Tabs>
-      </div>
-    </Page.Shell>
+            <TabsContent value="volunteers" className="mt-4">
+              <VolunteersTab
+                volunteers={volunteers}
+                isLoading={volunteersLoading}
+                onRefresh={() => {
+                  void refresh()
+                }}
+              />
+            </TabsContent>
+          </Tabs>
+        </div>
+      </Page.Content>
+    </Page.Root>
   )
 }

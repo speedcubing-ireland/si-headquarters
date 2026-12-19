@@ -46,41 +46,44 @@ export function Task({ taskId }: { taskId: Id<"tasks"> }) {
     )
 
   return (
-    <Page.Shell header={header} contentClassName={PAGE_CONTENT_PADDING_SCROLL}>
-      <Page.EntityState
-        value={root}
-        loadingMessage="Loading task…"
-        emptyMessage="Task not found."
-      >
-        {(root) => (
-          <div className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-6 @sm/main:grid-cols-2">
-            <TaskPendingReminders taskId={taskId} />
-            <TaskDetailsCard taskId={taskId} taskDetails={taskDetails} />
-            <TaskIntegrationsSection taskId={taskId} />
-            <TaskPropertiesCard taskId={taskId} properties={properties} />
-            <TaskBlockersCard taskId={taskId} />
-            <TaskReviewCard taskId={taskId} />
-            {root.kind === "flow" ? (
-              <FlowView taskId={taskId} />
-            ) : (
-              <SubtaskView owner={{ type: "tasks", id: taskId }} />
-            )}
-            <CommentsCardContainer target={{ type: "tasks", id: taskId }} />
-            {root.canDelete ? (
-              <DeleteObjectBar
-                objectLabel="task"
-                description="This permanently removes the task and everything nested beneath it."
-                confirmationDescription="All subtasks, comments, reminders, reviews, blockers, and integrations belonging to it will also be deleted."
-                onDelete={async () => {
-                  await deleteTask({ id: taskId })
-                  toast.success("Task deleted")
-                  await navigate({ to: "/tasks" })
-                }}
-              />
-            ) : null}
-          </div>
-        )}
-      </Page.EntityState>
-    </Page.Shell>
+    <Page.Root>
+      <Page.Header>{header}</Page.Header>
+      <Page.Content className={PAGE_CONTENT_PADDING_SCROLL}>
+        <Page.EntityState
+          value={root}
+          loadingMessage="Loading task…"
+          emptyMessage="Task not found."
+        >
+          {(root) => (
+            <div className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-6 @sm/main:grid-cols-2">
+              <TaskPendingReminders taskId={taskId} />
+              <TaskDetailsCard taskId={taskId} taskDetails={taskDetails} />
+              <TaskIntegrationsSection taskId={taskId} />
+              <TaskPropertiesCard taskId={taskId} properties={properties} />
+              <TaskBlockersCard taskId={taskId} />
+              <TaskReviewCard taskId={taskId} />
+              {root.kind === "flow" ? (
+                <FlowView taskId={taskId} />
+              ) : (
+                <SubtaskView owner={{ type: "tasks", id: taskId }} />
+              )}
+              <CommentsCardContainer target={{ type: "tasks", id: taskId }} />
+              {root.canDelete ? (
+                <DeleteObjectBar
+                  objectLabel="task"
+                  description="This permanently removes the task and everything nested beneath it."
+                  confirmationDescription="All subtasks, comments, reminders, reviews, blockers, and integrations belonging to it will also be deleted."
+                  onDelete={async () => {
+                    await deleteTask({ id: taskId })
+                    toast.success("Task deleted")
+                    await navigate({ to: "/tasks" })
+                  }}
+                />
+              ) : null}
+            </div>
+          )}
+        </Page.EntityState>
+      </Page.Content>
+    </Page.Root>
   )
 }

@@ -94,18 +94,18 @@ function PageRoot({ children }: { children: ReactNode }) {
 
 function PageShell({
   title,
-  header,
   children,
   contentClassName,
 }: {
-  title?: string
-  header?: ReactNode
+  title: string
   children: ReactNode
   contentClassName?: string
 }) {
   return (
     <PageRoot>
-      <PageHeader>{header ?? <PageTitle>{title}</PageTitle>}</PageHeader>
+      <PageHeader>
+        <PageTitle>{title}</PageTitle>
+      </PageHeader>
       <PageContent className={contentClassName}>{children}</PageContent>
     </PageRoot>
   )

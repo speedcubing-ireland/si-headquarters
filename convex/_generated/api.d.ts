@@ -257,6 +257,7 @@ import type * as plugins_wca_competitionOptions from "../plugins/wca/competition
 import type * as plugins_wca_competitionStatus from "../plugins/wca/competitionStatus.js";
 import type * as plugins_wca_definition from "../plugins/wca/definition.js";
 import type * as plugins_wca_eventLabels from "../plugins/wca/eventLabels.js";
+import type * as plugins_wca_linkIssues from "../plugins/wca/linkIssues.js";
 import type * as plugins_wca_managedCompetitions from "../plugins/wca/managedCompetitions.js";
 import type * as plugins_wca_oauth from "../plugins/wca/oauth.js";
 import type * as plugins_wca_openapiClient_client_index from "../plugins/wca/openapiClient/client/index.js";
@@ -624,6 +625,7 @@ declare const fullApi: ApiFromModules<{
   "plugins/wca/competitionStatus": typeof plugins_wca_competitionStatus;
   "plugins/wca/definition": typeof plugins_wca_definition;
   "plugins/wca/eventLabels": typeof plugins_wca_eventLabels;
+  "plugins/wca/linkIssues": typeof plugins_wca_linkIssues;
   "plugins/wca/managedCompetitions": typeof plugins_wca_managedCompetitions;
   "plugins/wca/oauth": typeof plugins_wca_oauth;
   "plugins/wca/openapiClient/client/index": typeof plugins_wca_openapiClient_client_index;
