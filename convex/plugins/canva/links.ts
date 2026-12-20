@@ -79,6 +79,7 @@ export const refreshThumbnail = action({
   args: {
     id: v.id("taskIntegrations"),
     pageNumber: v.optional(v.number()),
+    pageId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({
@@ -107,16 +108,24 @@ export const refreshThumbnail = action({
     }
 
     const accessToken = await resolveValidServiceToken(ctx, "canva")
+    const page =
+      args.pageNumber === undefined
+        ? null
+        : await fetchCanvaDesignPage(
+            accessToken,
+            design.designId,
+            args.pageNumber
+          )
+    if (args.pageId !== undefined && page?.id !== args.pageId)
+      return {
+        success: false,
+        message:
+          "The saved page changed. Review the design in certificate details.",
+      }
     const thumbnailUrl =
-      args.pageNumber !== undefined
-        ? (
-            await fetchCanvaDesignPage(
-              accessToken,
-              design.designId,
-              args.pageNumber
-            )
-          )?.thumbnailUrl
-        : await fetchCanvaThumbnailUrl(accessToken, design.designId)
+      args.pageNumber === undefined
+        ? await fetchCanvaThumbnailUrl(accessToken, design.designId)
+        : page?.thumbnailUrl
     if (thumbnailUrl == null) {
       return {
         success: false,

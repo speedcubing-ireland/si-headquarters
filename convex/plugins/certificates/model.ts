@@ -206,7 +206,11 @@ export async function readCertificate(
       pdfPageId: record?.data.pdfPageId ?? null,
       batch:
         activeBatch && !otherProject
-          ? { id: activeBatch._id, name: activeBatch.name }
+          ? {
+              id: activeBatch._id,
+              name: activeBatch.name,
+              dueDate: activeBatch.dueDate,
+            }
           : null,
       otherProject,
       orderRecorded,

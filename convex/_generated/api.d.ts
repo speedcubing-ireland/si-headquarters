@@ -371,6 +371,7 @@ import type * as wcaLogin_queries from "../wcaLogin/queries.js";
 import type * as wcaLogin_wcaLogin from "../wcaLogin/wcaLogin.js";
 import type * as wcaLogin_wcaLoginPaths from "../wcaLogin/wcaLoginPaths.js";
 import type * as workbenches_mutations from "../workbenches/mutations.js";
+import type * as workbenches_taskStatus from "../workbenches/taskStatus.js";
 import type * as workbenches_validators from "../workbenches/validators.js";
 
 import type {
@@ -743,6 +744,7 @@ declare const fullApi: ApiFromModules<{
   "wcaLogin/wcaLogin": typeof wcaLogin_wcaLogin;
   "wcaLogin/wcaLoginPaths": typeof wcaLogin_wcaLoginPaths;
   "workbenches/mutations": typeof workbenches_mutations;
+  "workbenches/taskStatus": typeof workbenches_taskStatus;
   "workbenches/validators": typeof workbenches_validators;
 }>;
 

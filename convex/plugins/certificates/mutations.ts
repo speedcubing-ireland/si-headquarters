@@ -88,11 +88,31 @@ async function loadSelection(
   return { rows, actor: principal.userId, project }
 }
 
+type CertificateRecord = Omit<Doc<"taskWorkbenchData">, "_id" | "_creationTime">
+type SelectedCertificate = Awaited<
+  ReturnType<typeof loadSelection>
+>["rows"][number]
+
 async function saveData(
   ctx: MutationCtx,
-  recordId: Id<"taskWorkbenchData"> | null,
-  value: Omit<Doc<"taskWorkbenchData">, "_id" | "_creationTime">
+  row: SelectedCertificate,
+  changes: Partial<CertificateRecord["data"]>,
+  plan?: Pick<
+    CertificateRecord,
+    "batchTaskId" | "batchProjectId" | "batchAttachmentId"
+  >
 ) {
+  const { record, recordId } = row
+  const value: CertificateRecord = {
+    taskId: row.orderId,
+    competitionId: row.competitionId,
+    batchTaskId: record?.batchTaskId ?? null,
+    batchProjectId: record?.batchProjectId ?? null,
+    batchAttachmentId: record?.batchAttachmentId,
+    batchReleased: plan ? undefined : record?.batchReleased,
+    ...plan,
+    data: { kind: "certificates", purchase: null, ...record?.data, ...changes },
+  }
   if (recordId) await ctx.db.replace("taskWorkbenchData", recordId, value)
   else await ctx.db.insert("taskWorkbenchData", value)
 }
@@ -153,7 +173,7 @@ export const planBatch = mutation({
       {
         name: taskName,
         description:
-          "Use Open print batch to see the linked competitions and record the order after placing it with the supplier.",
+          "Check the approved artwork, download the print PDFs and place the order with the supplier. Record the supplier and order reference in the linked print batch.",
         kind: "standard",
         parent,
         root: phase.owner,
@@ -169,20 +189,16 @@ export const planBatch = mutation({
     )
     await Promise.all(
       rows.map((row) =>
-        saveData(ctx, row.recordId, {
-          taskId: row.orderId,
-          competitionId: row.competitionId,
-          batchTaskId,
-          batchProjectId: projectId,
-          batchAttachmentId: project.workbenchAttachmentIds?.certificates,
-          data: {
-            kind: "certificates",
-            pdfPage: row.record?.data.pdfPage,
-            pdfPageId: row.record?.data.pdfPageId,
-            purchase: row.record?.data.purchase ?? null,
-            previousPurchase: row.record?.data.previousPurchase,
-          },
-        })
+        saveData(
+          ctx,
+          row,
+          {},
+          {
+            batchTaskId,
+            batchProjectId: projectId,
+            batchAttachmentId: project.workbenchAttachmentIds?.certificates,
+          }
+        )
       )
     )
     return batchTaskId
@@ -254,10 +270,7 @@ export const recordOrder = mutation({
     { projectId, items, supplier, reference, batchTaskId }
   ) => {
     const { rows, actor } = await loadSelection(ctx, projectId, items)
-    if (
-      batchTaskId !== undefined &&
-      !rows.every((row) => row.batch?.id === batchTaskId)
-    ) {
+    if (!rows.every((row) => row.batch?.id === batchTaskId)) {
       conflict(
         "The print batch has changed. Check its current members before recording."
       )
@@ -274,33 +287,14 @@ export const recordOrder = mutation({
       groupId: crypto.randomUUID(),
       recorded: { by: actor, at: Date.now() },
     }
-    const batches = new Set<Id<"tasks">>()
     for (const row of rows) {
       await complete(ctx, row.orderId, actor)
-      if (row.batch) batches.add(row.batch.id)
-      await saveData(ctx, row.recordId, {
-        taskId: row.orderId,
-        competitionId: row.competitionId,
-        batchTaskId: row.record?.batchTaskId ?? null,
-        batchProjectId: row.record?.batchProjectId ?? null,
-        batchAttachmentId: row.record?.batchAttachmentId,
-        batchReleased: row.record?.batchReleased,
-        data: {
-          kind: "certificates",
-          pdfPage: row.record?.data.pdfPage,
-          pdfPageId: row.record?.data.pdfPageId,
-          purchase,
-          previousPurchase: row.record?.data.previousPurchase,
-        },
-      })
+      await saveData(ctx, row, { purchase })
     }
-    const openBatchTaskIds = []
-    for (const id of batches) {
-      if ((await finishBatch(ctx, id, actor)) === "blocked") {
-        openBatchTaskIds.push(id)
-      }
-    }
-    return { openBatchTaskIds }
+    const blocked =
+      batchTaskId !== undefined &&
+      (await finishBatch(ctx, batchTaskId, actor)) === "blocked"
+    return { openBatchTaskIds: blocked ? [batchTaskId] : [] }
   },
 })
 
@@ -320,21 +314,7 @@ export const setPdfPage = mutation({
       conflict("The Canva page ID is invalid.")
     const { rows } = await loadSelection(ctx, projectId, [item])
     const row = rows[0]
-    await saveData(ctx, row.recordId, {
-      taskId: row.orderId,
-      competitionId: row.competitionId,
-      batchTaskId: row.record?.batchTaskId ?? null,
-      batchProjectId: row.record?.batchProjectId ?? null,
-      batchAttachmentId: row.record?.batchAttachmentId,
-      batchReleased: row.record?.batchReleased,
-      data: {
-        kind: "certificates",
-        pdfPage: pageNumber,
-        pdfPageId: pageId,
-        purchase: row.record?.data.purchase ?? null,
-        previousPurchase: row.record?.data.previousPurchase,
-      },
-    })
+    await saveData(ctx, row, { pdfPage: pageNumber, pdfPageId: pageId })
     return null
   },
 })

@@ -1,25 +1,22 @@
+import { PropertyButton as TaskDateSelector } from "@/components/data-selectors/task-date-selector"
 import { Link } from "@tanstack/react-router"
-import { useAction, useMutation } from "convex/react"
+import { useMutation } from "convex/react"
 import {
   AlertCircleIcon,
   ArrowUpRightIcon,
   CalendarIcon,
   CheckIcon,
-  ExternalLinkIcon,
-  FileDownIcon,
   LayersIcon,
   Link2Icon,
   PackageCheckIcon,
   PlayIcon,
   SparklesIcon,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Field, FieldLabel } from "@/components/ui/field"
 import {
   Item,
   ItemActions,
@@ -32,27 +29,13 @@ import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
 import { formatDate, formatDateTime } from "@/lib/format/dates"
-import {
-  approvalLabel,
-  orderLabel,
-  statusSummary,
-  target,
-  type BatchAction,
-  type CompleteRow,
-} from "./board"
-import { CertificatePreviewFrame } from "./preview-frame"
-
-interface DesignPage {
-  id: string | null
-  pageNumber: number
-  thumbnailUrl: string | null
-}
+import { approvalLabel, type BatchAction, type CompleteRow } from "./board"
+import { CertificateArtwork } from "./artwork"
 
 interface Props {
   projectId: Id<"projects">
   row: CompleteRow
   editable: boolean
-  focusDate?: boolean
   onAction: (action: BatchAction) => void
   onExportPdf: () => void
   onLinkDesign: () => void
@@ -64,7 +47,6 @@ export function CertificateDetails({
   projectId,
   row,
   editable,
-  focusDate = false,
   onAction,
   onExportPdf,
   onLinkDesign,
@@ -78,97 +60,9 @@ export function CertificateDetails({
     api.integrations.taskIntegrations.mutations.confirmManualStep
   )
   const setDueDate = useMutation(api.tasks.mutations.setTaskDueDate)
-  const setPdfPage = useMutation(api.plugins.certificates.mutations.setPdfPage)
-  const getPages = useAction(api.plugins.canva.exports.getDesignPages)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [draftDate, setDraftDate] = useState<string>()
-  const [designPages, setDesignPages] = useState<{
-    designId: string
-    pages: DesignPage[]
-  }>()
-  const [pageDraft, setPageDraft] = useState<{
-    savedPage: number
-    designId: string | null | undefined
-    value: string
-  }>()
-  const [pageSaving, setPageSaving] = useState(false)
-  const [pageError, setPageError] = useState<string | null>(null)
-  const due = draftDate ?? d.dueDate ?? ""
-  const dateDirty = due !== (d.dueDate ?? "")
   const canva = d.canva
-  const canvaId = canva?.id
-  const designId = canva?.designId
-  const pages =
-    designPages && designPages.designId === designId ? designPages.pages : []
-  const pageValue =
-    pageDraft &&
-    pageDraft.designId === designId &&
-    pageDraft.savedPage === d.pdfPage
-      ? pageDraft.value
-      : String(d.pdfPage)
-  const selectedPage = Number(pageValue)
-  const selectedPageId =
-    pages.find((page) => page.pageNumber === selectedPage)?.id ?? null
-  const pageChanged =
-    d.pdfPageId !== null &&
-    pages.length > 0 &&
-    selectedPage === d.pdfPage &&
-    selectedPageId !== d.pdfPageId
-  const pageDirty = selectedPage !== d.pdfPage || pageChanged
-  const pageValid =
-    Number.isInteger(selectedPage) &&
-    selectedPage >= 1 &&
-    selectedPage <= 200 &&
-    (pages.length === 0 ||
-      pages.some((page) => page.pageNumber === selectedPage))
-  const previewPage = pageValid && pages.length > 0 ? selectedPage : d.pdfPage
-  const previewThumbnail =
-    pages.find((page) => page.pageNumber === previewPage)?.thumbnailUrl ?? null
-  const previewLoading =
-    editable && designId != null && designPages?.designId !== designId
-
-  useEffect(() => {
-    if (!editable || canvaId === undefined || designId == null) return
-    let active = true
-    void getPages({ id: canvaId })
-      .then((result) => {
-        if (active)
-          setDesignPages({
-            designId,
-            pages: result.success ? result.pages : [],
-          })
-      })
-      .catch(() => {
-        if (active) setDesignPages({ designId, pages: [] })
-      })
-    return () => {
-      active = false
-    }
-  }, [canvaId, designId, editable, getPages])
-
-  function changePdfPage(value: string) {
-    setPageError(null)
-    setPageDraft({ savedPage: d.pdfPage, designId, value })
-  }
-
-  async function savePdfPage() {
-    if (!editable || !pageValid || !pageDirty || pageSaving) return
-    setPageSaving(true)
-    setPageError(null)
-    try {
-      await setPdfPage({
-        projectId,
-        item: target(row),
-        pageNumber: selectedPage,
-        pageId: selectedPageId ?? undefined,
-      })
-    } catch (caught) {
-      setPageError(unknownErrorMessage(caught, { includeConvexError: true }))
-    } finally {
-      setPageSaving(false)
-    }
-  }
 
   function save(operation: () => Promise<null> | Promise<void>) {
     async function apply() {
@@ -199,12 +93,9 @@ export function CertificateDetails({
     >
       <ResponsiveModal.Content desktopClassName="sm:max-w-3xl">
         <ResponsiveModal.Header className="gap-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <ResponsiveModal.Title className="leading-tight wrap-anywhere">
-              {row.name}
-            </ResponsiveModal.Title>
-            <Badge variant="outline">{statusSummary(d).label}</Badge>
-          </div>
+          <ResponsiveModal.Title className="leading-tight wrap-anywhere">
+            {row.name}
+          </ResponsiveModal.Title>
           <ResponsiveModal.Description className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span className="inline-flex items-center gap-1 tabular-nums">
               <CalendarIcon className="size-3" />
@@ -236,142 +127,22 @@ export function CertificateDetails({
         </ResponsiveModal.Header>
 
         <ResponsiveModal.Body className="p-0">
-          <div className="grid md:grid-cols-[1.08fr_1fr] md:divide-x">
-            {/* Left column: Visual preview & artwork actions */}
-            <div className="flex flex-col gap-4 p-4 sm:p-5">
-              <CertificatePreviewFrame
-                name={row.name}
-                details={d}
-                pageNumber={previewPage}
-                overrideThumbnailUrl={previewThumbnail}
-                loading={previewLoading}
-              />
-
-              {canva?.url != null ? (
-                <div className="grid gap-3">
-                  {editable ? (
-                    <Field>
-                      <FieldLabel htmlFor="certificate-pdf-page">
-                        PDF page
-                      </FieldLabel>
-                      <div className="flex items-center gap-2">
-                        {pages.length > 0 ? (
-                          <NativeSelect
-                            id="certificate-pdf-page"
-                            value={pageValue}
-                            disabled={pageSaving}
-                            onChange={(event) => {
-                              changePdfPage(event.target.value)
-                            }}
-                          >
-                            {!pageValid ? (
-                              <NativeSelectOption value={pageValue} disabled>
-                                Page {pageValue} (unavailable)
-                              </NativeSelectOption>
-                            ) : null}
-                            {pages.map(({ pageNumber }) => (
-                              <NativeSelectOption
-                                key={pageNumber}
-                                value={pageNumber}
-                              >
-                                Page {pageNumber}
-                              </NativeSelectOption>
-                            ))}
-                          </NativeSelect>
-                        ) : (
-                          <Input
-                            id="certificate-pdf-page"
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            max={200}
-                            value={pageValue}
-                            disabled={pageSaving}
-                            onChange={(event) => {
-                              changePdfPage(event.target.value)
-                            }}
-                            className="w-24"
-                          />
-                        )}
-                        {pageDirty ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={!pageValid || pageSaving}
-                            onClick={() => {
-                              void savePdfPage()
-                            }}
-                          >
-                            {pageSaving ? "Saving…" : "Save page"}
-                          </Button>
-                        ) : null}
-                      </div>
-                      {!pageValid ? (
-                        <FieldError>
-                          Choose a page available in this design.
-                        </FieldError>
-                      ) : pageChanged ? (
-                        <FieldError>
-                          This page changed in Canva. Review the preview before
-                          saving.
-                        </FieldError>
-                      ) : null}
-                      {pageError !== null ? (
-                        <FieldError>{pageError}</FieldError>
-                      ) : null}
-                    </Field>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      PDF page {d.pdfPage}
-                    </p>
-                  )}
-
-                  <div className="flex flex-wrap gap-2">
-                    {editable ? (
-                      <Button
-                        size="sm"
-                        disabled={pageDirty || pageSaving || !pageValid}
-                        onClick={onExportPdf}
-                      >
-                        <FileDownIcon />
-                        Download PDF
-                      </Button>
-                    ) : null}
-                    <Button variant="outline" size="sm" asChild>
-                      <a href={canva.url} target="_blank" rel="noreferrer">
-                        Open in Canva
-                        <ExternalLinkIcon />
-                      </a>
-                    </Button>
-                  </div>
-                </div>
-              ) : editable && (d.canGenerate || d.canLinkExisting) ? (
-                <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-                  {d.canGenerate ? (
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        onAction("generate")
-                      }}
-                    >
-                      <SparklesIcon />
-                      {canva?.status === "error"
-                        ? "Retry Canva"
-                        : "Generate in Canva"}
-                    </Button>
-                  ) : null}
-                  {d.canLinkExisting ? (
-                    <Button variant="outline" size="sm" onClick={onLinkDesign}>
-                      <Link2Icon />
-                      Link existing
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-
-            {/* Right column: 3-step operational workflow */}
+          <div
+            className={
+              canva?.url != null ? "grid md:grid-cols-2 md:divide-x" : undefined
+            }
+          >
+            {canva?.url != null ? (
+              <div className="flex flex-col gap-4 p-4 sm:p-5">
+                <CertificateArtwork
+                  key={canva.designId}
+                  projectId={projectId}
+                  row={row}
+                  editable={editable}
+                  onExportPdf={onExportPdf}
+                />
+              </div>
+            ) : null}
             <fieldset
               disabled={pending}
               className="grid min-w-0 content-start divide-y border-t disabled:opacity-70 md:border-t-0"
@@ -380,23 +151,50 @@ export function CertificateDetails({
                 <Link
                   to="/tasks/$id"
                   params={{ id: d.designId }}
-                  className="group/link inline-flex w-fit items-center gap-1 text-sm font-semibold hover:underline"
+                  className="inline-flex w-fit items-center gap-1 text-sm font-semibold hover:underline"
                 >
                   1. Design
-                  <ArrowUpRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5" />
+                  <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
                 </Link>
+                {editable && (d.canGenerate || d.canLinkExisting) ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {d.canGenerate ? (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          onAction("generate")
+                        }}
+                      >
+                        <SparklesIcon />
+                        {canva?.status === "error"
+                          ? "Retry creating blank"
+                          : "Create certificate blank"}
+                      </Button>
+                    ) : null}
+                    {d.canLinkExisting ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={onLinkDesign}
+                      >
+                        <Link2Icon />
+                        Link existing
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {canva?.status === "error" ? (
                   <Alert variant="destructive">
                     <AlertCircleIcon />
                     <AlertDescription>
                       {canva.message ??
-                        "Canva generation failed. Check Canva before retrying."}
+                        "Canva couldn’t create the certificate blank."}
                     </AlertDescription>
                   </Alert>
                 ) : null}
                 {canva?.status === "running" ? (
                   <p role="status" className="text-xs text-muted-foreground">
-                    Creating the design in Canva…
+                    Creating a certificate blank in Canva…
                   </p>
                 ) : null}
                 {canva?.status === "awaiting_manual_share" ? (
@@ -406,19 +204,11 @@ export function CertificateDetails({
                 ) : null}
                 {d.paused ? (
                   <p className="text-xs text-muted-foreground">
-                    Flow is currently in backlog. Start it to move into active
-                    design work.
+                    Start design work to submit the certificate for approval.
                   </p>
                 ) : d.designStatus === "cancelled" ? (
                   <p className="text-xs text-muted-foreground">
                     Design cancelled.
-                  </p>
-                ) : canva?.url == null &&
-                  canva?.status !== "running" &&
-                  canva?.status !== "error" &&
-                  !submitted ? (
-                  <p className="text-xs text-muted-foreground">
-                    Generate a Canva draft or link an existing design to begin.
                   </p>
                 ) : null}
                 {editable ? (
@@ -451,7 +241,7 @@ export function CertificateDetails({
                         }}
                       >
                         <PlayIcon />
-                        Start certificate flow
+                        Start design work
                       </Button>
                     ) : null}
                     {!submitted &&
@@ -481,11 +271,7 @@ export function CertificateDetails({
                   <h3 className="text-sm font-semibold">2. Approval</h3>
                   <Badge variant="outline">{approvalText}</Badge>
                 </div>
-                {d.reviewers.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No reviewers required for this design.
-                  </p>
-                ) : (
+                {d.reviewers.length > 0 ? (
                   <ItemGroup className="gap-2">
                     {d.reviewers.map((r) => (
                       <Item key={r._id} variant="muted" size="xs">
@@ -526,7 +312,7 @@ export function CertificateDetails({
                       </Item>
                     ))}
                   </ItemGroup>
-                )}
+                ) : null}
               </section>
 
               <section className="grid gap-3 p-4 sm:p-5">
@@ -534,20 +320,15 @@ export function CertificateDetails({
                   <Link
                     to="/tasks/$id"
                     params={{ id: d.orderId }}
-                    className="group/link inline-flex w-fit items-center gap-1 text-sm font-semibold hover:underline"
+                    className="inline-flex w-fit items-center gap-1 text-sm font-semibold hover:underline"
                   >
                     3. Print order
-                    <ArrowUpRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5" />
+                    <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
                   </Link>
                   {d.batch ? (
                     <Button variant="ghost" size="xs" asChild>
-                      <Link
-                        to="/projects/$id"
-                        params={{ id: projectId }}
-                        search={{ workbenchTask: d.batch.id }}
-                        onClick={close}
-                      >
-                        Open print batch
+                      <Link to="/tasks/$id" params={{ id: d.batch.id }}>
+                        Batch task
                         <ArrowUpRightIcon />
                       </Link>
                     </Button>
@@ -558,7 +339,7 @@ export function CertificateDetails({
                   <Alert>
                     <PackageCheckIcon />
                     <AlertTitle>
-                      {orderLabel(d)}
+                      Order recorded
                       {d.purchase ? ` · ${d.purchase.supplier}` : ""}
                     </AlertTitle>
                     {d.purchase || companions.length > 0 ? (
@@ -578,7 +359,9 @@ export function CertificateDetails({
                 ) : d.orderStatus === "done" ? (
                   <Alert>
                     <AlertCircleIcon />
-                    <AlertDescription>{orderLabel(d)}</AlertDescription>
+                    <AlertDescription>
+                      Task complete, no order recorded
+                    </AlertDescription>
                   </Alert>
                 ) : d.orderStatus === "cancelled" ? (
                   <p className="text-xs text-muted-foreground">
@@ -587,61 +370,17 @@ export function CertificateDetails({
                 ) : (
                   <>
                     {editable ? (
-                      <Field>
-                        <div className="flex items-center justify-between gap-2">
-                          <FieldLabel
-                            htmlFor="cert-order-due"
-                            className="text-xs text-muted-foreground"
-                          >
-                            Order by
-                          </FieldLabel>
-                          {!dateDirty && d.dueDate !== null ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => {
-                                save(async () => {
-                                  await setDueDate({
-                                    id: d.orderId,
-                                    dueDate: null,
-                                  })
-                                  setDraftDate(undefined)
-                                })
-                              }}
-                            >
-                              Clear
-                            </Button>
-                          ) : null}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            id="cert-order-due"
-                            type="date"
-                            autoFocus={focusDate}
-                            value={due}
-                            onChange={(event) => {
-                              setDraftDate(event.target.value)
-                            }}
-                            className="h-8 flex-1 text-xs"
-                          />
-                          {dateDirty ? (
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                save(async () => {
-                                  await setDueDate({
-                                    id: d.orderId,
-                                    dueDate: due || null,
-                                  })
-                                  setDraftDate(undefined)
-                                })
-                              }}
-                            >
-                              Save
-                            </Button>
-                          ) : null}
-                        </div>
+                      <Field orientation="horizontal">
+                        <FieldLabel htmlFor="cert-order-due">
+                          Order by
+                        </FieldLabel>
+                        <TaskDateSelector
+                          id="cert-order-due"
+                          value={d.dueDate}
+                          onChange={(dueDate) => {
+                            save(() => setDueDate({ id: d.orderId, dueDate }))
+                          }}
+                        />
                       </Field>
                     ) : (
                       <p className="text-xs text-muted-foreground">
@@ -672,7 +411,7 @@ export function CertificateDetails({
                       </p>
                     ) : null}
 
-                    {editable && !d.batch && (d.canPlan || d.canOrder) ? (
+                    {editable && (d.canPlan || d.canOrder) ? (
                       <div className="flex flex-wrap gap-2 pt-0.5">
                         {d.canOrder ? (
                           <Button
@@ -682,7 +421,7 @@ export function CertificateDetails({
                             }}
                           >
                             <PackageCheckIcon />
-                            Record order
+                            {d.batch ? "Record this order" : "Record order"}
                           </Button>
                         ) : null}
                         {d.canPlan ? (

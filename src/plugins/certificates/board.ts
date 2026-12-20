@@ -1,7 +1,5 @@
 import type { FunctionReturnType } from "convex/server"
 import type { api } from "@/convex/_generated/api"
-import { addIsoDays } from "@/convex/competitions/dates"
-import { isValid, parseISO } from "date-fns"
 
 export type Row = FunctionReturnType<
   typeof api.plugins.certificates.queries.list
@@ -11,62 +9,22 @@ export type CompleteRow = Row & { details: Details }
 export type BatchAction = "generate" | "plan" | "order"
 export type SelectionAction = BatchAction | "pdf"
 
-export const filters = [
-  "All",
-  "Unordered",
-  "In review",
-  "Ready to order",
-  "Ordered",
-  "Attention",
-] as const
-export type Filter = (typeof filters)[number]
-
-export type StageTone = "done" | "active" | "idle" | "alert" | "muted"
-
-export interface StageState {
-  label: string
-  tone: StageTone
-}
-
-export function deadlineState(details: Details, today: string) {
-  const { orderStatus, dueDate } = details
-  if (orderStatus === "done" || orderStatus === "cancelled") return "closed"
-  if (dueDate === null || !isValid(parseISO(dueDate))) return "missing"
-  if (dueDate < today) return "overdue"
-  return dueDate <= addIsoDays(today, 7) ? "soon" : "later"
-}
-
-export function isUnordered(details: Row["details"]) {
-  return (
-    details === null ||
-    (!details.orderRecorded && details.orderStatus !== "cancelled")
-  )
-}
-
-export function matchesFilter(
-  details: Row["details"],
-  filter: Filter,
-  today: string
-) {
-  if (filter === "All") return true
-  if (filter === "Unordered") return isUnordered(details)
-  if (!details) return filter === "Attention"
-  const { orderStatus, orderRecorded, canva, designStatus } = details
-  switch (filter) {
-    case "Attention": {
-      const state = deadlineState(details, today)
-      return (
-        (orderStatus === "done" && !orderRecorded) ||
-        (state !== "closed" && (state !== "later" || canva?.status === "error"))
-      )
-    }
-    case "In review":
-      return designStatus === "awaiting-review"
-    case "Ready to order":
-      return details.canOrder
-    case "Ordered":
-      return orderRecorded
-  }
+export function certificateStatus(d: Row["details"]) {
+  if (!d) return "Setup incomplete"
+  if (d.orderRecorded) return "Ordered"
+  if (d.orderStatus === "done") return "Order unconfirmed"
+  if (d.orderStatus === "cancelled" || d.designStatus === "cancelled")
+    return "Cancelled"
+  if (d.otherProject) return "Batched elsewhere"
+  if (d.canOrder) return "Ready to order"
+  if (d.designStatus === "done") return "Approved"
+  if (d.designStatus === "awaiting-review") return "Awaiting review"
+  if (d.canva?.status === "error") return "Failed"
+  if (d.canva?.status === "running") return "Creating"
+  if (d.canva?.status === "awaiting_manual_share") return "Needs sharing"
+  if (d.canva?.url != null) return "Created"
+  if (d.designStatus === "in-progress") return "In progress"
+  return "Not started"
 }
 
 export function byStart(a: Row, b: Row) {
@@ -99,88 +57,6 @@ export function approvalLabel({ review, designStatus }: Details) {
     : "Not submitted"
 }
 
-export function designStage(d: Details): StageState {
-  if (d.designStatus === "cancelled")
-    return { label: "Cancelled", tone: "muted" }
-  if (d.designStatus === "done" || d.designStatus === "awaiting-review")
-    return { label: "Ready", tone: "done" }
-  if (d.canva?.status === "error") return { label: "Failed", tone: "alert" }
-  if (d.canva?.status === "running")
-    return { label: "Creating", tone: "active" }
-  if (d.canva?.status === "awaiting_manual_share")
-    return { label: "Share", tone: "active" }
-  if (d.canva?.url != null || d.designStatus === "in-progress")
-    return { label: "Draft", tone: "active" }
-  return { label: "To do", tone: "idle" }
-}
-
-export function approvalStage(d: Details): StageState {
-  const tone =
-    d.review.isOverridden || d.review.isApproved
-      ? "done"
-      : !d.review.hasReviews
-        ? "muted"
-        : d.designStatus === "awaiting-review"
-          ? "active"
-          : "idle"
-  return { label: approvalLabel(d), tone }
-}
-
-export function orderLabel(d: Details) {
-  if (d.orderRecorded) return "Order recorded"
-  if (d.orderStatus === "done") return "Task complete, no order recorded"
-  if (d.orderStatus === "cancelled") return "Cancelled"
-  if (d.otherProject) return "Planned in another project"
-  if (d.canOrder) return "Ready to order"
-  if (d.designStatus === "awaiting-review") return "Awaiting approval"
-  if (d.designStatus !== "done") return "Waiting for design"
-  return "Order task not ready"
-}
-
-export function orderStage(d: Details): StageState {
-  return {
-    label: orderLabel(d),
-    tone: d.orderRecorded
-      ? "done"
-      : d.orderStatus === "cancelled"
-        ? "muted"
-        : d.orderStatus === "done"
-          ? "alert"
-          : d.canOrder
-            ? "active"
-            : "idle",
-  }
-}
-
-export function statusSummary(details: Row["details"]): StageState {
-  if (!details) return { label: "Setup issue", tone: "alert" }
-  if (details.orderStatus === "done") return orderStage(details)
-  if (details.orderStatus === "cancelled")
-    return { label: "Cancelled", tone: "muted" }
-  if (details.canOrder) {
-    return details.batch
-      ? { label: "Planned · ready", tone: "active" }
-      : { label: "Ready to order", tone: "done" }
-  }
-  if (details.batch || details.otherProject)
-    return { label: "Planned", tone: "active" }
-  if (details.designStatus === "awaiting-review")
-    return { label: "In review", tone: "active" }
-  if (details.canva?.status === "error")
-    return { label: "Canva failed", tone: "alert" }
-  if (details.canva?.status === "running")
-    return { label: "Generating", tone: "active" }
-  if (details.canva?.status === "awaiting_manual_share")
-    return { label: "Share needed", tone: "active" }
-  if (details.canva?.url != null || details.designStatus === "in-progress")
-    return { label: "Draft", tone: "active" }
-  if (details.designStatus === "done")
-    return { label: "Design done", tone: "done" }
-  if (details.designStatus === "cancelled")
-    return { label: "Cancelled", tone: "muted" }
-  return { label: "Needs design", tone: "idle" }
-}
-
 export function hasSteps<T extends Row>(row: T): row is T & CompleteRow {
   return row.details !== null
 }
@@ -199,13 +75,13 @@ export function hasCanvaDesign<T extends Row>(
 const actionSpecs = [
   {
     action: "generate",
-    label: "Generate designs",
+    label: "Create certificate blanks",
     allows: (row: CompleteRow) => row.details.canGenerate,
   },
   { action: "pdf", label: "Download PDFs", allows: hasCanvaDesign },
   {
     action: "plan",
-    label: "Create print batch",
+    label: "Review batch",
     allows: (row: CompleteRow) => row.details.canPlan,
   },
   {
@@ -220,10 +96,15 @@ const actionSpecs = [
 }[]
 
 export function boardActions(rows: CompleteRow[]) {
+  const batchId = rows[0]?.details.batch?.id
+  const mixedBatches = rows.some((row) => row.details.batch?.id !== batchId)
   return actionSpecs.map(({ action, label, allows }) => ({
     action,
     label,
-    eligible: rows.filter((row) => row.details.canEdit && allows(row)).length,
+    eligible:
+      action === "order" && mixedBatches
+        ? 0
+        : rows.filter((row) => row.details.canEdit && allows(row)).length,
   }))
 }
 

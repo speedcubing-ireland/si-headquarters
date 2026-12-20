@@ -106,6 +106,9 @@ export function TaskDetailsCard({
       </CardHeader>
       <CardContent divided className="border-t">
         <Streamdown>{task.description ?? "Enter a description..."}</Streamdown>
+        {root.type === "projects" ? (
+          <TaskWorkbenchLinks projectId={root.id} taskId={task._id} />
+        ) : null}
       </CardContent>
       <CardFooter className="flex flex-wrap gap-2">
         <DynamicActionButton {...taskDetails} />
@@ -114,9 +117,6 @@ export function TaskDetailsCard({
           object={{ type: "tasks", id: task._id }}
         />
         <TaskRemindersDialog taskId={task._id} />
-        {root.type === "projects" ? (
-          <TaskWorkbenchLinks projectId={root.id} taskId={task._id} />
-        ) : null}
       </CardFooter>
     </Card>
   )

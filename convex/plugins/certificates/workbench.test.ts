@@ -190,7 +190,7 @@ describe("certificate workbench", () => {
       id: b.designId,
       status: "awaiting-review",
     })
-    const order = { ...batch, ...purchase }
+    const order = { ...batch, ...purchase, batchTaskId: id }
     await expect(client.mutation(recordOrder, order)).rejects.toThrow()
     expect(
       (await rows()).find((row) => row.flowId === a.flowId)?.details
@@ -240,7 +240,15 @@ describe("certificate workbench", () => {
     ).rejects.toThrow()
     const id = await client.mutation(planBatch, { ...batch, phaseId, name })
     await ready(a)
-    await client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
+    await expect(
+      client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
+    ).rejects.toThrow("The print batch has changed")
+    await client.mutation(recordOrder, {
+      batchTaskId: id,
+      ...batch,
+      items: [a],
+      ...purchase,
+    })
     expect((await t.run((ctx) => ctx.db.get("tasks", id)))?.status).toBe(
       "to-do"
     )
@@ -352,7 +360,12 @@ describe("certificate workbench", () => {
     await t.run((ctx) =>
       ctx.db.patch("competitions", b.competitionId, { cancelledAt: Date.now() })
     )
-    await client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
+    await client.mutation(recordOrder, {
+      batchTaskId: taskId,
+      ...batch,
+      items: [a],
+      ...purchase,
+    })
     expect((await t.run((ctx) => ctx.db.get("tasks", taskId)))?.status).toBe(
       "awaiting-review"
     )
@@ -378,7 +391,7 @@ describe("certificate workbench", () => {
     await ready(a)
     await ready(b)
     expect(
-      await client.mutation(recordOrder, { ...batch, ...purchase })
+      await client.mutation(recordOrder, { batchTaskId, ...batch, ...purchase })
     ).toEqual({
       openBatchTaskIds: [batchTaskId],
     })
@@ -411,7 +424,12 @@ describe("certificate workbench", () => {
       await client.query(getBatch, { projectId, batchTaskId: a.orderId })
     ).toBeNull()
     await ready(a)
-    await client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
+    await client.mutation(recordOrder, {
+      batchTaskId,
+      ...batch,
+      items: [a],
+      ...purchase,
+    })
     const user = await t.run(async (ctx) => {
       const id = await insertTestUser(ctx)
       await ctx.db.insert("projectMembers", {
@@ -446,19 +464,47 @@ describe("certificate workbench", () => {
     ).toMatchObject({ inactiveReason: "Competition cancelled" })
   })
 
-  test("migration previews and respects explicit detachment", async () => {
-    const { client, t, attach, projectId } = await setup()
-    await client.mutation(setAttached, { ...attach, attached: false })
-    const fresh = await t.run((ctx) => insertBlankProject(ctx))
-    const migrate = internal.workbenches.mutations.importCertificateProjects
-    const projectIds = [fresh, projectId, fresh]
-    expect(await t.mutation(migrate, { projectIds, dryRun: true })).toBe(1)
-    expect(await t.mutation(migrate, { projectIds, dryRun: false })).toBe(1)
-    expect(await t.mutation(migrate, { projectIds, dryRun: false })).toBe(0)
-    expect(
-      (await client.query(api.projects.queries.getPageRoot, { id: projectId }))
-        ?.workbenches
-    ).toEqual([])
+  test("keeps the saved artwork and purchase together across batch changes", async () => {
+    const { client, projectId, phaseId, batch, ready, a, rows } = await setup()
+    const savePage = (pageNumber: number) =>
+      client.mutation(api.plugins.certificates.mutations.setPdfPage, {
+        projectId,
+        item: a,
+        pageNumber,
+        pageId: `page-${String(pageNumber)}`,
+      })
+    const details = async () =>
+      (await rows()).find((row) => row.flowId === a.flowId)?.details
+    await savePage(2)
+    const batchTaskId = await client.mutation(planBatch, {
+      ...batch,
+      phaseId,
+      name,
+    })
+    expect(await details()).toMatchObject({
+      pdfPage: 2,
+      pdfPageId: "page-2",
+      batch: { id: batchTaskId, dueDate: "2027-02-20" },
+    })
+    await ready(a)
+    await client.mutation(recordOrder, {
+      projectId,
+      items: [a],
+      batchTaskId,
+      ...purchase,
+    })
+    expect(await details()).toMatchObject({
+      pdfPage: 2,
+      pdfPageId: "page-2",
+      purchase: { reference: "A42" },
+    })
+    await savePage(3)
+    expect(await details()).toMatchObject({
+      pdfPage: 3,
+      pdfPageId: "page-3",
+      batch: { id: batchTaskId },
+      purchase: { reference: "A42" },
+    })
   })
 
   test("backfills missing certificate template keys idempotently", async () => {

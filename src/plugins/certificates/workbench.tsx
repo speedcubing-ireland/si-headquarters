@@ -1,6 +1,6 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router"
+import { useNavigate, useSearch } from "@tanstack/react-router"
 import { usePaginatedQuery } from "convex/react"
-import { AwardIcon, SearchIcon } from "lucide-react"
+import { AwardIcon } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import {
@@ -10,7 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
+import { CertificateItem } from "./certificate-item"
 import {
   Empty,
   EmptyDescription,
@@ -18,48 +18,26 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group"
-import {
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-} from "@/components/ui/item"
 import { ResponsiveModal } from "@/components/ui/responsive-modal"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { MAX_BATCH_SIZE } from "@/convex/plugins/certificates/constants"
 import type { ProjectPageData } from "@/features/shared/page-data"
-import { useConfiguredToday } from "@/hooks/use-configured-today"
 import { requireTaskId } from "@/lib/convex-ids"
-import { formatDate } from "@/lib/format/dates"
 import { BatchDialog } from "./batch-dialog"
 import {
-  approvalLabel,
   boardActions,
   byDeadline,
-  deadlineState,
-  designStage,
-  filters,
   hasSteps,
-  matchesFilter,
-  orderLabel,
   type BatchAction,
   type CompleteRow,
-  type Filter,
-  type Row,
   type SelectionAction,
 } from "./board"
 import { CertificateDetails } from "./details"
 import { LinkDesignDialog } from "./link-design-dialog"
 import { PdfExportDialog } from "./pdf-export-dialog"
-import { BatchDetails, PlannedBatches } from "./planned-batches"
+import { PlannedBatches } from "./planned-batches"
 
 const pageSize = 30
 
@@ -75,172 +53,6 @@ type Dialog =
       returnTo?: Id<"tasks">
     }
 
-function SelectionActions({
-  rows,
-  onAction,
-  clear,
-}: {
-  rows: CompleteRow[]
-  onAction: (action: SelectionAction, rows: CompleteRow[]) => void
-  clear: () => void
-}) {
-  const actions = boardActions(rows)
-  return (
-    <div className="grid gap-2 rounded-md border p-3">
-      <div className="flex items-center justify-between gap-2">
-        <p aria-live="polite" className="text-sm font-medium">
-          {rows.length} selected
-        </p>
-        <Button type="button" size="sm" variant="ghost" onClick={clear}>
-          Clear selection
-        </Button>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {actions.map(({ action, label, eligible }) => (
-          <Button
-            key={action}
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={eligible !== rows.length}
-            onClick={() => {
-              onAction(action, rows)
-            }}
-          >
-            {label}
-            {eligible < rows.length
-              ? ` (${String(eligible)}/${String(rows.length)})`
-              : null}
-          </Button>
-        ))}
-      </div>
-      {actions.some(({ eligible }) => eligible !== rows.length) ? (
-        <p className="text-xs text-muted-foreground">
-          Each action needs every selected competition to be eligible. Open a
-          competition for details or change your selection.
-        </p>
-      ) : null}
-    </div>
-  )
-}
-
-function QueueRow({
-  row,
-  today,
-  canSelect,
-  selected,
-  selectionFull,
-  onSelect,
-  openDetails,
-  openBatch,
-}: {
-  row: Row
-  today: string
-  canSelect: boolean
-  selected: boolean
-  selectionFull: boolean
-  onSelect: (selected: boolean) => void
-  openDetails: () => void
-  openBatch: (id: Id<"tasks">) => void
-}) {
-  const d = row.details
-  const deadline = d ? deadlineState(d, today) : "closed"
-  const batch = d?.batch
-  return (
-    <Item
-      role="listitem"
-      size="sm"
-      className="items-start rounded-none border-x-0 border-t-0 border-b border-border px-0 last:border-b-0"
-    >
-      {canSelect ? (
-        <Checkbox
-          className="mt-1"
-          checked={selected}
-          disabled={!selected && selectionFull}
-          aria-label={`Select ${row.name}`}
-          onCheckedChange={(next) => {
-            onSelect(next === true)
-          }}
-        />
-      ) : null}
-      <ItemContent className="min-w-0">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          {d ? (
-            <Button
-              type="button"
-              variant="link"
-              className="h-auto p-0 text-left font-semibold whitespace-normal text-foreground"
-              onClick={openDetails}
-            >
-              {row.name}
-            </Button>
-          ) : (
-            <Link
-              to="/tasks/$id"
-              params={{ id: row.flowId }}
-              className="font-semibold underline-offset-4 hover:underline"
-            >
-              {row.name}
-            </Link>
-          )}
-          <span className="text-xs text-muted-foreground">
-            {row.start === null
-              ? "Competition date TBC"
-              : formatDate(row.start)}
-          </span>
-        </div>
-        {d ? (
-          <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-            <div className="flex gap-1">
-              <dt className="text-muted-foreground">Design:</dt>
-              <dd>{designStage(d).label}</dd>
-            </div>
-            <div className="flex gap-1">
-              <dt className="text-muted-foreground">Approval:</dt>
-              <dd>{approvalLabel(d)}</dd>
-            </div>
-            {deadline !== "closed" ? (
-              <div className="flex gap-1">
-                <dt className="text-muted-foreground">Order by:</dt>
-                <dd
-                  className={
-                    deadline === "overdue" ? "text-destructive" : undefined
-                  }
-                >
-                  {d.dueDate === null ? "Not set" : formatDate(d.dueDate)}
-                  {deadline === "overdue" ? " (overdue)" : null}
-                  {deadline === "soon" ? " (within 7 days)" : null}
-                </dd>
-              </div>
-            ) : null}
-            <div className="flex gap-1">
-              <dt className="text-muted-foreground">Order:</dt>
-              <dd>{orderLabel(d)}</dd>
-            </div>
-          </dl>
-        ) : (
-          <ItemDescription>
-            Certificate steps missing. Open the source task.
-          </ItemDescription>
-        )}
-        {batch ? (
-          <Button
-            type="button"
-            variant="link"
-            size="xs"
-            className="h-auto w-fit p-0"
-            onClick={() => {
-              openBatch(batch.id)
-            }}
-          >
-            {batch.name}
-          </Button>
-        ) : null}
-      </ItemContent>
-    </Item>
-  )
-}
-
 export default function CertificateWorkbench({
   project,
   actions,
@@ -248,7 +60,6 @@ export default function CertificateWorkbench({
   project: ProjectPageData
   actions: ReactNode
 }) {
-  const today = useConfiguredToday()
   const navigate = useNavigate({ from: "/projects/$id" })
   const { workbenchTask } = useSearch({ from: "/projects/$id" })
   const activeBatchId =
@@ -263,18 +74,16 @@ export default function CertificateWorkbench({
     if (status === "CanLoadMore") loadMore(pageSize)
   }, [status, loadMore])
 
-  const [filter, setFilter] = useState<Filter>("All")
-  const [search, setSearch] = useState("")
   const [checked, setChecked] = useState<Id<"tasks">[]>([])
   const [dialog, setDialog] = useState<Dialog | null>(null)
 
-  function setBatchRoute(batchTaskId: Id<"tasks"> | null) {
+  function setBatchRoute(batchTaskId: Id<"tasks">) {
     void navigate({
-      replace: batchTaskId === null,
+      replace: true,
       resetScroll: false,
       search: (previous) => ({
         ...previous,
-        workbenchTask: batchTaskId ?? undefined,
+        workbenchTask: batchTaskId,
       }),
     })
   }
@@ -282,46 +91,37 @@ export default function CertificateWorkbench({
   function run(
     action: SelectionAction,
     rows: CompleteRow[],
-    context?: { returnTo?: Id<"tasks">; batchTaskId?: Id<"tasks"> }
+    context?: { returnTo?: Id<"tasks"> }
   ) {
     const flowIds = rows.map((row) => row.flowId)
     setDialog(
       action === "pdf"
         ? { kind: "pdf", flowIds, ...context }
-        : { kind: "batch", action, flowIds, ...context }
+        : {
+            kind: "batch",
+            action,
+            flowIds,
+            batchTaskId: rows[0]?.details.batch?.id,
+            ...context,
+          }
     )
   }
 
-  const needle = search.trim().toLowerCase()
-  const visible = results
-    .filter((row) =>
-      [
-        row.name,
-        row.details?.purchase?.supplier,
-        row.details?.purchase?.reference,
-      ].some((value) => value?.toLowerCase().includes(needle) === true)
-    )
-    .filter((row) => matchesFilter(row.details, filter, today))
+  const competitions = results
+    .filter((row) => row.details?.batch == null)
     .sort(byDeadline)
-  const selectable = (row: Row) =>
-    project.canUpdate &&
-    row.details?.canEdit === true &&
-    hasSteps(row) &&
-    boardActions([row]).some((action) => action.eligible > 0)
+  const canSelect = (row: CompleteRow) =>
+    project.canUpdate && row.details.canEdit && row.details.canPlan
+  const eligible = competitions.filter(hasSteps).filter(canSelect)
+  const selected = eligible.filter((row) => checked.includes(row.flowId))
+  const otherActions = boardActions(selected).filter(
+    (item) => item.action !== "plan" && item.eligible === selected.length
+  )
 
-  const selected = visible
-    .filter(hasSteps)
-    .filter((row) => checked.includes(row.flowId) && selectable(row))
-
-  // Resolve the IDs against the current query, including any rows in the open
-  // batch that are outside the queue (for example a completed competition).
-  function renderDialogs(batchRows: CompleteRow[]) {
+  function renderDialogs() {
     if (!dialog) return null
     const available = new Map(
-      [...results.filter(hasSteps), ...batchRows].map((row) => [
-        row.flowId,
-        row,
-      ])
+      results.filter(hasSteps).map((row) => [row.flowId, row])
     )
     const lookup = (id: Id<"tasks">) => available.get(id)
     const close = () => {
@@ -406,10 +206,25 @@ export default function CertificateWorkbench({
       const row = lookup(id)
       return row ? [row] : []
     })
-    if (dialog.kind === "pdf" && rows.length !== dialog.flowIds.length)
+    if (
+      dialog.kind === "pdf" &&
+      (!project.canUpdate ||
+        rows.length !== dialog.flowIds.length ||
+        rows.some(
+          (row) => !row.details.canEdit || row.details.canva?.designId == null
+        ))
+    )
       return unavailable
     return dialog.kind === "pdf" ? (
       <PdfExportDialog
+        key={JSON.stringify(
+          rows.map(({ flowId, details }) => [
+            flowId,
+            details.canva?.designId,
+            details.pdfPage,
+            details.pdfPageId,
+          ])
+        )}
         rows={rows}
         project={project}
         close={() => {
@@ -434,9 +249,7 @@ export default function CertificateWorkbench({
             back(dialog.returnTo)
           }
         }}
-        onCreated={(id) => {
-          setBatchRoute(id)
-        }}
+        onCreated={setBatchRoute}
       />
     )
   }
@@ -447,98 +260,106 @@ export default function CertificateWorkbench({
         <CardTitle>Certificates</CardTitle>
         <CardAction>{actions}</CardAction>
       </CardHeader>
-      <CardContent className="grid gap-4">
-        <PlannedBatches rows={results} open={setBatchRoute} />
-
-        <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="min-w-40 flex-1">
-            <InputGroupAddon align="inline-start">
-              <SearchIcon aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label="Search competitions and suppliers"
-              placeholder="Search competitions…"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value)
-                setChecked([])
-              }}
-            />
-          </InputGroup>
-          <NativeSelect
-            aria-label="Filter certificate competitions"
-            value={filter}
-            onChange={(event) => {
-              const next = filters.find((value) => value === event.target.value)
-              if (next) setFilter(next)
-              setChecked([])
-            }}
-          >
-            {filters.map((value) => (
-              <NativeSelectOption key={value} value={value}>
-                {value}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
-
-        {selected.length > 0 ? (
-          <SelectionActions
-            rows={selected}
-            onAction={run}
-            clear={() => {
-              setChecked([])
-            }}
-          />
-        ) : project.canUpdate && visible.some(selectable) ? (
-          <p className="text-sm text-muted-foreground">
-            Select competitions to create a print batch or take another action.
-          </p>
-        ) : null}
-        {visible.length > 0 ? (
-          <ItemGroup aria-label="Certificate competitions" className="gap-0">
-            {visible.map((row) => {
-              const canSelect = selectable(row)
-              const isSelected = canSelect && checked.includes(row.flowId)
-              return (
-                <QueueRow
+      <CardContent className="grid gap-3">
+        <PlannedBatches
+          rows={results}
+          project={project}
+          focusedId={activeBatchId}
+          openCompetition={(flowId) => {
+            setDialog({ kind: "details", flowId })
+          }}
+          run={run}
+        />
+        {competitions.length ? (
+          <>
+            {eligible.length ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-medium">
+                  Select competitions for printing
+                </h3>
+                <Button
+                  size="sm"
+                  disabled={!selected.length}
+                  onClick={() => {
+                    run("plan", selected)
+                  }}
+                >
+                  Review batch
+                  {selected.length ? ` (${String(selected.length)})` : ""}
+                </Button>
+              </div>
+            ) : null}
+            <ul
+              aria-label="Certificate competitions"
+              className="max-h-80 divide-y overflow-y-auto"
+            >
+              {competitions.map((row) => (
+                <CertificateItem
                   key={row.flowId}
                   row={row}
-                  today={today}
-                  canSelect={canSelect}
-                  selected={isSelected}
+                  selected={checked.includes(row.flowId)}
                   selectionFull={selected.length >= MAX_BATCH_SIZE}
-                  onSelect={(next) => {
-                    setChecked((previous) =>
-                      next
-                        ? [...previous, row.flowId]
-                        : previous.filter((id) => id !== row.flowId)
-                    )
-                  }}
+                  onSelect={
+                    hasSteps(row) && canSelect(row)
+                      ? (next) => {
+                          setChecked(
+                            next
+                              ? [
+                                  ...selected.map((item) => item.flowId),
+                                  row.flowId,
+                                ]
+                              : checked.filter((id) => id !== row.flowId)
+                          )
+                        }
+                      : undefined
+                  }
                   openDetails={() => {
                     setDialog({ kind: "details", flowId: row.flowId })
                   }}
-                  openBatch={setBatchRoute}
                 />
-              )
-            })}
-          </ItemGroup>
-        ) : status === "Exhausted" ? (
+              ))}
+            </ul>
+            {selected.length ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setChecked([])
+                  }}
+                >
+                  Clear selection
+                </Button>
+                {selected.length >= MAX_BATCH_SIZE ? (
+                  <span role="status" className="text-xs text-muted-foreground">
+                    Batch limit reached
+                  </span>
+                ) : null}
+                {otherActions.map(({ action, label }) => (
+                  <Button
+                    key={action}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      run(action, selected)
+                    }}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : status === "Exhausted" && !results.length ? (
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <AwardIcon />
               </EmptyMedia>
-              <EmptyTitle>
-                {results.length
-                  ? "No matching competitions"
-                  : "No active certificate tasks"}
-              </EmptyTitle>
+              <EmptyTitle>No active certificate tasks</EmptyTitle>
               <EmptyDescription>
-                {results.length
-                  ? "Try changing the search or filter."
-                  : "Active competitions with the Podium Certificates flow appear here."}
+                Active competitions with the Podium Certificates flow appear
+                here.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -554,31 +375,7 @@ export default function CertificateWorkbench({
         ) : null}
       </CardContent>
 
-      {activeBatchId ? (
-        <BatchDetails
-          project={project}
-          batchTaskId={activeBatchId}
-          dialogOpen={dialog !== null}
-          close={() => {
-            setDialog(null)
-            setBatchRoute(null)
-          }}
-          openCompetition={(flowId) => {
-            setDialog({ kind: "details", flowId })
-          }}
-          run={(action, rows) => {
-            run(
-              action,
-              rows,
-              action === "order" ? { batchTaskId: activeBatchId } : undefined
-            )
-          }}
-        >
-          {renderDialogs}
-        </BatchDetails>
-      ) : (
-        renderDialogs([])
-      )}
+      {renderDialogs()}
     </Card>
   )
 }

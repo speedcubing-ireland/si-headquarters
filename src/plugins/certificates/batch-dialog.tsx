@@ -1,3 +1,4 @@
+import { BatchMembers } from "./certificate-item"
 import { useState } from "react"
 import { useMutation, useQuery } from "convex/react"
 import { toast } from "sonner"
@@ -14,7 +15,8 @@ import {
   FieldTitle,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { PropertyButton as TaskDateSelector } from "@/components/data-selectors/task-date-selector"
+import { PropertyButton as PhaseSelector } from "@/components/data-selectors/phase-selector"
 import { ResponsiveModal } from "@/components/ui/responsive-modal"
 import { Spinner } from "@/components/ui/spinner"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -22,7 +24,7 @@ import type { ProjectPageData } from "@/features/shared/page-data"
 import { formatDate } from "@/lib/format/dates"
 import {
   earliestOrderDeadline,
-  orderLabel,
+  boardActions,
   target,
   type BatchAction,
   type CompleteRow,
@@ -30,17 +32,16 @@ import {
 
 const copy = {
   generate: {
-    title: "Generate Canva designs",
+    title: "Create certificate blanks",
     description:
-      "Create one certificate draft per competition. Open each design to review and share it before approval.",
-    submit: "Generate designs",
-    success: "Canva designs queued",
+      "Canva will create a copy of the certificate template for each competition and fill in its name.",
+    submit: "Create blanks",
+    success: "Creating certificate blanks in Canva",
   },
   plan: {
-    title: "Create print batch",
-    description:
-      "Create one project task to coordinate these orders. The competition tasks stay where they are.",
-    submit: "Create print batch",
+    title: "Review print batch",
+    description: "The project task stays open until the orders are recorded.",
+    submit: "Create batch and task",
     success: "Print batch created",
   },
   order: {
@@ -78,13 +79,15 @@ export function BatchDialog({
       ? { owner: { type: "projects", id: project._id } }
       : "skip"
   )
-  const [phase, setPhase] = useState<string>(project.phaseId ?? "")
+  const [phase, setPhase] = useState<Id<"phases"> | null>(
+    project.phaseId ?? null
+  )
   const selectedPhase =
     phases?.find((p) => p._id === phase) ??
     (phases?.length === 1 ? phases[0] : undefined)
-  const [name, setName] = useState("")
+  const [name, setName] = useState<string>()
   const [assigneeId, setAssigneeId] = useState<Id<"users"> | null>(null)
-  const [dueOverride, setDueOverride] = useState<string>()
+  const [dueOverride, setDueOverride] = useState<string | null>()
   const [supplier, setSupplier] = useState("")
   const [reference, setReference] = useState("")
   const [pending, setPending] = useState(false)
@@ -92,18 +95,24 @@ export function BatchDialog({
   const labels = copy[action]
   const earliest = earliestOrderDeadline(rows)
   const changedMembership = rows.length !== expectedCount
+  const dueDate = dueOverride === undefined ? (earliest ?? null) : dueOverride
+  const taskName =
+    name ??
+    (dueDate !== null
+      ? `Order podium certificates · ${formatDate(dueDate)}`
+      : "Order podium certificates")
   const allowed =
-    action === "generate"
-      ? rows.every((row) => row.details.canGenerate && row.details.canEdit)
-      : action === "plan"
-        ? rows.every((row) => row.details.canPlan && row.details.canEdit)
-        : rows.every((row) => row.details.canOrder && row.details.canEdit)
+    boardActions(rows).some(
+      (item) => item.action === action && item.eligible === rows.length
+    ) &&
+    (action !== "order" ||
+      rows.every((row) => row.details.batch?.id === batchTaskId))
   const canSubmit =
     project.canUpdate &&
     allowed &&
     !changedMembership &&
     rows.length > 0 &&
-    (action !== "plan" || (selectedPhase !== undefined && !!name.trim())) &&
+    (action !== "plan" || (selectedPhase !== undefined && !!taskName.trim())) &&
     (action !== "order" || !!supplier.trim())
 
   async function submit() {
@@ -121,10 +130,9 @@ export function BatchDialog({
           const id = await plan({
             ...args,
             phaseId: selectedPhase._id,
-            name: name.trim(),
+            name: taskName.trim(),
             assigneeId,
-            dueDate:
-              dueOverride === undefined ? undefined : dueOverride || null,
+            dueDate,
           })
           onCreated(id)
           break
@@ -181,37 +189,31 @@ export function BatchDialog({
 
           <ResponsiveModal.Body>
             <FieldGroup>
-              <ul className="max-h-44 divide-y overflow-auto rounded-lg border bg-muted/20">
-                {rows.map((row) => (
-                  <li
-                    key={row.flowId}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                  >
-                    <span className="truncate font-medium">{row.name}</span>
-                    <span className="shrink-0 text-muted-foreground tabular-nums">
-                      {action === "plan"
-                        ? row.details.dueDate !== null
-                          ? `Order by ${formatDate(row.details.dueDate)}`
-                          : orderLabel(row.details)
-                        : row.start !== null
-                          ? formatDate(row.start)
-                          : "Date TBC"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              {action === "plan" ? (
+                <BatchMembers rows={rows} />
+              ) : (
+                <ul className="divide-y text-sm">
+                  {rows.map((row) => (
+                    <li key={row.flowId} className="py-2">
+                      {row.name}
+                    </li>
+                  ))}
+                </ul>
+              )}
 
               {action === "plan" ? (
                 <>
                   <Field>
-                    <FieldLabel htmlFor="batch-name">Task name</FieldLabel>
+                    <FieldLabel htmlFor="batch-name">
+                      Linked task name
+                    </FieldLabel>
                     <Input
                       id="batch-name"
                       disabled={pending}
                       required
                       maxLength={150}
                       placeholder="Order podium certificates · January print run"
-                      value={name}
+                      value={taskName}
                       onChange={(event) => {
                         setName(event.target.value)
                       }}
@@ -220,35 +222,25 @@ export function BatchDialog({
                       Use a name that everyone on the project can see.
                     </FieldDescription>
                   </Field>
-                  <Field>
-                    <FieldLabel htmlFor="batch-phase">Project phase</FieldLabel>
-                    <NativeSelect
-                      id="batch-phase"
-                      disabled={pending}
-                      className="w-full"
-                      value={selectedPhase?._id ?? ""}
-                      onChange={(event) => {
-                        setPhase(event.target.value)
-                      }}
-                      required
-                    >
-                      <NativeSelectOption value="">
-                        {phases === undefined
-                          ? "Loading phases…"
-                          : "Choose a phase"}
-                      </NativeSelectOption>
-                      {phases?.map((p) => (
-                        <NativeSelectOption key={p._id} value={p._id}>
-                          {p.name}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
+                  <Field role="group" aria-labelledby="batch-phase-label">
+                    <FieldTitle id="batch-phase-label">
+                      Project phase
+                    </FieldTitle>
+                    <PhaseSelector
+                      owner={{ type: "projects", id: project._id }}
+                      selectedPhase={selectedPhase}
+                      value={selectedPhase?._id}
+                      disabled={
+                        pending || phases === undefined || phases.length === 0
+                      }
+                      onChange={setPhase}
+                    />
                     <FieldDescription>
                       {phases?.length === 0
                         ? "Add a phase under project tasks before planning a batch."
                         : selectedPhase
-                          ? `${project.name} › ${selectedPhase.name}`
-                          : project.name}
+                          ? `Creates a task at the end of ${project.name} › ${selectedPhase.name}.`
+                          : "Choose where the task belongs."}
                     </FieldDescription>
                   </Field>
                   <Field role="group" aria-labelledby="batch-assignee-label">
@@ -262,14 +254,11 @@ export function BatchDialog({
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="batch-due">Task due date</FieldLabel>
-                    <Input
+                    <TaskDateSelector
                       id="batch-due"
                       disabled={pending}
-                      type="date"
-                      value={dueOverride ?? earliest ?? ""}
-                      onChange={(event) => {
-                        setDueOverride(event.target.value)
-                      }}
+                      value={dueDate}
+                      onChange={setDueOverride}
                     />
                     <FieldDescription>
                       {earliest !== undefined
@@ -326,7 +315,7 @@ export function BatchDialog({
           <ResponsiveModal.Footer>
             <ResponsiveModal.Close asChild>
               <Button type="button" disabled={pending} variant="outline">
-                Cancel
+                {action === "plan" ? "Back" : "Cancel"}
               </Button>
             </ResponsiveModal.Close>
             <Button type="submit" disabled={pending || !canSubmit}>

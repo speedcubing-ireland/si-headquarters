@@ -59,7 +59,7 @@ async function setup(savePageIds = false) {
         templateKey: keys.order,
       })
       const canvaDesignId = `DAF123page${String(pageNumber)}`
-      await ctx.db.insert("taskIntegrations", {
+      const integrationId = await ctx.db.insert("taskIntegrations", {
         taskId: designId,
         integrationId: "canva.certificates",
         status: "awaiting_manual_share",
@@ -73,6 +73,7 @@ async function setup(savePageIds = false) {
         },
       })
       rows.push({
+        integrationId,
         item: { competitionId, flowId, designId, orderId },
         canvaDesignId,
         pageNumber,
@@ -99,7 +100,7 @@ async function setup(savePageIds = false) {
       ? `saved-page-${String(pageNumber)}`
       : undefined,
   }))
-  return { t, client, exportRows }
+  return { t, client, exportRows, rows }
 }
 
 test("exports each certificate's persisted page and rejects a stale dialog", async () => {
@@ -200,4 +201,30 @@ test("asks for review when Canva changes the artwork at a saved page number", as
     client.action(api.plugins.canva.exports.exportPdf, exportRows[0])
   ).resolves.toMatchObject({ success: false, reviewPage: true })
   expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+test("gallery previews reject replacement artwork at the same page number", async () => {
+  const { client, rows } = await setup(true)
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({
+      items: [
+        {
+          id: "actual",
+          page_number: 2,
+          thumbnail: { url: "https://example.com/preview.png" },
+        },
+      ],
+    })
+  )
+  const preview = (pageId: string) =>
+    client.action(api.plugins.canva.links.refreshThumbnail, {
+      id: rows[0].integrationId,
+      pageNumber: 2,
+      pageId,
+    })
+  expect(await preview("saved-page-2")).toMatchObject({ success: false })
+  expect(await preview("actual")).toMatchObject({
+    success: true,
+    thumbnailUrl: "https://example.com/preview.png",
+  })
 })

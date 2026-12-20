@@ -1,20 +1,28 @@
-import { describe, expect, test } from "vitest"
-import { requireCompetitionId, requireTaskId } from "@/lib/convex-ids"
+import type { Id } from "@/convex/_generated/dataModel"
+import { renderToStaticMarkup } from "react-dom/server"
+import { CertificateItem, BatchMembers } from "./certificate-item"
+import { describe, expect, test, vi } from "vitest"
+import { PlannedBatches } from "./planned-batches"
+import {
+  requireProjectId,
+  requireCompetitionId,
+  requireTaskId,
+} from "@/lib/convex-ids"
 import { summarizeReviews } from "@/convex/tasks/reviews/reviewState"
 import {
   approvalLabel,
   boardActions,
   byDeadline,
   byStart,
-  designStage,
+  certificateStatus,
   earliestOrderDeadline,
-  matchesFilter,
-  orderLabel,
   type CompleteRow,
   type Details,
 } from "./board"
 
-const today = "2027-03-26"
+vi.mock("@tanstack/react-router", () => ({ Link: "a" }))
+vi.mock("convex/react", () => ({ useMutation: vi.fn(), useQuery: vi.fn() }))
+
 const details: Details = {
   canEdit: true,
   canGenerate: false,
@@ -52,39 +60,22 @@ function row(overrides: Partial<Details> = {}): CompleteRow {
 }
 
 describe("certificate board", () => {
-  test("distinguishes design, approval and actual purchase evidence", () => {
-    expect(designStage(details).label).toBe("Ready")
+  test("summarises the current step without treating task completion as a purchase", () => {
+    expect(certificateStatus(null)).toBe("Setup incomplete")
+    expect(certificateStatus({ ...details, designStatus: "to-do" })).toBe(
+      "Not started"
+    )
+    expect(certificateStatus(details)).toBe("Awaiting review")
     expect(approvalLabel(details)).toBe("Awaiting review")
-    expect(orderLabel(details)).toBe("Awaiting approval")
-    expect(matchesFilter(details, "In review", today)).toBe(true)
-    expect(matchesFilter(details, "Ready to order", today)).toBe(false)
-
+    expect(
+      certificateStatus({ ...details, designStatus: "done", canOrder: true })
+    ).toBe("Ready to order")
     const done = { ...details, orderStatus: "done" } as const
-    expect(orderLabel(done)).toBe("Task complete, no order recorded")
-    expect(matchesFilter(done, "Ordered", today)).toBe(false)
-    expect(matchesFilter(done, "Attention", today)).toBe(true)
-    expect(orderLabel({ ...done, orderRecorded: true })).toBe("Order recorded")
-    expect(
-      matchesFilter({ ...done, orderRecorded: true }, "Ordered", today)
-    ).toBe(true)
-  })
-
-  test("attention covers missing dates and the next week, excluding closed orders", () => {
-    expect(matchesFilter(null, "Attention", today)).toBe(true)
-    expect(matchesFilter(details, "Attention", today)).toBe(true)
-    expect(
-      matchesFilter({ ...details, dueDate: "2027-04-02" }, "Attention", today)
-    ).toBe(true)
-    expect(
-      matchesFilter({ ...details, dueDate: "2027-04-03" }, "Attention", today)
-    ).toBe(false)
-    expect(
-      matchesFilter(
-        { ...details, orderStatus: "done", orderRecorded: true },
-        "Attention",
-        today
-      )
-    ).toBe(false)
+    expect(certificateStatus(done)).toBe("Order unconfirmed")
+    expect(certificateStatus({ ...done, orderRecorded: true })).toBe("Ordered")
+    expect(certificateStatus({ ...details, orderStatus: "cancelled" })).toBe(
+      "Cancelled"
+    )
   })
 
   test("orders deadlines with missing dates last; uses earliest date for a batch", () => {
@@ -120,4 +111,109 @@ describe("certificate board", () => {
       boardActions([row({ canEdit: false })]).every(({ eligible }) => !eligible)
     ).toBe(true)
   })
+})
+
+test("one purchase cannot silently complete unrelated print batches", () => {
+  const planned = (id: string) =>
+    row({
+      canPlan: false,
+      canOrder: true,
+      batch: { id: requireTaskId(id), name: "Print run", dueDate: null },
+    })
+  const eligible = (other: CompleteRow) =>
+    boardActions([planned("a"), other]).find(
+      (action) => action.action === "order"
+    )?.eligible
+  expect(eligible(planned("a"))).toBe(2)
+  expect(eligible(planned("b"))).toBe(0)
+  expect(eligible(row({ canOrder: true }))).toBe(0)
+})
+
+test("the picker stays compact and competitions without artwork have no preview frame", () => {
+  const picker = renderToStaticMarkup(
+    <CertificateItem
+      row={row()}
+      selected={false}
+      selectionFull={false}
+      onSelect={vi.fn()}
+      openDetails={vi.fn()}
+    />
+  )
+  expect(picker).toContain('role="checkbox"')
+  expect(picker).toContain("Awaiting review")
+  expect(picker).not.toContain("Set up design")
+  const batch = renderToStaticMarkup(<BatchMembers rows={[row()]} />)
+  expect(batch).toContain("Awaiting review")
+  expect(batch).not.toContain("Loading certificate preview")
+})
+
+test("review and active batches show the saved artwork without opening a batch", () => {
+  const designed = row({
+    designStatus: "in-progress",
+    pdfPage: 3,
+    pdfPageId: "third",
+    canva: {
+      id: "integration" as Id<"taskIntegrations">,
+      designId: "design",
+      status: "awaiting_manual_share",
+      url: "https://example.com/design",
+      message: null,
+    },
+  })
+  const picker = renderToStaticMarkup(
+    <CertificateItem
+      row={designed}
+      selected
+      selectionFull={false}
+      onSelect={vi.fn()}
+      openDetails={vi.fn()}
+    />
+  )
+  expect(picker).toContain("Needs sharing")
+  expect(picker).not.toContain("Loading certificate preview")
+  const review = renderToStaticMarkup(
+    <BatchMembers
+      rows={[designed, { ...row(), flowId: requireTaskId("other") }]}
+    />
+  )
+  expect(review.match(/Loading certificate preview/g)).toHaveLength(1)
+  expect(review).toContain("Page 3")
+  const batch = {
+    id: requireTaskId("batch"),
+    name: "Spring print run",
+    dueDate: null,
+  }
+  const active = renderToStaticMarkup(
+    <PlannedBatches
+      project={{ _id: requireProjectId("project"), canUpdate: true }}
+      focusedId={null}
+      openCompetition={vi.fn()}
+      run={vi.fn()}
+      rows={[
+        {
+          ...designed,
+          details: { ...designed.details, batch, canPlan: false },
+        },
+        {
+          ...row({
+            batch,
+            canPlan: false,
+            canGenerate: true,
+            designStatus: "to-do",
+          }),
+          flowId: requireTaskId("second"),
+        },
+        {
+          ...row({ orderRecorded: true, orderStatus: "done" }),
+          flowId: requireTaskId("closed"),
+          name: "Finished competition",
+        },
+      ]}
+    />
+  )
+  expect(active).toContain("Spring print run")
+  expect(active).toContain("Loading certificate preview")
+  expect(active).toContain("Create certificate blank")
+  expect(active).not.toContain("Open batch")
+  expect(active).not.toContain("Finished competition")
 })
