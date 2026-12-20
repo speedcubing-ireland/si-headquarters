@@ -193,6 +193,7 @@ describe("competition templates", () => {
 
       return {
         blockers,
+        preflightTaskId: taskByName.get("Preflight checks")?._id,
         badgesReadyTaskId: badgesReady?._id ?? null,
         competition,
         integrations,
@@ -248,6 +249,7 @@ describe("competition templates", () => {
       "canva.lanyards",
       "sheet.transfer-schedule-to-wca",
       "wca.achievements-badges",
+      "wca.preflight",
     ])
     expect(
       stored.integrations.find((row) => row.integrationId === "canva.lanyards")
@@ -258,6 +260,11 @@ describe("competition templates", () => {
         (row) => row.integrationId === "wca.achievements-badges"
       )?.taskId
     ).toBe(stored.badgesReadyTaskId)
+    expect(stored.preflightTaskId).toBeDefined()
+    expect(
+      stored.integrations.find((row) => row.integrationId === "wca.preflight")
+        ?.taskId
+    ).toBe(stored.preflightTaskId)
 
     for (const taskName of [
       "Submit competition",

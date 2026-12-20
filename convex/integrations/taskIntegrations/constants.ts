@@ -10,6 +10,7 @@ export const TASK_INTEGRATION_IDS = [
   "canva.certificates",
   "canva.lanyards",
   "wca.achievements-badges",
+  "wca.preflight",
 ] as const
 
 /**
@@ -87,6 +88,17 @@ export const TASK_INTEGRATION_DEFINITIONS = {
       settingsKey: "lanyards",
       naming: { outputSuffix: "Lanyards" },
     },
+  },
+  "wca.preflight": {
+    label: "WCA preflight checks",
+    pluginId: "wca",
+    kind: "run",
+    requiredResources: [
+      {
+        resourceType: "wcaCompetition",
+        resourceKey: DEFAULT_RESOURCE_KEYS.wcaCompetition,
+      },
+    ],
   },
   "wca.achievements-badges": {
     label: "SI Achievements badges",

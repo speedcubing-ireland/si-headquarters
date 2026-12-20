@@ -24,6 +24,25 @@ export const manualTaskIntegrationStatus = literalUnion(
 
 export const taskIntegrationOutput = v.union(
   v.object({
+    kind: v.literal("wca_preflight"),
+    competitionId: v.string(),
+    policyVersion: v.string(),
+    model: v.string(),
+    report: v.object({
+      summary: v.string(),
+      findings: v.array(
+        v.object({
+          severity: literalUnion(["error", "warning", "manual"] as const),
+          title: v.string(),
+          location: v.string(),
+          evidence: v.string(),
+          reference: v.string(),
+          recommendation: v.string(),
+        })
+      ),
+    }),
+  }),
+  v.object({
     kind: v.literal("schedule_transfer"),
     wcifJson: v.optional(v.string()),
     wcaUrl: v.optional(v.string()),

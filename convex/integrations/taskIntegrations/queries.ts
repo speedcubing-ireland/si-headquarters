@@ -2,7 +2,7 @@ import { v } from "convex/values"
 import { query } from "@/convex/_generated/server"
 import { requireTaskIntegrationAccess } from "@/convex/access/authorize"
 import {
-  getIntegrationDefinition,
+  findIntegrationDefinition,
   listIntegrationDefinitions,
   toIntegrationDefinitionMeta,
 } from "@/convex/integrations/taskIntegrations/registry"
@@ -40,11 +40,12 @@ export const listForTask = query({
       .query("taskIntegrations")
       .withIndex("by_taskId", (q) => q.eq("taskId", args.taskId))
       .collect()
-    return rows.map((row) => ({
-      ...row,
-      definition: toIntegrationDefinitionMeta(
-        getIntegrationDefinition(row.integrationId)
-      ),
-    }))
+    // Already attached integrations may have been disabled in organisation config.
+    return rows.flatMap((row) => {
+      const definition = findIntegrationDefinition(row.integrationId)
+      return definition === undefined
+        ? []
+        : [{ ...row, definition: toIntegrationDefinitionMeta(definition) }]
+    })
   },
 })

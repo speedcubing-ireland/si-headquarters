@@ -35,6 +35,10 @@ const config = defineOrganisationConfig({
   wca: {
     scheduleTemplateCompetitionId: "TestTemplate2100",
     countryIso2: "IE",
+    preflight: {
+      model: "openrouter/free",
+      additionalChecks: ["Compare venue pins."],
+    },
   },
   features: {
     google: true,
@@ -67,6 +71,7 @@ export const organisationConfig = config
 
 export const {
   isFeatureEnabled,
+  preflightConfig,
   findLoginProvider,
   sponsorshipConfig,
   configuredSponsorshipSenderAddress,

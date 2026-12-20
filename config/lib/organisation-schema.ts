@@ -108,6 +108,12 @@ const helpSchema = z
 const wcaSchema = z
   .object({
     scheduleTemplateCompetitionId: nonEmptyString,
+    preflight: z
+      .strictObject({
+        model: nonEmptyString,
+        additionalChecks: z.array(nonEmptyString),
+      })
+      .optional(),
     // Two-letter country the organisation runs competitions in. Lets the phase
     // sync pull local competitions' registration dates in one public request
     // instead of one per competition. Required rather than optional: an unset
@@ -313,11 +319,11 @@ export interface SponsorshipConfigRequirements {
 }
 
 export interface ScheduleTransferConfigRequirements {
-  wca: NonNullable<OrganisationConfig["wca"]>
+  wca: NonNullable<OrganisationConfigDefinition["wca"]>
 }
 
 export interface RecordsConfigRequirements {
-  wca: NonNullable<OrganisationConfig["wca"]>
+  wca: NonNullable<OrganisationConfigDefinition["wca"]>
 }
 
 // `object` is the intersection identity for a config (Config & object = Config),

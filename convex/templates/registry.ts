@@ -1,3 +1,4 @@
+import { preflightConfig } from "@/config/lib/organisation"
 import { ConvexError } from "convex/values"
 import type { Doc } from "@/convex/_generated/dataModel"
 import type {
@@ -222,6 +223,8 @@ export const standardCompetitionTemplate = {
             },
             {
               key: "preflight-checks",
+              integrationIds:
+                preflightConfig === undefined ? [] : ["wca.preflight"],
               name: "Preflight checks",
               description: "Run preflight checks before submitting on WCA.",
               owner: { type: "teamName", teamName: TEAM_NAMES.DELEGATES },

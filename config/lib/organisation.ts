@@ -11,6 +11,7 @@ export type { FeatureId, LoginProviderConfig, OrganisationConfig }
 
 export const {
   isFeatureEnabled,
+  preflightConfig,
   findLoginProvider,
   sponsorshipConfig,
   configuredSponsorshipSenderAddress,

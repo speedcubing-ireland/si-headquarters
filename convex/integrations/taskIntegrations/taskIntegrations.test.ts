@@ -165,6 +165,7 @@ describe("task integrations", () => {
         "canva.lanyards",
         "sheet.transfer-schedule-to-wca",
         "wca.achievements-badges",
+        "wca.preflight",
       ].sort()
     )
   })

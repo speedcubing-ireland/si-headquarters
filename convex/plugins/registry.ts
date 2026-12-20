@@ -16,7 +16,8 @@ import { discordPlugin } from "@/convex/plugins/discord/definition"
 import { sheetsPlugin } from "@/convex/plugins/sheets/definition"
 import { wcaPlugin } from "@/convex/plugins/wca/definition"
 import { wcaTables } from "@/convex/plugins/wca/validators"
-import { isFeatureEnabled } from "@/config/lib/organisation"
+import { runPreflight } from "@/convex/plugins/wca/preflight"
+import { isFeatureEnabled, preflightConfig } from "@/config/lib/organisation"
 import { sponsorCompetitionDeletionPlugin } from "@/convex/plugins/sponsor/admin/auctions/deletion"
 import { wcaCompetitionDeletionPlugin } from "@/convex/plugins/wca/linkIssues"
 
@@ -28,7 +29,17 @@ export const INTEGRATION_PLUGINS = [
   ...(isFeatureEnabled("google") && isFeatureEnabled("wcaIntegration")
     ? [sheetsPlugin]
     : []),
-  ...(isFeatureEnabled("wcaIntegration") ? [wcaPlugin] : []),
+  ...(isFeatureEnabled("wcaIntegration")
+    ? [
+        {
+          ...wcaPlugin,
+          taskIntegrationRunners:
+            preflightConfig === undefined
+              ? {}
+              : { "wca.preflight": runPreflight },
+        },
+      ]
+    : []),
   ...(isFeatureEnabled("canva") ? [canvaPlugin] : []),
   ...(isFeatureEnabled("discord") ? [discordPlugin] : []),
 ] as const satisfies readonly BackendIntegrationPlugin[]

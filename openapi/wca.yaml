@@ -1320,7 +1320,7 @@ paths:
       security: []
   "/v0/competitions/{competitionId}/events":
     get:
-      summary: Get competition events in WCIF v0 format
+      summary: Get competition events in WCIF format
       tags:
       - competitions
       operationId: competitionEvents
@@ -1330,6 +1330,13 @@ paths:
         required: true
         schema:
           type: string
+      - name: wcif_version
+        in: query
+        description: Which WCIF version to render, by lifecycle name. Defaults to stable.
+        required: false
+        schema:
+          type: string
+          enum: [stable, latest]
       responses:
         '200':
           description: Successful response
@@ -1338,7 +1345,9 @@ paths:
               schema:
                 type: array
                 items:
-                  "$ref": "#/components/schemas/WcifEvent"
+                  anyOf:
+                  - "$ref": "#/components/schemas/WcifEvent"
+                  - "$ref": "#/components/schemas/Wcif2Event"
         '404':
           "$ref": "#/components/responses/CompetitionNotFound"
           description: Not Found
@@ -3268,6 +3277,181 @@ components:
       - id
       - scrambles
       - extraScrambles
+    # WCIF 2 from thewca/worldcubeassociation.org @ d5d7eb3e, next-frontend/openapi/schemas/wcif.
+    # The live API also uses format 5 for 333bf and null for inapplicable limits.
+    Wcif2ResultCondition:
+      type:
+      - object
+      - 'null'
+      properties:
+        type:
+          type: string
+          enum:
+          - resultAchieved
+          - ranking
+          - percent
+        scope:
+          type: string
+          enum:
+          - single
+          - average
+        value:
+          type:
+          - integer
+          - 'null'
+      required:
+      - type
+      - scope
+    Wcif2ParticipationSource:
+      oneOf:
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - registrations
+        required:
+        - type
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - round
+          roundId:
+            type: string
+          resultCondition:
+            "$ref": "#/components/schemas/Wcif2ResultCondition"
+        required:
+        - type
+        - roundId
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - linkedRounds
+          roundIds:
+            type: array
+            items:
+              type: string
+          resultCondition:
+            "$ref": "#/components/schemas/Wcif2ResultCondition"
+        required:
+        - type
+        - roundIds
+    Wcif2ParticipationRuleset:
+      type: object
+      properties:
+        participationSource:
+          "$ref": "#/components/schemas/Wcif2ParticipationSource"
+        reservedPlaces:
+          type:
+          - object
+          - 'null'
+          properties:
+            nationalities:
+              type: array
+              items:
+                type: string
+            reservations:
+              type: integer
+      required:
+      - participationSource
+      - reservedPlaces
+    Wcif2Cutoff:
+      type:
+      - object
+      - 'null'
+      properties:
+        numberOfAttempts:
+          type: integer
+          example: 2
+        resultValue:
+          "$ref": "#/components/schemas/WcifAttemptResult"
+      required:
+      - numberOfAttempts
+      - resultValue
+    Wcif2Qualification:
+      type:
+      - object
+      - 'null'
+      properties:
+        earliestResultDate:
+          type: string
+        latestResultDate:
+          type: string
+        resultCondition:
+          "$ref": "#/components/schemas/Wcif2ResultCondition"
+      required:
+      - latestResultDate
+      - resultCondition
+    Wcif2Round:
+      type: object
+      properties:
+        id:
+          type: string
+          example: 333-r1
+        format:
+          type: string
+          enum:
+          - '1'
+          - '2'
+          - '3'
+          - '5'
+          - a
+          - m
+        timeLimit:
+          anyOf:
+          - "$ref": "#/components/schemas/WcifTimeLimit"
+          - type: 'null'
+        cutoff:
+          "$ref": "#/components/schemas/Wcif2Cutoff"
+        linkedRounds:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        participationRuleset:
+          "$ref": "#/components/schemas/Wcif2ParticipationRuleset"
+        scrambleSetCount:
+          type: integer
+        scrambleSets:
+          type: array
+          items:
+            "$ref": "#/components/schemas/WcifScrambleSet"
+        extensions:
+          type: array
+        results:
+          type: array
+          items:
+            "$ref": "#/components/schemas/WcifResult"
+      required:
+      - id
+      - format
+      - participationRuleset
+      - results
+    Wcif2Event:
+      type: object
+      properties:
+        id:
+          type: string
+          example: '333'
+        rounds:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Wcif2Round"
+        competitorLimit:
+          type: integer
+        qualification:
+          "$ref": "#/components/schemas/Wcif2Qualification"
+        extensions:
+          type: array
+      required:
+      - id
+      - rounds
+      - extensions
     WcifRound:
       type: object
       properties:
@@ -3725,6 +3909,7 @@ components:
             example: 255@worldcubeassociation.org
           avatar:
             "$ref": "#/components/schemas/UserAvatar"
+    # thewca/worldcubeassociation.org @ d5d7eb3e, next-frontend/openapi/schemas/competitions/CompetitionInfo.yaml
     CompetitionInfo:
       type: object
       required:
@@ -3738,6 +3923,7 @@ components:
       - use_wca_registration
       - guests_enabled
       - announced_at
+      - results_posted_at
       - base_entry_fee_lowest_denomination
       - currency_code
       - start_date
@@ -3757,6 +3943,7 @@ components:
       - allow_registration_edits
       - allow_registration_without_qualification
       - competitor_can_cancel
+      - scoretaking_software
       - url
       - website
       - short_name
@@ -3775,10 +3962,10 @@ components:
       - registration_full?
       - registration_full_and_accepted?
       - part_of_competition_series?
-      - registration_full_and_accepted?
       - delegates
       - organizers
-      - tab_names
+      - waiting_list_count
+      - tabs
       - class
       properties:
         id:
@@ -3794,9 +3981,10 @@ components:
           type: string
           example: Toronto
         contact:
-          type: string
-          format: uri
-          example: https://www.example.com
+          type:
+          - string
+          - 'null'
+          description: Markdown contact information, or null when the default WCA contact form is used.
         registration_open:
           type: string
           format: date-time
@@ -3812,7 +4000,9 @@ components:
           type: boolean
           example: false
         announced_at:
-          type: string
+          type:
+          - string
+          - 'null'
           format: date-time
           example: '2024-10-08T22:00:00.000Z'
         base_entry_fee_lowest_denomination:
@@ -3861,6 +4051,11 @@ components:
           type:
           - string
           - 'null'
+        results_posted_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
         waiting_list_deadline_date:
           type: string
           format: date-time
@@ -3872,6 +4067,13 @@ components:
         competitor_can_cancel:
           type: string
           example: not_accepted
+        scoretaking_software:
+          type: string
+          enum:
+          - external
+          - internal
+          - wca_live
+          example: external
         url:
           type: string
           format: uri
@@ -3907,12 +4109,18 @@ components:
           example:
           - '333'
         main_event_id:
-          type: string
+          type:
+          - string
+          - 'null'
           example: '333'
         number_of_bookmarks:
           type: integer
           example: 123
         uses_qualification?:
+          type: boolean
+        using_payment_integrations?:
+          type: boolean
+        part_of_competition_series?:
           type: boolean
         registration_full?:
           type: boolean
@@ -3920,10 +4128,32 @@ components:
         registration_full_and_accepted?:
           type: boolean
           example: true
-        tab_names:
+        spots_left:
+          type:
+          - integer
+          - 'null'
+          example: 42
+        waiting_list_count:
+          type: integer
+          example: 7
+        tabs:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - name
+            properties:
+              id:
+                type: integer
+              name:
+                type: string
+        h2h_rounds:
           type: array
           items:
             type: string
+          example:
+          - 333-r1
         delegates:
           type: array
           items:
@@ -3932,6 +4162,42 @@ components:
           type: array
           items:
             "$ref": "#/components/schemas/Organizer"
+        # These fields come from Competition#to_competition_info. Upstream lists
+        # several as required but omits their property schemas.
+        short_name:
+          type: string
+        guest_entry_status:
+          type: string
+        allow_registration_edits:
+          type: boolean
+        allow_registration_without_qualification:
+          type: boolean
+        external_registration_page:
+          type:
+          - string
+          - 'null'
+        competition_series_ids:
+          type: array
+          items:
+            type: string
+        uses_cutoff?:
+          type: boolean
+        class:
+          type: string
+        guests_per_registration_limit:
+          type:
+          - integer
+          - 'null'
+        events_per_registration_limit:
+          type:
+          - integer
+          - 'null'
+        on_the_spot_entry_fee_lowest_denomination:
+          type:
+          - integer
+          - 'null'
+        force_comment_in_registration:
+          type: boolean
     CompetitionPermissions:
       oneOf:
       - type: array
@@ -4973,7 +5239,7 @@ components:
       - display_order
       properties:
         id:
-          type: string
+          type: integer
         competition_id:
           type: string
         name:

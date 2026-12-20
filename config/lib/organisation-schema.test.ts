@@ -4,6 +4,7 @@ import {
   type LoginProviderConfig,
   organisationConfigSchema,
 } from "./organisation-schema"
+import { createOrganisationAccessors } from "./organisation-accessors"
 import organisationConfig from "../organisation-config"
 
 function cloneConfig() {
@@ -33,6 +34,22 @@ describe("organisation configuration", () => {
     expectTypeOf<ProviderId>().toExtend<LoginProviderConfig["id"]>()
     expectTypeOf<ProviderId>().not.toEqualTypeOf<LoginProviderConfig["id"]>()
     expectTypeOf<ProviderId>().not.toEqualTypeOf<string>()
+  })
+
+  test("preflight requires both WCA integration and a review configuration", () => {
+    const config = cloneConfig()
+    config.wca = {
+      countryIso2: "IE",
+      scheduleTemplateCompetitionId: "Test2100",
+    }
+    config.features.wcaIntegration = true
+    expect(createOrganisationAccessors(config).preflightConfig).toBeUndefined()
+    config.wca.preflight = { model: "openrouter/free", additionalChecks: [] }
+    expect(createOrganisationAccessors(config).preflightConfig).toEqual(
+      config.wca.preflight
+    )
+    config.features.wcaIntegration = false
+    expect(createOrganisationAccessors(config).preflightConfig).toBeUndefined()
   })
 
   test("accepts a minimal feature set", () => {

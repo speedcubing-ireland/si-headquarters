@@ -149,6 +149,17 @@ const WCA_AUTH_ENV_SETUP = [
   },
 ] as const satisfies readonly EnvSetupSpec[]
 
+const PREFLIGHT_ENV_SETUP = [
+  {
+    key: "OPENROUTER_API_KEY",
+    group: "WCA",
+    kind: "prompt",
+    description: "OpenRouter API key for competition preflight checks.",
+    sensitive: true,
+    optional: true,
+  },
+] as const satisfies readonly EnvSetupSpec[]
+
 const EMAIL_CORE_ENV_SETUP = [
   {
     key: "RESEND_API_KEY",
@@ -186,6 +197,7 @@ export const ALL_ENV_SETUP = uniqueByKey([
   ...GOOGLE_DEFINITION.setup,
   ...WCA_DEFINITION.setup,
   ...WCA_2FA_DEFINITION.setup,
+  ...PREFLIGHT_ENV_SETUP,
   ...CANVA_DEFINITION.setup,
   ...DISCORD_DEFINITION.setup,
   ...EMAIL_CORE_ENV_SETUP,
@@ -211,6 +223,9 @@ export function buildRequiredEnvSetup(
       : []),
     ...(config.features.google ? GOOGLE_DEFINITION.setup : []),
     ...(config.features.wcaIntegration ? WCA_DEFINITION.setup : []),
+    ...(config.features.wcaIntegration && config.wca?.preflight !== undefined
+      ? PREFLIGHT_ENV_SETUP
+      : []),
     ...(config.features.wca2fa ? WCA_2FA_DEFINITION.setup : []),
     ...(config.features.canva ? CANVA_DEFINITION.setup : []),
     ...(config.features.discord ? DISCORD_DEFINITION.setup : []),

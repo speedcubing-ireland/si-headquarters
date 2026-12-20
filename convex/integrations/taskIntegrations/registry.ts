@@ -65,10 +65,14 @@ export function toIntegrationDefinitionMeta(
   }
 }
 
+export function findIntegrationDefinition(id: TaskIntegrationId) {
+  return integrationById.get(id)
+}
+
 export function getIntegrationDefinition(
   id: TaskIntegrationId
 ): TaskIntegrationDefinition {
-  const definition = integrationById.get(id)
+  const definition = findIntegrationDefinition(id)
   if (definition === undefined) {
     throw new ConvexError({
       code: "NOT_FOUND",

@@ -91,6 +91,29 @@ the token exchange has to run where you signed in. Leave `SITE_URL` as
 `http://localhost:5173`. Production is unaffected: deployed origins are not
 loopback, so all three providers share `SITE_URL` exactly.
 
+### WCA competition preflight checks
+
+Enable the WCA integration, connect an account that can view the draft
+competition, and set `OPENROUTER_API_KEY` in the Convex deployment. Create a
+key in [OpenRouter](https://openrouter.ai/settings/keys). Keep it server-side.
+
+In `config/organisation-config.ts`, `wca.preflight.model` selects an OpenRouter
+model with JSON Schema support. The default uses a free model. Availability and
+rate limits vary. Edit `wca.preflight.additionalChecks` to incorporate new WCAT
+feedback. Omit the `preflight` block to disable the integration.
+
+New competition templates attach the integration to **Preflight checks**.
+For existing competitions, attach **WCA preflight checks** to a task. Link the
+competition and select **Run checks**. Each run reads the current
+[WCA requirements](https://raw.githubusercontent.com/thewca/wca-documents/refs/heads/master/documents/policies/external/Competition%20Requirements.md)
+and sends the full competition page, tabs, schedule and events API responses
+to OpenRouter and its model provider. These can include draft information,
+listed organisers and delegates, and contact details. The integration does
+not request the registration list or the full authenticated WCIF.
+
+Review the findings before submitting. The integration stores the latest report
+on the task and never edits or submits the WCA competition. Rerun after changes.
+
 ### Discord
 
 Create a bot and add it to the server.

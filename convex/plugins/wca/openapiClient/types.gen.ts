@@ -185,6 +185,64 @@ export type WcifScrambleSet = {
     extraScrambles: Array<WcifScramble>;
 };
 
+export type Wcif2ResultCondition = {
+    type: 'resultAchieved' | 'ranking' | 'percent';
+    scope: 'single' | 'average';
+    value?: number | null;
+} | null;
+
+export type Wcif2ParticipationSource = {
+    type: 'registrations';
+} | {
+    type: 'round';
+    roundId: string;
+    resultCondition?: Wcif2ResultCondition;
+} | {
+    type: 'linkedRounds';
+    roundIds: Array<string>;
+    resultCondition?: Wcif2ResultCondition;
+};
+
+export type Wcif2ParticipationRuleset = {
+    participationSource: Wcif2ParticipationSource;
+    reservedPlaces: {
+        nationalities?: Array<string>;
+        reservations?: number;
+    } | null;
+};
+
+export type Wcif2Cutoff = {
+    numberOfAttempts: number;
+    resultValue: WcifAttemptResult;
+} | null;
+
+export type Wcif2Qualification = {
+    earliestResultDate?: string;
+    latestResultDate: string;
+    resultCondition: Wcif2ResultCondition;
+} | null;
+
+export type Wcif2Round = {
+    id: string;
+    format: '1' | '2' | '3' | '5' | 'a' | 'm';
+    timeLimit?: WcifTimeLimit | null;
+    cutoff?: Wcif2Cutoff;
+    linkedRounds?: Array<string> | null;
+    participationRuleset: Wcif2ParticipationRuleset;
+    scrambleSetCount?: number;
+    scrambleSets?: Array<WcifScrambleSet>;
+    extensions?: Array<unknown>;
+    results: Array<WcifResult>;
+};
+
+export type Wcif2Event = {
+    id: string;
+    rounds: Array<Wcif2Round>;
+    competitorLimit?: number;
+    qualification?: Wcif2Qualification;
+    extensions: Array<unknown>;
+};
+
 export type WcifRound = {
     id: string;
     format: '1' | '2' | '3' | '5' | 'a' | 'm';
@@ -373,12 +431,15 @@ export type CompetitionInfo = {
     name: string;
     information: string;
     venue: string;
-    contact: string;
+    /**
+     * Markdown contact information, or null when the default WCA contact form is used.
+     */
+    contact: string | null;
     registration_open: string;
     registration_close: string;
     use_wca_registration: boolean;
     guests_enabled: boolean;
-    announced_at: string;
+    announced_at: string | null;
     base_entry_fee_lowest_denomination: number;
     currency_code: string;
     start_date: string;
@@ -393,9 +454,11 @@ export type CompetitionInfo = {
     qualification_results: boolean;
     event_restrictions: boolean;
     cancelled_at?: string | null;
+    results_posted_at: string | null;
     waiting_list_deadline_date: string;
     event_change_deadline_date: string;
     competitor_can_cancel: string;
+    scoretaking_software: 'external' | 'internal' | 'wca_live';
     url: string;
     website: string;
     city: string;
@@ -405,14 +468,34 @@ export type CompetitionInfo = {
     longitude_degrees: number;
     country_iso2: string;
     event_ids: Array<string>;
-    main_event_id: string;
+    main_event_id: string | null;
     number_of_bookmarks: number;
     'uses_qualification?': boolean;
+    'using_payment_integrations?': boolean;
+    'part_of_competition_series?': boolean;
     'registration_full?': boolean;
     'registration_full_and_accepted?': boolean;
-    tab_names: Array<string>;
+    spots_left?: number | null;
+    waiting_list_count: number;
+    tabs: Array<{
+        id: number;
+        name: string;
+    }>;
+    h2h_rounds?: Array<string>;
     delegates: Array<Person>;
     organizers: Array<Organizer>;
+    short_name: string;
+    guest_entry_status: string;
+    allow_registration_edits: boolean;
+    allow_registration_without_qualification: boolean;
+    external_registration_page: string | null;
+    competition_series_ids: Array<string>;
+    'uses_cutoff?': boolean;
+    class: string;
+    guests_per_registration_limit?: number | null;
+    events_per_registration_limit?: number | null;
+    on_the_spot_entry_fee_lowest_denomination?: number | null;
+    force_comment_in_registration?: boolean;
 };
 
 export type CompetitionPermissions = Array<string> | '*';
@@ -777,7 +860,7 @@ export type WcifEvent = {
 };
 
 export type Tabs = {
-    id: string;
+    id: number;
     competition_id: string;
     name: string;
     content: string;
@@ -1886,7 +1969,12 @@ export type CompetitionEventsData = {
     path: {
         competitionId: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Which WCIF version to render, by lifecycle name. Defaults to stable.
+         */
+        wcif_version?: 'stable' | 'latest';
+    };
     url: '/v0/competitions/{competitionId}/events';
 };
 
@@ -1903,7 +1991,7 @@ export type CompetitionEventsResponses = {
     /**
      * Successful response
      */
-    200: Array<WcifEvent>;
+    200: Array<WcifEvent | Wcif2Event>;
 };
 
 export type CompetitionEventsResponse = CompetitionEventsResponses[keyof CompetitionEventsResponses];

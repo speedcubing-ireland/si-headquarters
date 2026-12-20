@@ -52,6 +52,10 @@ function assertScheduleTransferEnabled(
 export function createOrganisationAccessors(
   config: OrganisationConfigDefinition
 ) {
+  const preflightConfig = config.features.wcaIntegration
+    ? config.wca?.preflight
+    : undefined
+
   function isFeatureEnabled(feature: FeatureId): boolean {
     return config.features[feature]
   }
@@ -113,6 +117,7 @@ export function createOrganisationAccessors(
 
   return {
     isFeatureEnabled,
+    preflightConfig,
     findLoginProvider,
     sponsorshipConfig,
     configuredSponsorshipSenderAddress,
