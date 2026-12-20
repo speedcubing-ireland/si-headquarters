@@ -1,8 +1,7 @@
 import type { FunctionReturnType } from "convex/server"
 import type { api } from "@/convex/_generated/api"
 import { addIsoDays } from "@/convex/competitions/dates"
-import { MAX_BATCH_SIZE } from "@/convex/plugins/certificates/constants"
-import { differenceInCalendarDays, isValid, parseISO } from "date-fns"
+import { isValid, parseISO } from "date-fns"
 
 export type Row = FunctionReturnType<
   typeof api.plugins.certificates.queries.list
@@ -10,7 +9,7 @@ export type Row = FunctionReturnType<
 export type Details = NonNullable<Row["details"]>
 export type CompleteRow = Row & { details: Details }
 export type BatchAction = "generate" | "plan" | "order"
-export type ViewMode = "grid" | "table"
+export type SelectionAction = BatchAction | "pdf"
 
 export const filters = [
   "All",
@@ -29,19 +28,6 @@ export interface StageState {
   tone: StageTone
 }
 
-export function daysUntil(start: string | null, today: string): number | null {
-  if (start === null || !isValid(parseISO(start))) return null
-  return differenceInCalendarDays(parseISO(start), parseISO(today))
-}
-
-export function countdown(start: string | null, today: string) {
-  const days = daysUntil(start, today)
-  if (days === null) return "Date TBC"
-  if (days === 0) return "Today"
-  if (days === 1) return "Tomorrow"
-  return days < 0 ? `${String(-days)}d ago` : `In ${String(days)} days`
-}
-
 export function deadlineState(details: Details, today: string) {
   const { orderStatus, dueDate } = details
   if (orderStatus === "done" || orderStatus === "cancelled") return "closed"
@@ -53,7 +39,7 @@ export function deadlineState(details: Details, today: string) {
 export function isUnordered(details: Row["details"]) {
   return (
     details === null ||
-    (details.orderStatus !== "done" && details.orderStatus !== "cancelled")
+    (!details.orderRecorded && details.orderStatus !== "cancelled")
   )
 }
 
@@ -65,12 +51,13 @@ export function matchesFilter(
   if (filter === "All") return true
   if (filter === "Unordered") return isUnordered(details)
   if (!details) return filter === "Attention"
-  const { orderStatus, canva, designStatus } = details
+  const { orderStatus, orderRecorded, canva, designStatus } = details
   switch (filter) {
     case "Attention": {
       const state = deadlineState(details, today)
       return (
-        state !== "closed" && (state !== "later" || canva?.status === "error")
+        (orderStatus === "done" && !orderRecorded) ||
+        (state !== "closed" && (state !== "later" || canva?.status === "error"))
       )
     }
     case "In review":
@@ -78,7 +65,7 @@ export function matchesFilter(
     case "Ready to order":
       return details.canOrder
     case "Ordered":
-      return orderStatus === "done"
+      return orderRecorded
   }
 }
 
@@ -105,9 +92,11 @@ export function target({
 
 export function approvalLabel({ review, designStatus }: Details) {
   if (review.isOverridden) return "Override"
-  if (!review.hasReviews) return "Exempt"
+  if (!review.hasReviews) return "Not required"
   if (review.isApproved) return "Approved"
-  return designStatus === "awaiting-review" ? "Pending" : "Waiting"
+  return designStatus === "awaiting-review"
+    ? "Awaiting review"
+    : "Not submitted"
 }
 
 export function designStage(d: Details): StageState {
@@ -126,26 +115,46 @@ export function designStage(d: Details): StageState {
 }
 
 export function approvalStage(d: Details): StageState {
-  if (d.review.isOverridden) return { label: "Override", tone: "done" }
-  if (!d.review.hasReviews) return { label: "Exempt", tone: "muted" }
-  if (d.review.isApproved) return { label: "Approved", tone: "done" }
-  if (d.designStatus === "awaiting-review")
-    return { label: "Pending", tone: "active" }
-  return { label: "Waiting", tone: "idle" }
+  const tone =
+    d.review.isOverridden || d.review.isApproved
+      ? "done"
+      : !d.review.hasReviews
+        ? "muted"
+        : d.designStatus === "awaiting-review"
+          ? "active"
+          : "idle"
+  return { label: approvalLabel(d), tone }
+}
+
+export function orderLabel(d: Details) {
+  if (d.orderRecorded) return "Order recorded"
+  if (d.orderStatus === "done") return "Task complete, no order recorded"
+  if (d.orderStatus === "cancelled") return "Cancelled"
+  if (d.otherProject) return "Planned in another project"
+  if (d.canOrder) return "Ready to order"
+  if (d.designStatus === "awaiting-review") return "Awaiting approval"
+  if (d.designStatus !== "done") return "Waiting for design"
+  return "Order task not ready"
 }
 
 export function orderStage(d: Details): StageState {
-  if (d.orderStatus === "done") return { label: "Ordered", tone: "done" }
-  if (d.orderStatus === "cancelled")
-    return { label: "Cancelled", tone: "muted" }
-  if (d.batch || d.otherProject) return { label: "Planned", tone: "active" }
-  if (d.canOrder) return { label: "Ready", tone: "active" }
-  return { label: "Waiting", tone: "idle" }
+  return {
+    label: orderLabel(d),
+    tone: d.orderRecorded
+      ? "done"
+      : d.orderStatus === "cancelled"
+        ? "muted"
+        : d.orderStatus === "done"
+          ? "alert"
+          : d.canOrder
+            ? "active"
+            : "idle",
+  }
 }
 
 export function statusSummary(details: Row["details"]): StageState {
   if (!details) return { label: "Setup issue", tone: "alert" }
-  if (details.orderStatus === "done") return { label: "Ordered", tone: "done" }
+  if (details.orderStatus === "done") return orderStage(details)
   if (details.orderStatus === "cancelled")
     return { label: "Cancelled", tone: "muted" }
   if (details.canOrder) {
@@ -172,29 +181,57 @@ export function statusSummary(details: Row["details"]): StageState {
   return { label: "Needs design", tone: "idle" }
 }
 
-export function nextUnorderedCompetition(rows: Row[]): Row | null {
-  const candidates = rows
-    .filter((row) => isUnordered(row.details))
-    .sort(byStart)
-  return candidates[0] ?? null
+export function hasSteps<T extends Row>(row: T): row is T & CompleteRow {
+  return row.details !== null
 }
 
-export function suggestedBatch(rows: Row[]): CompleteRow[] {
-  return rows
-    .filter((row): row is CompleteRow => {
-      const d = row.details
-      return (
-        d?.canEdit === true &&
-        isUnordered(d) &&
-        (d.canOrder || d.canGenerate || d.canPlan)
-      )
-    })
-    .sort(byStart)
-    .slice(0, MAX_BATCH_SIZE)
-}
-
-export function hasCanvaDesign(row: Row): row is CompleteRow & {
-  details: Details & { canva: NonNullable<Details["canva"]> & { url: string } }
-} {
+export function hasCanvaDesign<T extends Row>(
+  row: T
+): row is T &
+  CompleteRow & {
+    details: Details & {
+      canva: NonNullable<Details["canva"]> & { url: string }
+    }
+  } {
   return row.details?.canva?.url != null
+}
+
+const actionSpecs = [
+  {
+    action: "generate",
+    label: "Generate designs",
+    allows: (row: CompleteRow) => row.details.canGenerate,
+  },
+  { action: "pdf", label: "Download PDFs", allows: hasCanvaDesign },
+  {
+    action: "plan",
+    label: "Create print batch",
+    allows: (row: CompleteRow) => row.details.canPlan,
+  },
+  {
+    action: "order",
+    label: "Record order",
+    allows: (row: CompleteRow) => row.details.canOrder,
+  },
+] as const satisfies readonly {
+  action: SelectionAction
+  label: string
+  allows: (row: CompleteRow) => boolean
+}[]
+
+export function boardActions(rows: CompleteRow[]) {
+  return actionSpecs.map(({ action, label, allows }) => ({
+    action,
+    label,
+    eligible: rows.filter((row) => row.details.canEdit && allows(row)).length,
+  }))
+}
+
+export function earliestOrderDeadline(rows: CompleteRow[]) {
+  return rows
+    .flatMap(({ details }) =>
+      details.dueDate !== null ? [details.dueDate] : []
+    )
+    .sort()
+    .at(0)
 }

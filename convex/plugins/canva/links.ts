@@ -7,7 +7,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import { resolveValidServiceToken } from "@/convex/integrations/tokens"
 import {
   fetchCanvaDesignMetadata,
-  fetchCanvaDesignPageThumbnail,
+  fetchCanvaDesignPage,
   fetchCanvaThumbnailUrl,
   parseCanvaDesignUrl,
 } from "@/convex/plugins/canva/helpers"
@@ -107,21 +107,23 @@ export const refreshThumbnail = action({
     }
 
     const accessToken = await resolveValidServiceToken(ctx, "canva")
-    const pageThumbnail =
-      args.pageNumber !== undefined && args.pageNumber > 1
-        ? await fetchCanvaDesignPageThumbnail(
-            accessToken,
-            design.designId,
-            args.pageNumber
-          )
-        : undefined
     const thumbnailUrl =
-      pageThumbnail ??
-      (await fetchCanvaThumbnailUrl(accessToken, design.designId))
-    if (thumbnailUrl === undefined) {
+      args.pageNumber !== undefined
+        ? (
+            await fetchCanvaDesignPage(
+              accessToken,
+              design.designId,
+              args.pageNumber
+            )
+          )?.thumbnailUrl
+        : await fetchCanvaThumbnailUrl(accessToken, design.designId)
+    if (thumbnailUrl == null) {
       return {
         success: false,
-        message: "Canva did not provide a thumbnail.",
+        message:
+          args.pageNumber !== undefined
+            ? `Canva did not provide a preview for page ${String(args.pageNumber)}.`
+            : "Canva did not provide a thumbnail.",
       }
     }
     return {

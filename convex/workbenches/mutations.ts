@@ -9,9 +9,26 @@ export const setAttached = mutation({
   handler: async (ctx, { projectId, id, attached }) => {
     const { project } = await requireProjectForUpdate(ctx, projectId)
     const ids = new Set(project.workbenches)
+    // An attachment has its own identity so reattaching cannot revive old plans.
+    if (ids.has(id) === attached) {
+      // Preserve an explicit detach for the import.
+      if (!attached && project.workbenches === undefined)
+        await ctx.db.patch("projects", projectId, { workbenches: [] })
+      return null
+    }
     if (attached) ids.add(id)
     else ids.delete(id)
-    await ctx.db.patch("projects", projectId, { workbenches: [...ids] })
+    await ctx.db.patch("projects", projectId, {
+      workbenches: [...ids],
+      ...(attached
+        ? {
+            workbenchAttachmentIds: {
+              ...project.workbenchAttachmentIds,
+              [id]: crypto.randomUUID(),
+            },
+          }
+        : {}),
+    })
     return null
   },
 })

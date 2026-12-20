@@ -17,8 +17,9 @@ import { useEffect, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import {
   Item,
   ItemActions,
@@ -31,19 +32,18 @@ import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
 import { formatDate, formatDateTime } from "@/lib/format/dates"
-import { cn } from "@/lib/utils"
 import {
   approvalLabel,
+  orderLabel,
   statusSummary,
   target,
   type BatchAction,
   type CompleteRow,
 } from "./board"
-import { PageStepper } from "./page-stepper"
 import { CertificatePreviewFrame } from "./preview-frame"
-import { ProgressRail, StatusPill } from "./progress-rail"
 
 interface DesignPage {
+  id: string | null
   pageNumber: number
   thumbnailUrl: string | null
 }
@@ -83,49 +83,90 @@ export function CertificateDetails({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draftDate, setDraftDate] = useState<string>()
-  const [pages, setPages] = useState<DesignPage[] | null>(null)
-  const [pagesMissingScope, setPagesMissingScope] = useState(false)
-  const [draftPage, setDraftPage] = useState<number>()
+  const [designPages, setDesignPages] = useState<{
+    designId: string
+    pages: DesignPage[]
+  }>()
+  const [pageDraft, setPageDraft] = useState<{
+    savedPage: number
+    designId: string | null | undefined
+    value: string
+  }>()
+  const [pageSaving, setPageSaving] = useState(false)
+  const [pageError, setPageError] = useState<string | null>(null)
   const due = draftDate ?? d.dueDate ?? ""
   const dateDirty = due !== (d.dueDate ?? "")
   const canva = d.canva
   const canvaId = canva?.id
-  const canvaUrl = canva?.url ?? null
-  const activePage = draftPage ?? d.pdfPage
-  const pageCount = pages !== null && pages.length > 0 ? pages.length : null
-  const activePageThumb =
-    pages?.find((p) => p.pageNumber === activePage)?.thumbnailUrl ?? null
+  const designId = canva?.designId
+  const pages =
+    designPages && designPages.designId === designId ? designPages.pages : []
+  const pageValue =
+    pageDraft &&
+    pageDraft.designId === designId &&
+    pageDraft.savedPage === d.pdfPage
+      ? pageDraft.value
+      : String(d.pdfPage)
+  const selectedPage = Number(pageValue)
+  const selectedPageId =
+    pages.find((page) => page.pageNumber === selectedPage)?.id ?? null
+  const pageChanged =
+    d.pdfPageId !== null &&
+    pages.length > 0 &&
+    selectedPage === d.pdfPage &&
+    selectedPageId !== d.pdfPageId
+  const pageDirty = selectedPage !== d.pdfPage || pageChanged
+  const pageValid =
+    Number.isInteger(selectedPage) &&
+    selectedPage >= 1 &&
+    selectedPage <= 200 &&
+    (pages.length === 0 ||
+      pages.some((page) => page.pageNumber === selectedPage))
+  const previewPage = pageValid && pages.length > 0 ? selectedPage : d.pdfPage
+  const previewThumbnail =
+    pages.find((page) => page.pageNumber === previewPage)?.thumbnailUrl ?? null
+  const previewLoading =
+    editable && designId != null && designPages?.designId !== designId
 
   useEffect(() => {
-    if (canvaId === undefined || canvaUrl === null) return
+    if (!editable || canvaId === undefined || designId == null) return
     let active = true
     void getPages({ id: canvaId })
-      .then((res) => {
-        if (!active) return
-        if (res.success) {
-          setPages(res.pages)
-          setPagesMissingScope(false)
-        } else if (res.missingScope) {
-          setPagesMissingScope(true)
-        }
+      .then((result) => {
+        if (active)
+          setDesignPages({
+            designId,
+            pages: result.success ? result.pages : [],
+          })
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (active) setDesignPages({ designId, pages: [] })
+      })
     return () => {
       active = false
     }
-  }, [canvaId, canvaUrl, getPages])
+  }, [canvaId, designId, editable, getPages])
 
-  function commitPage(next: number) {
-    setDraftPage(next)
-    if (editable && next !== d.pdfPage) {
-      save(async () => {
-        await setPdfPage({
-          projectId,
-          item: target(row),
-          pageNumber: next,
-        })
-        setDraftPage(undefined)
+  function changePdfPage(value: string) {
+    setPageError(null)
+    setPageDraft({ savedPage: d.pdfPage, designId, value })
+  }
+
+  async function savePdfPage() {
+    if (!editable || !pageValid || !pageDirty || pageSaving) return
+    setPageSaving(true)
+    setPageError(null)
+    try {
+      await setPdfPage({
+        projectId,
+        item: target(row),
+        pageNumber: selectedPage,
+        pageId: selectedPageId ?? undefined,
       })
+    } catch (caught) {
+      setPageError(unknownErrorMessage(caught, { includeConvexError: true }))
+    } finally {
+      setPageSaving(false)
     }
   }
 
@@ -162,7 +203,7 @@ export function CertificateDetails({
             <ResponsiveModal.Title className="leading-tight wrap-anywhere">
               {row.name}
             </ResponsiveModal.Title>
-            <StatusPill state={statusSummary(d)} />
+            <Badge variant="outline">{statusSummary(d).label}</Badge>
           </div>
           <ResponsiveModal.Description className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span className="inline-flex items-center gap-1 tabular-nums">
@@ -201,107 +242,102 @@ export function CertificateDetails({
               <CertificatePreviewFrame
                 name={row.name}
                 details={d}
-                pageNumber={activePage}
-                overrideThumbnailUrl={activePageThumb}
-                className="overflow-hidden rounded-lg border shadow-xs"
+                pageNumber={previewPage}
+                overrideThumbnailUrl={previewThumbnail}
+                loading={previewLoading}
               />
-              <ProgressRail details={d} />
 
               {canva?.url != null ? (
-                <div className="mt-auto grid gap-3 rounded-lg border bg-muted/25 p-3">
-                  {/* Page picker for multi-version Canva designs */}
-                  <div className="grid gap-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold">
-                        Certificate page
-                        {pageCount !== null ? (
-                          <span className="ml-1 font-normal text-muted-foreground tabular-nums">
-                            {String(activePage)} of {String(pageCount)}
-                          </span>
-                        ) : null}
-                      </span>
-                      {editable ? (
-                        <PageStepper
-                          value={activePage}
-                          max={pageCount}
-                          disabled={pending}
-                          size="xs"
-                          ariaLabel="Certificate page"
-                          onCommit={commitPage}
-                        />
-                      ) : (
-                        <Badge variant="outline" className="tabular-nums">
-                          p.{String(activePage)}
-                        </Badge>
-                      )}
-                    </div>
-
-                    {pages !== null && pages.length > 1 ? (
-                      <div
-                        className="flex [scrollbar-width:thin] gap-1.5 overflow-x-auto pb-0.5"
-                        role="listbox"
-                        aria-label="Choose Canva page version"
-                      >
-                        {pages.map((page) => {
-                          const selected = page.pageNumber === activePage
-                          return (
-                            <button
-                              key={page.pageNumber}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              disabled={!editable || pending}
-                              onClick={() => {
-                                commitPage(page.pageNumber)
-                              }}
-                              className={cn(
-                                "relative aspect-[1.414/1] w-16 shrink-0 overflow-hidden rounded-md border bg-background transition focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
-                                selected
-                                  ? "border-primary ring-2 ring-primary/30"
-                                  : "opacity-70 hover:border-foreground/40 hover:opacity-100"
-                              )}
-                            >
-                              {page.thumbnailUrl !== null ? (
-                                <img
-                                  src={page.thumbnailUrl}
-                                  alt={`Page ${String(page.pageNumber)}`}
-                                  className="size-full object-cover"
-                                />
-                              ) : (
-                                <span className="grid size-full place-items-center text-[10px] text-muted-foreground">
-                                  p.{String(page.pageNumber)}
-                                </span>
-                              )}
-                              <span
-                                className={cn(
-                                  "absolute right-1 bottom-0.5 rounded px-1 font-mono text-[9px] leading-tight font-medium",
-                                  selected
-                                    ? "bg-primary text-primary-foreground"
-                                    : "bg-background/85 text-foreground"
-                                )}
+                <div className="grid gap-3">
+                  {editable ? (
+                    <Field>
+                      <FieldLabel htmlFor="certificate-pdf-page">
+                        PDF page
+                      </FieldLabel>
+                      <div className="flex items-center gap-2">
+                        {pages.length > 0 ? (
+                          <NativeSelect
+                            id="certificate-pdf-page"
+                            value={pageValue}
+                            disabled={pageSaving}
+                            onChange={(event) => {
+                              changePdfPage(event.target.value)
+                            }}
+                          >
+                            {!pageValid ? (
+                              <NativeSelectOption value={pageValue} disabled>
+                                Page {pageValue} (unavailable)
+                              </NativeSelectOption>
+                            ) : null}
+                            {pages.map(({ pageNumber }) => (
+                              <NativeSelectOption
+                                key={pageNumber}
+                                value={pageNumber}
                               >
-                                {String(page.pageNumber)}
-                              </span>
-                            </button>
-                          )
-                        })}
+                                Page {pageNumber}
+                              </NativeSelectOption>
+                            ))}
+                          </NativeSelect>
+                        ) : (
+                          <Input
+                            id="certificate-pdf-page"
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={200}
+                            value={pageValue}
+                            disabled={pageSaving}
+                            onChange={(event) => {
+                              changePdfPage(event.target.value)
+                            }}
+                            className="w-24"
+                          />
+                        )}
+                        {pageDirty ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={!pageValid || pageSaving}
+                            onClick={() => {
+                              void savePdfPage()
+                            }}
+                          >
+                            {pageSaving ? "Saving…" : "Save page"}
+                          </Button>
+                        ) : null}
                       </div>
-                    ) : pagesMissingScope ? (
-                      <p className="text-xs text-muted-foreground">
-                        Re-link Canva with{" "}
-                        <code className="rounded bg-muted px-1 font-mono text-[11px]">
-                          bun run auth canva
-                        </code>{" "}
-                        to browse and preview individual pages.
-                      </p>
-                    ) : null}
-                  </div>
+                      {!pageValid ? (
+                        <FieldError>
+                          Choose a page available in this design.
+                        </FieldError>
+                      ) : pageChanged ? (
+                        <FieldError>
+                          This page changed in Canva. Review the preview before
+                          saving.
+                        </FieldError>
+                      ) : null}
+                      {pageError !== null ? (
+                        <FieldError>{pageError}</FieldError>
+                      ) : null}
+                    </Field>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      PDF page {d.pdfPage}
+                    </p>
+                  )}
 
-                  <div className="flex flex-wrap gap-2 border-t pt-2.5">
-                    <Button size="sm" onClick={onExportPdf}>
-                      <FileDownIcon />
-                      Export PDF (p.{String(activePage)})
-                    </Button>
+                  <div className="flex flex-wrap gap-2">
+                    {editable ? (
+                      <Button
+                        size="sm"
+                        disabled={pageDirty || pageSaving || !pageValid}
+                        onClick={onExportPdf}
+                      >
+                        <FileDownIcon />
+                        Download PDF
+                      </Button>
+                    ) : null}
                     <Button variant="outline" size="sm" asChild>
                       <a href={canva.url} target="_blank" rel="noreferrer">
                         Open in Canva
@@ -505,31 +541,44 @@ export function CertificateDetails({
                   </Link>
                   {d.batch ? (
                     <Button variant="ghost" size="xs" asChild>
-                      <Link to="/tasks/$id" params={{ id: d.batch.id }}>
-                        {d.batch.name}
+                      <Link
+                        to="/projects/$id"
+                        params={{ id: projectId }}
+                        search={{ workbenchTask: d.batch.id }}
+                        onClick={close}
+                      >
+                        Open print batch
                         <ArrowUpRightIcon />
                       </Link>
                     </Button>
                   ) : null}
                 </div>
 
-                {d.orderStatus === "done" ? (
+                {d.orderRecorded ? (
                   <Alert>
                     <PackageCheckIcon />
                     <AlertTitle>
-                      Ordered{d.purchase ? ` · ${d.purchase.supplier}` : ""}
+                      {orderLabel(d)}
+                      {d.purchase ? ` · ${d.purchase.supplier}` : ""}
                     </AlertTitle>
-                    <AlertDescription className="grid gap-0.5 text-xs">
-                      {d.purchase?.reference != null ? (
-                        <span>Reference {d.purchase.reference}</span>
-                      ) : null}
-                      {d.purchase ? (
-                        <span>{formatDateTime(d.purchase.recorded.at)}</span>
-                      ) : null}
-                      {companions.length ? (
-                        <span>Ordered with {companions.join(", ")}</span>
-                      ) : null}
-                    </AlertDescription>
+                    {d.purchase || companions.length > 0 ? (
+                      <AlertDescription className="grid gap-0.5 text-xs">
+                        {d.purchase?.reference != null ? (
+                          <span>Reference {d.purchase.reference}</span>
+                        ) : null}
+                        {d.purchase ? (
+                          <span>{formatDateTime(d.purchase.recorded.at)}</span>
+                        ) : null}
+                        {companions.length ? (
+                          <span>Ordered with {companions.join(", ")}</span>
+                        ) : null}
+                      </AlertDescription>
+                    ) : null}
+                  </Alert>
+                ) : d.orderStatus === "done" ? (
+                  <Alert>
+                    <AlertCircleIcon />
+                    <AlertDescription>{orderLabel(d)}</AlertDescription>
                   </Alert>
                 ) : d.orderStatus === "cancelled" ? (
                   <p className="text-xs text-muted-foreground">
@@ -602,6 +651,17 @@ export function CertificateDetails({
                       </p>
                     )}
 
+                    {d.previousPurchase != null ? (
+                      <p className="text-sm text-muted-foreground">
+                        Previous order: {d.previousPurchase.supplier}
+                        {d.previousPurchase.reference !== null
+                          ? ` · ${d.previousPurchase.reference}`
+                          : ""}
+                        {" · "}
+                        {formatDateTime(d.previousPurchase.recorded.at)}
+                      </p>
+                    ) : null}
+
                     {d.otherProject ? (
                       <p className="text-xs text-muted-foreground">
                         This order is planned in another project.
@@ -612,7 +672,7 @@ export function CertificateDetails({
                       </p>
                     ) : null}
 
-                    {editable && (d.canPlan || d.canOrder) ? (
+                    {editable && !d.batch && (d.canPlan || d.canOrder) ? (
                       <div className="flex flex-wrap gap-2 pt-0.5">
                         {d.canOrder ? (
                           <Button
@@ -629,13 +689,12 @@ export function CertificateDetails({
                           <Button
                             variant="outline"
                             size="sm"
-                            title="Create a project task to track this print batch"
                             onClick={() => {
                               onAction("plan")
                             }}
                           >
                             <LayersIcon />
-                            Plan batch
+                            Create print batch
                           </Button>
                         ) : null}
                       </div>

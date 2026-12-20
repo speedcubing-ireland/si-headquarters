@@ -20,6 +20,7 @@ import { ObjectWatchButton } from "@/features/subscriptions/object-watch-button"
 import DynamicActionButton from "./dynamic-action-button"
 import { RouterButton } from "@/components/ui/router-button"
 import { PHASE_COLOR_CLASSES } from "@/components/data-selectors/phase-meta"
+import { TaskWorkbenchLinks } from "@/plugins/workbenches"
 import { TaskRemindersDialog } from "@/features/tasks/components/task-reminders"
 
 function ParentLink({ parent }: { parent: TaskPageData["parent"] }) {
@@ -81,6 +82,7 @@ export function TaskDetailsCard({
   const updateDetails = useMutation(api.tasks.mutations.setTaskDetails)
 
   const { task, parent } = taskDetails
+  const root = taskDetails.breadcrumbs[0]
 
   return (
     <Card className="col-span-full">
@@ -105,13 +107,16 @@ export function TaskDetailsCard({
       <CardContent divided className="border-t">
         <Streamdown>{task.description ?? "Enter a description..."}</Streamdown>
       </CardContent>
-      <CardFooter className="flex gap-2">
+      <CardFooter className="flex flex-wrap gap-2">
         <DynamicActionButton {...taskDetails} />
         <ObjectWatchButton
           isWatching={taskDetails.isWatching}
           object={{ type: "tasks", id: task._id }}
         />
         <TaskRemindersDialog taskId={task._id} />
+        {root.type === "projects" ? (
+          <TaskWorkbenchLinks projectId={root.id} taskId={task._id} />
+        ) : null}
       </CardFooter>
     </Card>
   )

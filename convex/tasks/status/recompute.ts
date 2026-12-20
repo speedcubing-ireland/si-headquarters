@@ -1,6 +1,10 @@
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import {
+  releaseWorkbenchTaskReservations,
+  retireWorkbenchCompletionEvidence,
+} from "@/convex/workbenches/taskStatus"
+import {
   buildFlowReopenPreview,
   getEffectiveTaskStatus,
   getParentTaskId,
@@ -217,8 +221,23 @@ class TaskStatusMutationPlanner {
     const changedTasks = [...this.changes.values()].filter(
       ({ before, after }) => !sameTaskStatus(before, after)
     )
-    for (const { taskId, after } of changedTasks)
+    for (const { taskId, before, after } of changedTasks) {
       await this.ctx.db.patch("tasks", taskId, after)
+      if (
+        !isTerminalComplete(before.status) &&
+        isTerminalComplete(after.status) &&
+        (await this.getRequiredTask(taskId)).root.type === "projects"
+      ) {
+        await releaseWorkbenchTaskReservations(this.ctx, taskId)
+      }
+      if (
+        before.status === "done" &&
+        after.status !== "done" &&
+        (await this.getRequiredTask(taskId)).root.type === "competitions"
+      ) {
+        await retireWorkbenchCompletionEvidence(this.ctx, taskId)
+      }
+    }
     return { changedTasks }
   }
 

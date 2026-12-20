@@ -17,7 +17,8 @@ import {
 import { CERTIFICATE_TASK_KEYS as keys } from "@/convex/templates/registry"
 
 installFakeConvexTimers()
-const { list } = api.plugins.certificates.queries
+const { getBatch, list } = api.plugins.certificates.queries
+const name = "Order podium certificates · January print run"
 const { planBatch, recordOrder, generate } = api.plugins.certificates.mutations
 const { setAttached } = api.workbenches.mutations
 const purchase = { supplier: "  Printer  ", reference: " A42 " }
@@ -164,12 +165,14 @@ describe("certificate workbench", () => {
   test("plans once and records a combined purchase only after the actual review", async () => {
     const { t, client, batch, phaseId, ready, a, b, rows, lead, attach } =
       await setup()
-    const plan = { ...batch, phaseId }
+    const plan = { ...batch, phaseId, name, assigneeId: lead }
     const id = await client.mutation(planBatch, plan)
     await expect(client.mutation(planBatch, plan)).rejects.toThrow()
     const task = () => t.run((ctx) => ctx.db.get("tasks", id))
     expect(await task()).toMatchObject({
       rootPhase: { id: phaseId },
+      name,
+      assigneeIds: [lead],
       status: "to-do",
       dueDate: "2027-02-20",
     })
@@ -214,6 +217,17 @@ describe("certificate workbench", () => {
     expect(
       (await rows()).find((row) => row.flowId === a.flowId)?.details?.purchase
     ).toBeNull()
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: a.orderId,
+      status: "done",
+    })
+    expect(
+      (await rows()).find((row) => row.flowId === a.flowId)?.details
+    ).toMatchObject({
+      orderRecorded: false,
+      purchase: null,
+      previousPurchase: { supplier: "Printer", reference: "A42" },
+    })
   })
 
   test("rejects foreign phases, keeps partial plans open and releases cancelled plans", async () => {
@@ -222,9 +236,9 @@ describe("certificate workbench", () => {
       insertProjectPhase(ctx, await insertBlankProject(ctx), "Other", "a")
     )
     await expect(
-      client.mutation(planBatch, { ...batch, phaseId: foreign })
+      client.mutation(planBatch, { ...batch, phaseId: foreign, name })
     ).rejects.toThrow()
-    const id = await client.mutation(planBatch, { ...batch, phaseId })
+    const id = await client.mutation(planBatch, { ...batch, phaseId, name })
     await ready(a)
     await client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
     expect((await t.run((ctx) => ctx.db.get("tasks", id)))?.status).toBe(
@@ -234,6 +248,10 @@ describe("certificate workbench", () => {
       id,
       status: "cancelled",
     })
+    expect(
+      (await rows()).find((row) => row.flowId === b.flowId)?.details?.canPlan
+    ).toBe(true)
+    await client.mutation(api.tasks.mutations.reopenTask, { id })
     expect(
       (await rows()).find((row) => row.flowId === b.flowId)?.details?.canPlan
     ).toBe(true)
@@ -258,7 +276,7 @@ describe("certificate workbench", () => {
     await client.mutation(setAttached, { ...attach, projectId: other })
     const data = async () =>
       (await client.query(list, { ...args, projectId: other })).page[0].details
-    await client.mutation(planBatch, { ...batch, phaseId })
+    await client.mutation(planBatch, { ...batch, phaseId, name })
     expect(await data()).toMatchObject({
       batch: null,
       otherProject: true,
@@ -270,6 +288,38 @@ describe("certificate workbench", () => {
       otherProject: false,
       canPlan: true,
     })
+    await client.mutation(setAttached, attach)
+    expect(await data()).toMatchObject({
+      batch: null,
+      otherProject: false,
+      canPlan: true,
+    })
+  })
+
+  test("an old batch confirmation cannot record an order under its replacement", async () => {
+    const { client, batch, phaseId, ready, a, b, rows } = await setup()
+    const plan = { ...batch, phaseId, name }
+    const original = await client.mutation(planBatch, plan)
+    await ready(a)
+    await ready(b)
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: original,
+      status: "cancelled",
+    })
+    const replacement = await client.mutation(planBatch, {
+      ...plan,
+      name: "Order podium certificates · replacement",
+    })
+    const order = { ...batch, ...purchase }
+    await expect(
+      client.mutation(recordOrder, { ...order, batchTaskId: original })
+    ).rejects.toThrow("The print batch has changed")
+    expect(
+      (await rows()).every((row) => row.details?.orderRecorded === false)
+    ).toBe(true)
+    await expect(
+      client.mutation(recordOrder, { ...order, batchTaskId: replacement })
+    ).resolves.toEqual({ openBatchTaskIds: [] })
   })
 
   test("withdrawn approval blocks the entire order even after selection", async () => {
@@ -293,7 +343,7 @@ describe("certificate workbench", () => {
 
   test("cancelled competitions drop out of a plan and project reviewers still have a say", async () => {
     const { t, client, phaseId, batch, ready, lead, a, b } = await setup()
-    const taskId = await client.mutation(planBatch, { ...batch, phaseId })
+    const taskId = await client.mutation(planBatch, { ...batch, phaseId, name })
     await client.mutation(api.tasks.reviews.mutations.addReviewer, {
       taskId,
       reviewer: { type: "users", id: lead },
@@ -309,6 +359,91 @@ describe("certificate workbench", () => {
     expect((await t.run((ctx) => ctx.db.get("tasks", b.orderId)))?.status).toBe(
       "backlog"
     )
+  })
+
+  test("records the final purchase even if the linked task has outstanding work", async () => {
+    const { t, client, projectId, phaseId, batch, ready, a, b } = await setup()
+    const batchTaskId = await client.mutation(planBatch, {
+      ...batch,
+      phaseId,
+      name,
+      dueDate: "2027-01-21",
+    })
+    await t.run((ctx) =>
+      insertSeedTask(ctx, {
+        parent: { type: "tasks", id: batchTaskId },
+        order: "a",
+      })
+    )
+    await ready(a)
+    await ready(b)
+    expect(
+      await client.mutation(recordOrder, { ...batch, ...purchase })
+    ).toEqual({
+      openBatchTaskIds: [batchTaskId],
+    })
+    const result = await client.query(getBatch, { projectId, batchTaskId })
+    expect(result).toMatchObject({
+      id: batchTaskId,
+      dueDate: "2027-01-21",
+      completeMembership: true,
+    })
+    expect(result?.status).not.toBe("done")
+    expect(result?.members).toHaveLength(2)
+    expect(
+      result?.members.every(
+        (row) =>
+          row.details?.orderRecorded === true &&
+          row.details.purchase?.reference === "A42"
+      )
+    ).toBe(true)
+  })
+
+  test("batch detail is independent of queue filters and hides inaccessible competitions", async () => {
+    const { t, client, projectId, phaseId, batch, ready, a, b } = await setup()
+    const batchTaskId = await client.mutation(planBatch, {
+      ...batch,
+      phaseId,
+      name,
+      dueDate: null,
+    })
+    expect(
+      await client.query(getBatch, { projectId, batchTaskId: a.orderId })
+    ).toBeNull()
+    await ready(a)
+    await client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
+    const user = await t.run(async (ctx) => {
+      const id = await insertTestUser(ctx)
+      await ctx.db.insert("projectMembers", {
+        projectId,
+        member: { type: "users", id },
+      })
+      await ctx.db.patch("competitions", a.competitionId, {
+        people: { compLead: id, leadDelegate: null, organisers: [] },
+      })
+      return id
+    })
+    const restricted = t.withIdentity({ subject: user })
+    const args = { projectId, batchTaskId }
+    const detail = await restricted.query(getBatch, args)
+    expect(detail).toMatchObject({
+      id: batchTaskId,
+      name,
+      dueDate: null,
+      completeMembership: false,
+      members: [
+        { competitionId: a.competitionId, details: { orderRecorded: true } },
+      ],
+    })
+    expect(detail?.members).toHaveLength(1)
+    expect(JSON.stringify(detail)).not.toContain(b.competitionId)
+    await t.run((ctx) =>
+      ctx.db.patch("competitions", b.competitionId, { cancelledAt: Date.now() })
+    )
+    const unfiltered = await client.query(getBatch, args)
+    expect(
+      unfiltered?.members.find((row) => row.competitionId === b.competitionId)
+    ).toMatchObject({ inactiveReason: "Competition cancelled" })
   })
 
   test("migration previews and respects explicit detachment", async () => {

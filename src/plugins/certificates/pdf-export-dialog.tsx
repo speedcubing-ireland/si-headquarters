@@ -1,397 +1,281 @@
-import { useAction, useMutation } from "convex/react"
-import {
-  AlertCircleIcon,
-  ArrowRightIcon,
-  CheckCircle2Icon,
-  DownloadIcon,
-  ExternalLinkIcon,
-} from "lucide-react"
-import { useEffect, useState } from "react"
-import { toast } from "sonner"
+import { useAction } from "convex/react"
+import { AlertCircleIcon, DownloadIcon } from "lucide-react"
+import { useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Item, ItemActions, ItemContent, ItemMedia } from "@/components/ui/item"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item"
 import { ResponsiveModal } from "@/components/ui/responsive-modal"
 import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
 import type { ProjectPageData } from "@/features/shared/page-data"
-import { target, type CompleteRow } from "./board"
-import { PageStepper } from "./page-stepper"
-import { CertificatePreviewFrame } from "./preview-frame"
+import type { CompleteRow } from "./board"
 
 type ExportState =
-  | { kind: "idle" }
-  | { kind: "exporting" }
-  | { kind: "ready"; urls: string[]; filename: string; pageNumber: number }
-  | { kind: "error"; message: string; missingScope: boolean }
-
-async function triggerBrowserDownload(url: string, filename: string) {
-  const response = await fetch(url)
-  if (!response.ok) {
-    throw new Error(`Download failed (HTTP ${String(response.status)}).`)
-  }
-  const blob = await response.blob()
-  const objectUrl = URL.createObjectURL(blob)
-  try {
-    const anchor = document.createElement("a")
-    anchor.href = objectUrl
-    anchor.download = filename
-    document.body.append(anchor)
-    anchor.click()
-    anchor.remove()
-  } finally {
-    window.setTimeout(() => {
-      URL.revokeObjectURL(objectUrl)
-    }, 5_000)
-  }
-}
-
-async function triggerBrowserDownloadAndReport(url: string, filename: string) {
-  try {
-    await triggerBrowserDownload(url, filename)
-  } catch (caught) {
-    toast.error(unknownErrorMessage(caught))
-  }
-}
-
-function ExportRow({
-  row,
-  projectId,
-  pageNumber,
-  state,
-  onPageChange,
-  onExport,
-}: {
-  row: CompleteRow
-  projectId: Id<"projects">
-  pageNumber: number
-  state: ExportState
-  onPageChange: (page: number) => void
-  onExport: () => void
-}) {
-  const getPages = useAction(api.plugins.canva.exports.getDesignPages)
-  const setPdfPage = useMutation(api.plugins.certificates.mutations.setPdfPage)
-  const canva = row.details.canva
-  const canvaId = canva?.id
-  const canvaUrl = canva?.url ?? null
-  const [pages, setPages] = useState<
-    { pageNumber: number; thumbnailUrl: string | null }[] | null
-  >(null)
-  const [savingPage, setSavingPage] = useState(false)
-  const pageCount = pages !== null && pages.length > 0 ? pages.length : null
-  const activeThumb =
-    pages?.find((p) => p.pageNumber === pageNumber)?.thumbnailUrl ?? null
-
-  useEffect(() => {
-    if (canvaId === undefined || canvaUrl === null) return
-    let active = true
-    void getPages({ id: canvaId })
-      .then((res) => {
-        if (active && res.success) {
-          setPages(res.pages)
-        }
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
+  | { kind: "preparing" }
+  | { kind: "error"; message: string; reviewPage: boolean }
+  | {
+      kind: "prepared"
+      url: string
+      filename: string
+      downloading?: boolean
+      requested?: boolean
+      error?: string
     }
-  }, [canvaId, canvaUrl, getPages])
-
-  function commitPage(next: number) {
-    onPageChange(next)
-    if (row.details.canEdit && next !== row.details.pdfPage) {
-      setSavingPage(true)
-      void setPdfPage({
-        projectId,
-        item: target(row),
-        pageNumber: next,
-      })
-        .catch(() => undefined)
-        .finally(() => {
-          setSavingPage(false)
-        })
-    }
-  }
-
-  return (
-    <li className="grid gap-2.5">
-      <Item size="sm" className="rounded-none">
-        <ItemMedia>
-          <CertificatePreviewFrame
-            name={row.name}
-            details={row.details}
-            pageNumber={pageNumber}
-            overrideThumbnailUrl={activeThumb}
-            compact
-          />
-        </ItemMedia>
-        <ItemContent className="min-w-36 gap-0.5">
-          <span className="truncate text-sm font-medium">{row.name}</span>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {pageCount !== null
-              ? `Page ${String(pageNumber)} of ${String(pageCount)}`
-              : `Page ${String(pageNumber)}`}
-            {savingPage ? " · Saving…" : ""}
-          </span>
-        </ItemContent>
-        <ItemActions className="flex-wrap">
-          <PageStepper
-            value={pageNumber}
-            max={pageCount}
-            disabled={state.kind === "exporting"}
-            ariaLabel={`Page for ${row.name}`}
-            onCommit={commitPage}
-          />
-          {canva?.url != null ? (
-            <Button variant="ghost" size="sm" asChild>
-              <a href={canva.url} target="_blank" rel="noreferrer">
-                Canva
-                <ExternalLinkIcon />
-              </a>
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant={state.kind === "ready" ? "outline" : "default"}
-            disabled={canva?.url == null || state.kind === "exporting"}
-            onClick={onExport}
-          >
-            {state.kind === "exporting" ? (
-              <>
-                <Spinner />
-                Exporting…
-              </>
-            ) : state.kind === "ready" ? (
-              <>
-                <CheckCircle2Icon />
-                Download again
-              </>
-            ) : (
-              <>
-                <DownloadIcon />
-                PDF
-              </>
-            )}
-          </Button>
-        </ItemActions>
-      </Item>
-      {state.kind === "error" ? (
-        <div className="px-3 pb-3">
-          <Alert variant="destructive">
-            <AlertCircleIcon />
-            <AlertDescription className="wrap-anywhere">
-              {state.message}
-            </AlertDescription>
-          </Alert>
-        </div>
-      ) : null}
-      {state.kind === "ready" && state.urls.length > 0 ? (
-        <div className="px-3 pb-3">
-          <Alert>
-            <CheckCircle2Icon />
-            <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-              <span>
-                Page {String(state.pageNumber)} exported as {state.filename}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  const fileUrl = state.urls.at(0)
-                  if (fileUrl === undefined) return
-                  void triggerBrowserDownloadAndReport(fileUrl, state.filename)
-                }}
-              >
-                <DownloadIcon />
-                Download
-              </Button>
-            </AlertDescription>
-          </Alert>
-        </div>
-      ) : null}
-    </li>
-  )
-}
 
 export function PdfExportDialog({
   rows,
   project,
   close,
-  onProceedToOrder,
+  onEditPage,
 }: {
   rows: CompleteRow[]
   project: ProjectPageData
   close: () => void
-  onProceedToOrder?: () => void
+  onEditPage?: (row: CompleteRow) => void
 }) {
   const exportPdf = useAction(api.plugins.canva.exports.exportPdf)
-  const [pages, setPages] = useState<Record<string, number>>(() =>
-    Object.fromEntries(rows.map((row) => [row.flowId, row.details.pdfPage]))
-  )
-  const [states, setStates] = useState<Record<string, ExportState>>({})
+  const [states, setStates] = useState<Partial<Record<string, ExportState>>>({})
   const [batchRunning, setBatchRunning] = useState(false)
+  const busy =
+    batchRunning ||
+    rows.some(({ flowId }) => {
+      const state = states[flowId]
+      return (
+        state?.kind === "preparing" ||
+        (state?.kind === "prepared" && state.downloading === true)
+      )
+    })
 
-  const canOrderAll =
-    project.canUpdate && rows.every((row) => row.details.canOrder)
+  function update(row: CompleteRow, state: ExportState) {
+    setStates((previous) => ({ ...previous, [row.flowId]: state }))
+  }
 
-  async function runExport(row: CompleteRow) {
-    const canva = row.details.canva
-    if (canva?.url == null) return
-    const pageNumber = pages[row.flowId] ?? row.details.pdfPage
-    setStates((prev) => ({
-      ...prev,
-      [row.flowId]: { kind: "exporting" },
-    }))
+  async function prepare(row: CompleteRow) {
+    const { pdfPage, pdfPageId, canva } = row.details
+    if (canva?.designId == null) return
+    update(row, { kind: "preparing" })
     try {
       const result = await exportPdf({
-        id: canva.id,
-        pageNumber,
-        quality: "pro",
+        projectId: project._id,
+        flowId: row.flowId,
+        expectedDesignId: canva.designId,
+        expectedPageNumber: pdfPage,
+        expectedPageId: pdfPageId ?? undefined,
       })
-      if (!result.success) {
-        setStates((prev) => ({
-          ...prev,
-          [row.flowId]: {
-            kind: "error",
-            message: result.message,
-            missingScope: result.missingScope,
-          },
-        }))
-        return
-      }
-      setStates((prev) => ({
-        ...prev,
-        [row.flowId]: {
-          kind: "ready",
-          urls: result.urls,
-          filename: result.filename,
-          pageNumber,
-        },
-      }))
-      const fileUrl = result.urls.at(0)
-      if (fileUrl !== undefined) {
-        await triggerBrowserDownloadAndReport(fileUrl, result.filename)
-      }
+      update(
+        row,
+        result.success
+          ? { kind: "prepared", url: result.url, filename: result.filename }
+          : {
+              kind: "error",
+              message: result.message,
+              reviewPage: result.reviewPage,
+            }
+      )
     } catch (caught) {
-      setStates((prev) => ({
-        ...prev,
-        [row.flowId]: {
-          kind: "error",
-          message: unknownErrorMessage(caught, { includeConvexError: true }),
-          missingScope: false,
-        },
-      }))
+      update(row, {
+        kind: "error",
+        message: unknownErrorMessage(caught, { includeConvexError: true }),
+        reviewPage: false,
+      })
     }
   }
 
-  async function exportAll() {
+  async function download(
+    row: CompleteRow,
+    state: Extract<ExportState, { kind: "prepared" }>
+  ) {
+    update(row, { ...state, downloading: true, error: undefined })
+    try {
+      const response = await fetch(state.url)
+      if ([401, 403, 404, 410].includes(response.status)) {
+        update(row, {
+          kind: "error",
+          message:
+            "This Canva download is no longer available. Prepare it again.",
+          reviewPage: false,
+        })
+        return
+      }
+      if (!response.ok) throw new Error("Couldn’t download the prepared PDF.")
+      const objectUrl = URL.createObjectURL(await response.blob())
+      const link = document.createElement("a")
+      try {
+        link.href = objectUrl
+        link.download = state.filename
+        document.body.append(link)
+        link.click()
+      } finally {
+        link.remove()
+        window.setTimeout(() => {
+          URL.revokeObjectURL(objectUrl)
+        }, 5_000)
+      }
+      update(row, { ...state, requested: true, error: undefined })
+    } catch (caught) {
+      update(row, { ...state, error: unknownErrorMessage(caught) })
+    }
+  }
+
+  const remaining = rows.filter((row) => {
+    const state = states[row.flowId]
+    return (
+      row.details.canva?.designId != null &&
+      (state === undefined || (state.kind === "error" && !state.reviewPage))
+    )
+  })
+  const prepared = rows.filter((row) => states[row.flowId]?.kind === "prepared")
+  const failed = rows.filter((row) => {
+    const state = states[row.flowId]
+    return (
+      state?.kind === "error" ||
+      (state?.kind === "prepared" && state.error != null)
+    )
+  })
+
+  async function prepareRemaining() {
     setBatchRunning(true)
     try {
-      for (const row of rows) {
-        if (row.details.canva?.url == null) continue
-        await runExport(row)
-      }
-      toast.success("PDF export batch finished")
+      for (const row of remaining) await prepare(row)
     } finally {
       setBatchRunning(false)
     }
   }
 
-  const readyCount = rows.filter(
-    (row) => states[row.flowId]?.kind === "ready"
-  ).length
-
   return (
     <ResponsiveModal.Root
       open
       onOpenChange={(open) => {
-        if (!open && !batchRunning) close()
+        if (!open && !busy) close()
       }}
     >
       <ResponsiveModal.Content
-        desktopClassName="sm:max-w-2xl"
-        showCloseButton={!batchRunning}
+        desktopClassName="sm:max-w-xl"
+        showCloseButton={!busy}
       >
         <ResponsiveModal.Header>
           <ResponsiveModal.Title>
-            Export certificate PDF{rows.length === 1 ? "" : "s"}
+            Download certificate PDF{rows.length === 1 ? "" : "s"}
           </ResponsiveModal.Title>
           <ResponsiveModal.Description>
-            Choose the page to export for each certificate (defaults to page 1
-            and saves your choice).
+            PDFs use the page saved in each certificate’s details.
           </ResponsiveModal.Description>
         </ResponsiveModal.Header>
 
-        <ResponsiveModal.Body className="grid content-start gap-4">
-          <ul className="divide-y overflow-hidden rounded-lg border">
-            {rows.map((row) => (
-              <ExportRow
-                key={row.flowId}
-                row={row}
-                projectId={project._id}
-                pageNumber={pages[row.flowId] ?? row.details.pdfPage}
-                state={states[row.flowId] ?? { kind: "idle" }}
-                onPageChange={(next) => {
-                  setPages((prev) => ({ ...prev, [row.flowId]: next }))
-                }}
-                onExport={() => {
-                  void runExport(row)
-                }}
-              />
-            ))}
+        <ResponsiveModal.Body>
+          <ul className="divide-y">
+            {rows.map((row) => {
+              const state = states[row.flowId]
+              const preparing = state?.kind === "preparing"
+              const file = state?.kind === "prepared" ? state : null
+              const downloading = file?.downloading === true
+              const downloadRequested = file?.requested === true
+              const error =
+                state?.kind === "error" ? state.message : file?.error
+              const reviewPage = state?.kind === "error" && state.reviewPage
+              let actionLabel = "Prepare PDF"
+              if (preparing) actionLabel = "Preparing…"
+              else if (downloading) actionLabel = "Starting download…"
+              else if (file?.error != null) actionLabel = "Retry download"
+              else if (downloadRequested) actionLabel = "Download again"
+              else if (file) actionLabel = "Download PDF"
+              else if (state?.kind === "error")
+                actionLabel = "Retry preparation"
+              return (
+                <li key={row.flowId}>
+                  <Item size="sm">
+                    <ItemContent>
+                      <ItemTitle>{row.name}</ItemTitle>
+                      <ItemDescription>
+                        Page {row.details.pdfPage}
+                        {downloadRequested
+                          ? " · Download requested"
+                          : file
+                            ? " · Ready to download"
+                            : ""}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      {reviewPage ? (
+                        onEditPage && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => {
+                              onEditPage(row)
+                            }}
+                          >
+                            Review page
+                          </Button>
+                        )
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={
+                            file || rows.length === 1 ? "default" : "outline"
+                          }
+                          disabled={busy || row.details.canva?.designId == null}
+                          onClick={() => {
+                            if (file) void download(row, file)
+                            else void prepare(row)
+                          }}
+                        >
+                          {preparing || downloading ? <Spinner /> : null}
+                          {file && !downloading ? <DownloadIcon /> : null}
+                          {actionLabel}
+                        </Button>
+                      )}
+                    </ItemActions>
+                    {error != null ? (
+                      <Alert variant="destructive" className="basis-full">
+                        <AlertCircleIcon />
+                        <AlertDescription>{error}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                  </Item>
+                </li>
+              )
+            })}
           </ul>
         </ResponsiveModal.Body>
 
-        <ResponsiveModal.Footer className="flex flex-wrap items-center justify-between gap-2 sm:justify-between">
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {readyCount > 0
-              ? `${String(readyCount)} of ${String(rows.length)} exported`
-              : `${String(rows.length)} certificate${rows.length === 1 ? "" : "s"}`}
-          </span>
-          <div className="flex flex-wrap justify-end gap-2">
-            <ResponsiveModal.Close asChild>
-              <Button type="button" variant="outline" disabled={batchRunning}>
-                Close
-              </Button>
-            </ResponsiveModal.Close>
-            {rows.length > 1 ? (
-              <Button
-                type="button"
-                variant={canOrderAll && readyCount > 0 ? "outline" : "default"}
-                disabled={batchRunning}
-                onClick={() => {
-                  void exportAll()
-                }}
-              >
-                {batchRunning ? (
-                  <>
-                    <Spinner />
-                    Exporting…
-                  </>
-                ) : (
-                  <>
-                    <DownloadIcon />
-                    Export all PDFs
-                  </>
-                )}
-              </Button>
-            ) : null}
-            {canOrderAll && onProceedToOrder ? (
-              <Button
-                type="button"
-                variant={readyCount > 0 ? "default" : "secondary"}
-                disabled={batchRunning}
-                onClick={onProceedToOrder}
-              >
-                Record order
-                <ArrowRightIcon />
-              </Button>
-            ) : null}
-          </div>
+        <ResponsiveModal.Footer className="flex-wrap">
+          <p role="status" className="mr-auto text-sm text-muted-foreground">
+            {rows.length > 1
+              ? `${String(prepared.length)} of ${String(rows.length)} prepared${failed.length ? ` · ${String(failed.length)} need attention` : ""}`
+              : null}
+          </p>
+          <ResponsiveModal.Close asChild>
+            <Button type="button" variant="outline" disabled={busy}>
+              Close
+            </Button>
+          </ResponsiveModal.Close>
+          {rows.length > 1 && (remaining.length > 0 || batchRunning) ? (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                void prepareRemaining()
+              }}
+            >
+              {batchRunning ? <Spinner /> : null}
+              {batchRunning
+                ? "Preparing PDFs…"
+                : prepared.length > 0 || failed.length > 0
+                  ? "Prepare remaining PDFs"
+                  : "Prepare all PDFs"}
+            </Button>
+          ) : null}
         </ResponsiveModal.Footer>
       </ResponsiveModal.Content>
     </ResponsiveModal.Root>

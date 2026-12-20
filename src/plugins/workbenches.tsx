@@ -25,6 +25,27 @@ import {
   type WorkbenchId,
 } from "@/convex/workbenches/validators"
 import type { ProjectPageData } from "@/features/shared/page-data"
+import type { Id } from "@/convex/_generated/dataModel"
+
+const CertificateTaskWorkbenchLink = lazy(() =>
+  import("./certificates/planned-batches").then(({ TaskWorkbenchLink }) => ({
+    default: TaskWorkbenchLink,
+  }))
+)
+
+export function TaskWorkbenchLinks({
+  projectId,
+  taskId,
+}: {
+  projectId: Id<"projects">
+  taskId: Id<"tasks">
+}) {
+  return (
+    <Suspense fallback={null}>
+      <CertificateTaskWorkbenchLink projectId={projectId} taskId={taskId} />
+    </Suspense>
+  )
+}
 
 const registry = {
   certificates: {

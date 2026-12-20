@@ -16,15 +16,51 @@ A project can host a live view of recurring work across competitions. Its editor
 
 Use stable keys scoped to the competition and verify the parent relationship. Renames have no effect. Skip cancelled and completed competitions. Include undated and past active competitions so outstanding work remains visible. Omit competitions without the keyed flow. Flag incomplete flows and link to the source instead of guessing by label or name. Never treat cancellation as approval or purchase.
 
-## Interaction design
+## Certificate queue
 
-- A full-width section on the project page opens directly on the live queue. Use the existing card, typography, focus, dialog and colour conventions. A compact header shows the count and removal control. Filter by attention, review, ready to order and ordered. Search by competition or supplier. Sort by start date with undated competitions last. Attention puts overdue orders first, followed by deadlines within seven days, missing dates and setup or generation failures.
-- Desktop rows align milestones vertically for quick scanning. On narrow screens reflow each row into a labelled group with the same actions. Use text and symbols together. Name checkboxes and icon controls for assistive technology. Keep the selection count and actions close to the rows. Clear hidden selections when filters change.
-- Open a competition’s detail without losing the list. Show source task links, design actions, reviewers, deadline and order. Preserve form input on failure and expose the reason. Show loading, empty, filtered-empty and read-only states explicitly.
-- Limit batches to 20 competitions. Confirm the exact names before queuing Canva generation. Only idle or failed integrations with no existing output qualify. The task integration owns scheduling, timeout, errors and retries. A team member still shares the design and explicitly submits it. Manual designs remain possible without Canva.
-- **Plan batch** is optional. Select competitions, choose the project phase (default to the current phase), and create one ordinary “Order batch certificates” task. Default its due date to the earliest known order deadline. Planning may precede approval. A project without a phase can still use direct order recording. Never create coordination tasks on attachment or page load.
-- Show a planned batch link on each member. Recording the last outstanding order closes its coordination task in the same transaction or submits it to any reviewers added to that task. A manually completed coordination task never implies that purchases happened. Cancelling or deleting the planning task releases its reservation. An open plan reserves orders only while the project has the workbench attached. An order can be recorded directly without planning. Recording never sends anything to a supplier.
-- Show order details across attached projects. A reopened order ceases to count as ordered. The final milestone is the purchase.
+The project opens on a single responsive list. Use competition start dates to
+orient the list and the separate order-by dates to signal urgency. Use the
+standard list, selection, status, and dialog controls. Search and filters affect
+the queue, not access to existing print batches.
+
+Competition details hold the artwork, approval and order actions. Use the
+existing task integration to generate or link a design, confirm sharing, and
+request approval. A generated PDF does not satisfy the design or order step.
+
+Choose the Canva page in competition details. Downloads show the saved page
+without editing it. If the selection is unsaved, stale or unavailable, return
+to details instead of downloading different artwork. A preview must not pass a
+generic design cover off as the selected page. When Canva supplies a stable
+page ID, saving the page also saves that ID. A changed ID at the saved page
+position requires reselecting the artwork rather than downloading a different
+page. Older selections and designs without page IDs use the saved page number.
+
+## Plan and record print orders
+
+**Create print batch** is optional. Select up to 20 competitions and confirm
+the exact members, task name, project phase, assignee and due date before
+saving. The current phase and earliest known member order deadline are useful
+defaults. Projects without a phase can still record orders directly.
+
+Each print batch has one ordinary project task. Open the batch or its project
+task to see where work went and what remains. Batch membership is independent
+of filters on the queue. Resolve member names and purchase details using each
+viewer's access rather than copying that information onto a more widely visible
+task. Do not represent a permission-limited view as the whole batch.
+
+**Record order** records a purchase already placed externally; it does not
+contact suppliers. Confirm the exact competition set, supplier and optional
+reference. An order for a subset keeps the other members outstanding. If the
+last outstanding order can close or submit the coordination task for review,
+use the existing task status rules. If the task is blocked, retain the
+purchase record and leave the task open with its blocker. A manually completed
+project task is not evidence that an order was placed.
+
+Cancelling or deleting the planning task releases its reservation without
+removing purchases already recorded. Detaching the workbench also releases
+its reservations; reattaching it does not revive them. Reopening an order
+restores outstanding work without making an old receipt evidence of a new
+purchase.
 
 ## Implementation and release checks
 

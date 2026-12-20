@@ -8,8 +8,10 @@ import { resolveValidServiceToken } from "@/convex/integrations/tokens"
 import {
   CanvaMissingScopeError,
   fetchCanvaDesignMetadata,
+  fetchCanvaDesignPage,
   fetchCanvaDesignPages,
   runCanvaPdfExportJob,
+  type CanvaDesignPageInfo,
 } from "@/convex/plugins/canva/helpers"
 
 function safePdfFilename(title: string, pageNumber: number) {
@@ -30,6 +32,7 @@ export const getDesignPages = action({
       pageCount: v.nullable(v.number()),
       pages: v.array(
         v.object({
+          id: v.nullable(v.string()),
           pageNumber: v.number(),
           thumbnailUrl: v.nullable(v.string()),
         })
@@ -48,7 +51,7 @@ export const getDesignPages = action({
     | {
         success: true
         pageCount: number | null
-        pages: { pageNumber: number; thumbnailUrl: string | null }[]
+        pages: CanvaDesignPageInfo[]
       }
     | { success: false; missingScope: boolean; message: string }
   > => {
@@ -79,19 +82,21 @@ export const getDesignPages = action({
 
 export const exportPdf = action({
   args: {
-    id: v.id("taskIntegrations"),
-    pageNumber: v.number(),
-    quality: v.optional(v.union(v.literal("pro"), v.literal("regular"))),
+    projectId: v.id("projects"),
+    flowId: v.id("tasks"),
+    expectedDesignId: v.string(),
+    expectedPageNumber: v.number(),
+    expectedPageId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({
       success: v.literal(true),
-      urls: v.array(v.string()),
+      url: v.string(),
       filename: v.string(),
     }),
     v.object({
       success: v.literal(false),
-      missingScope: v.boolean(),
+      reviewPage: v.boolean(),
       message: v.string(),
     })
   ),
@@ -99,42 +104,83 @@ export const exportPdf = action({
     ctx,
     args
   ): Promise<
-    | { success: true; urls: string[]; filename: string }
-    | { success: false; missingScope: boolean; message: string }
+    | { success: true; url: string; filename: string }
+    | { success: false; reviewPage: boolean; message: string }
   > => {
-    const design: { designId: string } | null = await ctx.runQuery(
-      internal.plugins.canva.mutations.loadDesignForThumbnailRefresh,
-      { integrationRowId: args.id }
+    const design = await ctx.runQuery(
+      internal.plugins.certificates.queries.loadCertificatePdfPage,
+      { projectId: args.projectId, flowId: args.flowId }
     )
     if (design === null) {
       return {
         success: false,
-        missingScope: false,
-        message: "This task does not have a linked Canva design to export.",
+        reviewPage: true,
+        message: "This certificate no longer has a design you can export.",
       }
     }
+    const { designId, pageNumber, pageId } = design
+    if (
+      designId !== args.expectedDesignId ||
+      pageNumber !== args.expectedPageNumber ||
+      pageId !== (args.expectedPageId ?? null)
+    ) {
+      return {
+        success: false,
+        reviewPage: true,
+        message:
+          "The saved design or PDF page changed. Review it before exporting.",
+      }
+    }
+
     try {
       const accessToken = await resolveValidServiceToken(ctx, "canva")
-      const [metadata, result] = await Promise.all([
-        fetchCanvaDesignMetadata(accessToken, design.designId).catch(() => ({
-          title: "certificate",
-        })),
-        runCanvaPdfExportJob(accessToken, {
-          designId: design.designId,
-          pageNumber: args.pageNumber,
-          quality: args.quality ?? "pro",
-        }),
-      ])
+      const metadata = await fetchCanvaDesignMetadata(
+        accessToken,
+        designId
+      ).catch(() => null)
+      if (
+        metadata?.pageCount !== undefined &&
+        pageNumber > metadata.pageCount
+      ) {
+        return {
+          success: false,
+          reviewPage: true,
+          message: `Page ${String(pageNumber)} is no longer in Canva. Choose a new PDF page in certificate details.`,
+        }
+      }
+      if (pageId !== null) {
+        const page = await fetchCanvaDesignPage(
+          accessToken,
+          designId,
+          pageNumber
+        )
+        if (page?.id !== pageId) {
+          return {
+            success: false,
+            reviewPage: true,
+            message:
+              "Canva could not verify the saved artwork at this page. Review the page before exporting.",
+          }
+        }
+      }
+      const { urls } = await runCanvaPdfExportJob(accessToken, {
+        designId,
+        pageNumber,
+        quality: "pro",
+      })
       return {
         success: true,
-        urls: result.urls,
-        filename: safePdfFilename(metadata.title, args.pageNumber),
+        url: urls[0],
+        filename: safePdfFilename(metadata?.title ?? "certificate", pageNumber),
       }
     } catch (caught) {
       return {
         success: false,
-        missingScope: caught instanceof CanvaMissingScopeError,
-        message: unknownErrorMessage(caught, { includeConvexError: true }),
+        reviewPage: false,
+        message:
+          caught instanceof CanvaMissingScopeError
+            ? "Canva needs to be reconnected before this PDF can be exported."
+            : unknownErrorMessage(caught, { includeConvexError: true }),
       }
     }
   },

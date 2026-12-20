@@ -1,29 +1,12 @@
-import { Link } from "@tanstack/react-router"
-import { useMutation, usePaginatedQuery } from "convex/react"
-import {
-  ArrowUpRightIcon,
-  AwardIcon,
-  CalendarClockIcon,
-  CheckIcon,
-  ExternalLinkIcon,
-  FileDownIcon,
-  LayoutGridIcon,
-  Link2Icon,
-  ListIcon,
-  PackageCheckIcon,
-  SearchIcon,
-  SparklesIcon,
-  XIcon,
-} from "lucide-react"
+import { Link, useNavigate, useSearch } from "@tanstack/react-router"
+import { usePaginatedQuery } from "convex/react"
+import { AwardIcon, SearchIcon } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
-import { toast } from "sonner"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
+  CardAction,
   CardContent,
-  CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -40,355 +23,222 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group"
-import { Skeleton } from "@/components/ui/skeleton"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+} from "@/components/ui/item"
+import { ResponsiveModal } from "@/components/ui/responsive-modal"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
-import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
 import { MAX_BATCH_SIZE } from "@/convex/plugins/certificates/constants"
 import type { ProjectPageData } from "@/features/shared/page-data"
 import { useConfiguredToday } from "@/hooks/use-configured-today"
+import { requireTaskId } from "@/lib/convex-ids"
 import { formatDate } from "@/lib/format/dates"
-import { cn } from "@/lib/utils"
-import { format, parseISO } from "date-fns"
 import { BatchDialog } from "./batch-dialog"
 import {
+  approvalLabel,
+  boardActions,
   byDeadline,
-  byStart,
-  countdown,
-  daysUntil,
   deadlineState,
+  designStage,
   filters,
-  hasCanvaDesign,
-  isUnordered,
+  hasSteps,
   matchesFilter,
-  nextUnorderedCompetition,
-  statusSummary,
-  suggestedBatch,
+  orderLabel,
   type BatchAction,
   type CompleteRow,
   type Filter,
   type Row,
-  type ViewMode,
+  type SelectionAction,
 } from "./board"
 import { CertificateDetails } from "./details"
 import { LinkDesignDialog } from "./link-design-dialog"
 import { PdfExportDialog } from "./pdf-export-dialog"
-import { PlannedBatches } from "./planned-batches"
-import { CertificatePreviewFrame } from "./preview-frame"
-import { ProgressRail, StatusPill } from "./progress-rail"
+import { BatchDetails, PlannedBatches } from "./planned-batches"
 
 const pageSize = 30
-const VIEW_STORAGE_KEY = "si:certificates-workbench:view"
 
-function hasSteps(row: Row): row is CompleteRow {
-  return row.details !== null
-}
-
-function readStoredViewMode(): ViewMode {
-  try {
-    const value = window.localStorage.getItem(VIEW_STORAGE_KEY)
-    return value === "table" ? "table" : "grid"
-  } catch {
-    return "grid"
-  }
-}
-
-function OrderDeadlineBadge({
-  details,
-  today,
-  onSetDate,
-}: {
-  details: CompleteRow["details"]
-  today: string
-  onSetDate?: () => void
-}) {
-  const state = deadlineState(details, today)
-  if (state === "closed") {
-    return details.orderStatus === "done" && details.purchase ? (
-      <span className="inline-flex items-center gap-1 truncate text-xs text-emerald-700 dark:text-emerald-400">
-        <PackageCheckIcon className="size-3.5 shrink-0" />
-        <span className="truncate">{details.purchase.supplier}</span>
-      </span>
-    ) : (
-      <span className="text-xs text-muted-foreground">Closed</span>
-    )
-  }
-  if (state === "missing" || details.dueDate === null) {
-    if (onSetDate) {
-      return (
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={(event) => {
-            event.stopPropagation()
-            onSetDate()
-          }}
-          className="-ml-2 text-muted-foreground"
-        >
-          <CalendarClockIcon />
-          Set order date
-        </Button>
-      )
+type Dialog =
+  | { kind: "details"; flowId: Id<"tasks"> }
+  | { kind: "link"; flowId: Id<"tasks"> }
+  | { kind: "pdf"; flowIds: Id<"tasks">[]; returnTo?: Id<"tasks"> }
+  | {
+      kind: "batch"
+      action: BatchAction
+      batchTaskId?: Id<"tasks">
+      flowIds: Id<"tasks">[]
+      returnTo?: Id<"tasks">
     }
-    return (
-      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-        <CalendarClockIcon className="size-3.5 shrink-0" />
-        No order date
-      </span>
-    )
-  }
-  const label =
-    details.dueDate === today
-      ? "Order today"
-      : `Order by ${format(parseISO(details.dueDate), "d MMM")}`
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 text-xs font-medium tabular-nums",
-        state === "overdue"
-          ? "text-destructive"
-          : state === "soon"
-            ? "text-amber-700 dark:text-amber-400"
-            : "text-muted-foreground"
-      )}
-    >
-      <CalendarClockIcon className="size-3.5 shrink-0" />
-      {label}
-    </span>
-  )
-}
 
-function SelectionBar({
+function SelectionActions({
   rows,
+  onAction,
   clear,
-  begin,
-  exportPdfs,
 }: {
   rows: CompleteRow[]
+  onAction: (action: SelectionAction, rows: CompleteRow[]) => void
   clear: () => void
-  begin: (action: BatchAction) => void
-  exportPdfs: (rows: CompleteRow[]) => void
 }) {
-  const canGenerate = rows.every((r) => r.details.canGenerate)
-  const canPlan = rows.every((r) => r.details.canPlan)
-  const canOrder = rows.every((r) => r.details.canOrder)
-  const exportable = rows.filter(hasCanvaDesign)
-
+  const actions = boardActions(rows)
   return (
-    <div className="sticky bottom-3 z-20 mx-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/25 bg-card/95 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
-      <span
-        className="mr-auto flex items-center gap-2 text-xs font-semibold tabular-nums"
-        aria-live="polite"
-      >
-        <Badge className="tabular-nums">{rows.length}</Badge>
-        selected for batch
-      </span>
-      {canGenerate ? (
-        <Button
-          size="sm"
-          onClick={() => {
-            begin("generate")
-          }}
-        >
-          <SparklesIcon />
-          Generate
+    <div className="grid gap-2 rounded-md border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p aria-live="polite" className="text-sm font-medium">
+          {rows.length} selected
+        </p>
+        <Button type="button" size="sm" variant="ghost" onClick={clear}>
+          Clear selection
         </Button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {actions.map(({ action, label, eligible }) => (
+          <Button
+            key={action}
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={eligible !== rows.length}
+            onClick={() => {
+              onAction(action, rows)
+            }}
+          >
+            {label}
+            {eligible < rows.length
+              ? ` (${String(eligible)}/${String(rows.length)})`
+              : null}
+          </Button>
+        ))}
+      </div>
+      {actions.some(({ eligible }) => eligible !== rows.length) ? (
+        <p className="text-xs text-muted-foreground">
+          Each action needs every selected competition to be eligible. Open a
+          competition for details or change your selection.
+        </p>
       ) : null}
-      {exportable.length > 0 ? (
-        <Button
-          size="sm"
-          variant={canOrder ? "outline" : "default"}
-          onClick={() => {
-            exportPdfs(exportable)
-          }}
-        >
-          <FileDownIcon />
-          Export PDF
-          {exportable.length === 1 ? "" : `s (${String(exportable.length)})`}
-        </Button>
-      ) : null}
-      {canPlan ? (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            begin("plan")
-          }}
-        >
-          Plan batch
-        </Button>
-      ) : null}
-      {canOrder ? (
-        <Button
-          size="sm"
-          onClick={() => {
-            begin("order")
-          }}
-        >
-          Record order
-        </Button>
-      ) : null}
-      {!canGenerate && exportable.length === 0 && !canPlan && !canOrder ? (
-        <span className="text-xs text-muted-foreground">
-          Select rows with a common action.
-        </span>
-      ) : null}
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label="Clear selection"
-        onClick={clear}
-      >
-        <XIcon />
-      </Button>
     </div>
   )
 }
 
-function CardQuickAction({
+function QueueRow({
   row,
-  editable,
-  onGenerate,
-  onLink,
-  onExportPdf,
-  onConfirmShare,
-  onRecordOrder,
+  today,
+  canSelect,
+  selected,
+  selectionFull,
+  onSelect,
+  openDetails,
+  openBatch,
 }: {
-  row: CompleteRow
-  editable: boolean
-  onGenerate: () => void
-  onLink: () => void
-  onExportPdf: () => void
-  onConfirmShare: () => void
-  onRecordOrder: () => void
+  row: Row
+  today: string
+  canSelect: boolean
+  selected: boolean
+  selectionFull: boolean
+  onSelect: (selected: boolean) => void
+  openDetails: () => void
+  openBatch: (id: Id<"tasks">) => void
 }) {
   const d = row.details
-  const canva = d.canva
-  if (!editable) {
-    return canva?.url != null ? (
-      <Button size="xs" variant="ghost" asChild>
-        <a
-          href={canva.url}
-          target="_blank"
-          rel="noreferrer"
-          onClick={(event) => {
-            event.stopPropagation()
+  const deadline = d ? deadlineState(d, today) : "closed"
+  const batch = d?.batch
+  return (
+    <Item
+      role="listitem"
+      size="sm"
+      className="items-start rounded-none border-x-0 border-t-0 border-b border-border px-0 last:border-b-0"
+    >
+      {canSelect ? (
+        <Checkbox
+          className="mt-1"
+          checked={selected}
+          disabled={!selected && selectionFull}
+          aria-label={`Select ${row.name}`}
+          onCheckedChange={(next) => {
+            onSelect(next === true)
           }}
-        >
-          Open
-          <ExternalLinkIcon />
-        </a>
-      </Button>
-    ) : null
-  }
-  if (d.orderStatus === "done") {
-    return canva?.url != null ? (
-      <Button
-        size="xs"
-        variant="ghost"
-        onClick={(event) => {
-          event.stopPropagation()
-          onExportPdf()
-        }}
-      >
-        <FileDownIcon />
-        PDF
-      </Button>
-    ) : null
-  }
-  if (canva?.status === "awaiting_manual_share") {
-    return (
-      <Button
-        size="xs"
-        onClick={(event) => {
-          event.stopPropagation()
-          onConfirmShare()
-        }}
-      >
-        <CheckIcon />
-        Shared
-      </Button>
-    )
-  }
-  if (d.canOrder) {
-    return (
-      <div className="flex items-center gap-1">
-        {canva?.url != null ? (
+        />
+      ) : null}
+      <ItemContent className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          {d ? (
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0 text-left font-semibold whitespace-normal text-foreground"
+              onClick={openDetails}
+            >
+              {row.name}
+            </Button>
+          ) : (
+            <Link
+              to="/tasks/$id"
+              params={{ id: row.flowId }}
+              className="font-semibold underline-offset-4 hover:underline"
+            >
+              {row.name}
+            </Link>
+          )}
+          <span className="text-xs text-muted-foreground">
+            {row.start === null
+              ? "Competition date TBC"
+              : formatDate(row.start)}
+          </span>
+        </div>
+        {d ? (
+          <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <div className="flex gap-1">
+              <dt className="text-muted-foreground">Design:</dt>
+              <dd>{designStage(d).label}</dd>
+            </div>
+            <div className="flex gap-1">
+              <dt className="text-muted-foreground">Approval:</dt>
+              <dd>{approvalLabel(d)}</dd>
+            </div>
+            {deadline !== "closed" ? (
+              <div className="flex gap-1">
+                <dt className="text-muted-foreground">Order by:</dt>
+                <dd
+                  className={
+                    deadline === "overdue" ? "text-destructive" : undefined
+                  }
+                >
+                  {d.dueDate === null ? "Not set" : formatDate(d.dueDate)}
+                  {deadline === "overdue" ? " (overdue)" : null}
+                  {deadline === "soon" ? " (within 7 days)" : null}
+                </dd>
+              </div>
+            ) : null}
+            <div className="flex gap-1">
+              <dt className="text-muted-foreground">Order:</dt>
+              <dd>{orderLabel(d)}</dd>
+            </div>
+          </dl>
+        ) : (
+          <ItemDescription>
+            Certificate steps missing. Open the source task.
+          </ItemDescription>
+        )}
+        {batch ? (
           <Button
+            type="button"
+            variant="link"
             size="xs"
-            variant="outline"
-            onClick={(event) => {
-              event.stopPropagation()
-              onExportPdf()
+            className="h-auto w-fit p-0"
+            onClick={() => {
+              openBatch(batch.id)
             }}
           >
-            <FileDownIcon />
-            PDF
+            {batch.name}
           </Button>
         ) : null}
-        <Button
-          size="xs"
-          onClick={(event) => {
-            event.stopPropagation()
-            onRecordOrder()
-          }}
-        >
-          Order
-        </Button>
-      </div>
-    )
-  }
-  if (canva?.url != null) {
-    return (
-      <Button
-        size="xs"
-        variant="outline"
-        onClick={(event) => {
-          event.stopPropagation()
-          onExportPdf()
-        }}
-      >
-        <FileDownIcon />
-        PDF
-      </Button>
-    )
-  }
-  if (d.canGenerate || d.canLinkExisting) {
-    return (
-      <div className="flex items-center gap-1">
-        {d.canLinkExisting ? (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Link existing Canva design for ${row.name}`}
-            title="Link existing Canva design"
-            onClick={(event) => {
-              event.stopPropagation()
-              onLink()
-            }}
-          >
-            <Link2Icon />
-          </Button>
-        ) : null}
-        {d.canGenerate ? (
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={(event) => {
-              event.stopPropagation()
-              onGenerate()
-            }}
-          >
-            <SparklesIcon />
-            {canva?.status === "error" ? "Retry" : "Generate"}
-          </Button>
-        ) : null}
-      </div>
-    )
-  }
-  return null
+      </ItemContent>
+    </Item>
+  )
 }
 
 export default function CertificateWorkbench({
@@ -399,9 +249,11 @@ export default function CertificateWorkbench({
   actions: ReactNode
 }) {
   const today = useConfiguredToday()
-  const share = useMutation(
-    api.integrations.taskIntegrations.mutations.confirmManualStep
-  )
+  const navigate = useNavigate({ from: "/projects/$id" })
+  const { workbenchTask } = useSearch({ from: "/projects/$id" })
+  const activeBatchId =
+    workbenchTask !== undefined ? requireTaskId(workbenchTask) : null
+
   const { results, status, loadMore } = usePaginatedQuery(
     api.plugins.certificates.queries.list,
     { projectId: project._id },
@@ -411,750 +263,322 @@ export default function CertificateWorkbench({
     if (status === "CanLoadMore") loadMore(pageSize)
   }, [status, loadMore])
 
-  const [view, setView] = useState<ViewMode>(readStoredViewMode)
   const [filter, setFilter] = useState<Filter>("All")
   const [search, setSearch] = useState("")
   const [checked, setChecked] = useState<Id<"tasks">[]>([])
-  const [openState, setOpenState] = useState<{
-    flowId: Id<"tasks">
-    focusDate?: boolean
-  }>()
-  const open = openState?.flowId
-  const [batch, setBatch] = useState<{
-    action: BatchAction
-    rows: CompleteRow[]
-  }>()
-  const [pdfRows, setPdfRows] = useState<CompleteRow[]>()
-  const [linking, setLinking] = useState<CompleteRow>()
+  const [dialog, setDialog] = useState<Dialog | null>(null)
 
-  function changeView(next: ViewMode) {
-    setView(next)
-    try {
-      window.localStorage.setItem(VIEW_STORAGE_KEY, next)
-    } catch {
-      // Ignore storage failures in private browsing.
-    }
+  function setBatchRoute(batchTaskId: Id<"tasks"> | null) {
+    void navigate({
+      replace: batchTaskId === null,
+      resetScroll: false,
+      search: (previous) => ({
+        ...previous,
+        workbenchTask: batchTaskId ?? undefined,
+      }),
+    })
   }
 
-  function confirmShare(row: CompleteRow) {
-    const canva = row.details.canva
-    if (!canva) return
-    const integrationId = canva.id
-    async function apply() {
-      try {
-        await share({
-          id: integrationId,
-          expectedStatus: "awaiting_manual_share",
-          completedMessage: "Manual step confirmed.",
-        })
-        toast.success(`Marked ${row.name} design as shared`)
-      } catch (caught) {
-        toast.error(unknownErrorMessage(caught, { includeConvexError: true }))
-      }
-    }
-    void apply()
+  function run(
+    action: SelectionAction,
+    rows: CompleteRow[],
+    context?: { returnTo?: Id<"tasks">; batchTaskId?: Id<"tasks"> }
+  ) {
+    const flowIds = rows.map((row) => row.flowId)
+    setDialog(
+      action === "pdf"
+        ? { kind: "pdf", flowIds, ...context }
+        : { kind: "batch", action, flowIds, ...context }
+    )
   }
 
   const needle = search.trim().toLowerCase()
-  const found = results.filter((row) =>
-    [
-      row.name,
-      row.details?.purchase?.supplier,
-      row.details?.purchase?.reference,
-    ].some((value) => value?.toLowerCase().includes(needle) === true)
-  )
-  const visible = found
-    .filter((row) => matchesFilter(row.details, filter, today))
-    .sort(filter === "Attention" ? byDeadline : byStart)
-
-  const selectable = (row: Row) => {
-    const d = row.details
-    return (
-      project.canUpdate &&
-      d?.canEdit === true &&
-      (d.canOrder || d.canGenerate || d.canPlan || d.canva?.url != null)
+  const visible = results
+    .filter((row) =>
+      [
+        row.name,
+        row.details?.purchase?.supplier,
+        row.details?.purchase?.reference,
+      ].some((value) => value?.toLowerCase().includes(needle) === true)
     )
-  }
+    .filter((row) => matchesFilter(row.details, filter, today))
+    .sort(byDeadline)
+  const selectable = (row: Row) =>
+    project.canUpdate &&
+    row.details?.canEdit === true &&
+    hasSteps(row) &&
+    boardActions([row]).some((action) => action.eligible > 0)
+
   const selected = visible
     .filter(hasSteps)
-    .filter((row) => selectable(row) && checked.includes(row.flowId))
+    .filter((row) => checked.includes(row.flowId) && selectable(row))
 
-  const nextUp = nextUnorderedCompetition(results)
-  const nextUpDays = nextUp ? daysUntil(nextUp.start, today) : null
-  const nextUpUrgency =
-    nextUpDays !== null && nextUpDays < 0
-      ? "overdue"
-      : nextUpDays !== null && nextUpDays <= 14
-        ? "soon"
-        : "normal"
-  const nextBatch = suggestedBatch(results)
-  const unorderedCount = results.filter((r) => isUnordered(r.details)).length
-
-  const detail = results.find((row) => row.flowId === open)
-  const group = detail?.details?.purchase?.groupId
-  const loading = status !== "Exhausted"
-
-  function toggleRow(row: Row, next: boolean) {
-    const ids = selected.map((item) => item.flowId)
-    setChecked(
-      next ? [...ids, row.flowId] : ids.filter((id) => id !== row.flowId)
+  // Resolve the IDs against the current query, including any rows in the open
+  // batch that are outside the queue (for example a completed competition).
+  function renderDialogs(batchRows: CompleteRow[]) {
+    if (!dialog) return null
+    const available = new Map(
+      [...results.filter(hasSteps), ...batchRows].map((row) => [
+        row.flowId,
+        row,
+      ])
     )
-  }
-
-  return (
-    <Card className="@container/wb col-span-full gap-0 overflow-clip pb-0">
-      <CardHeader className="flex flex-wrap items-center gap-3 pb-3 @md/wb:px-5 @md/wb:pb-4">
-        <div className="grid min-w-0 flex-1 gap-1">
-          <CardTitle className="flex items-center gap-2">
-            <AwardIcon className="size-4.5 shrink-0" />
-            <span className="truncate">Certificates</span>
-          </CardTitle>
-          <CardDescription className="truncate text-xs">
-            {project.canUpdate
-              ? "Artwork, print PDFs & batch orders"
-              : "Read-only certificate queue"}
-          </CardDescription>
-        </div>
-        <div className="flex items-center gap-2 @sm/wb:order-last">
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={view}
-            aria-label="View mode"
-            onValueChange={(next) => {
-              if (next === "grid" || next === "table") changeView(next)
-            }}
-          >
-            <ToggleGroupItem
-              value="grid"
-              aria-label="Gallery view"
-              className="px-2"
-            >
-              <LayoutGridIcon />
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="table"
-              aria-label="Table view"
-              className="px-2"
-            >
-              <ListIcon />
-            </ToggleGroupItem>
-          </ToggleGroup>
-          {actions !== null ? (
-            <>
-              <span aria-hidden className="h-4 w-px bg-border" />
-              {actions}
-            </>
-          ) : null}
-        </div>
-        <InputGroup className="w-full @sm/wb:w-48">
-          <InputGroupAddon align="inline-start">
-            <SearchIcon aria-hidden />
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            aria-label="Search competitions and suppliers"
-            placeholder="Search competitions…"
-            className="text-xs"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value)
-              setChecked([])
-            }}
-          />
-        </InputGroup>
-      </CardHeader>
-
-      {/* Next Order Horizon banner */}
-      {results.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-y bg-muted/20 px-4 py-3 @md/wb:px-5">
-          {nextUp ? (
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <span
-                className={cn(
-                  "h-8 w-0.5 shrink-0 rounded-full",
-                  nextUpUrgency === "overdue"
-                    ? "bg-destructive"
-                    : nextUpUrgency === "soon"
-                      ? "bg-amber-500"
-                      : "bg-muted-foreground/40"
-                )}
-              />
-              <div className="grid min-w-0 gap-0.5">
-                <span className="text-[10px] font-medium tracking-[0.06em] text-muted-foreground/75 uppercase">
-                  Next unordered
-                </span>
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <button
-                    type="button"
-                    className="truncate rounded-sm text-left text-sm font-semibold hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-                    onClick={() => {
-                      if (hasSteps(nextUp))
-                        setOpenState({ flowId: nextUp.flowId })
-                    }}
-                  >
-                    {nextUp.name}
-                  </button>
-                  <span
-                    className={cn(
-                      "text-xs font-medium whitespace-nowrap tabular-nums",
-                      nextUpUrgency === "overdue"
-                        ? "text-destructive"
-                        : nextUpUrgency === "soon"
-                          ? "text-amber-700 dark:text-amber-400"
-                          : "text-muted-foreground"
-                    )}
-                  >
-                    {countdown(nextUp.start, today)}
-                    {nextUp.start !== null
-                      ? ` · ${formatDate(nextUp.start)}`
-                      : ""}
-                  </span>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
-              <PackageCheckIcon className="size-4" />
-              All active competitions ordered
-            </div>
-          )}
-
-          {project.canUpdate && nextBatch.length > 0 ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setFilter("All")
-                setSearch("")
-                setChecked(nextBatch.map((row) => row.flowId))
-              }}
-            >
-              Prepare batch
-              <Badge variant="secondary" className="tabular-nums">
-                {nextBatch.length}
-              </Badge>
-            </Button>
-          ) : unorderedCount > 0 ? (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {unorderedCount} awaiting order
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Filter pills */}
-      <div
-        className="flex [scrollbar-width:none] items-center gap-1 overflow-x-auto border-b px-3 py-2 @md/wb:px-4 [&::-webkit-scrollbar]:hidden"
-        aria-label="Filter competitions"
-        role="group"
+    const lookup = (id: Id<"tasks">) => available.get(id)
+    const close = () => {
+      setDialog(null)
+    }
+    const back = (flowId: Id<"tasks"> | undefined) => {
+      setDialog(flowId && lookup(flowId) ? { kind: "details", flowId } : null)
+    }
+    const unavailable = (
+      <ResponsiveModal.Root
+        open
+        onOpenChange={(open) => {
+          if (!open) close()
+        }}
       >
-        {filters.map((label) => {
-          const count = found.filter((row) =>
-            matchesFilter(row.details, label, today)
-          ).length
-          const active = filter === label
-          return (
-            <Button
-              key={label}
-              size="xs"
-              variant={active ? "secondary" : "ghost"}
-              aria-pressed={active}
-              className={cn(
-                "h-7 shrink-0 rounded-full px-2.5",
-                !active &&
-                  (count === 0
-                    ? "text-muted-foreground/60 hover:text-muted-foreground"
-                    : "text-muted-foreground hover:text-foreground")
-              )}
-              onClick={() => {
-                setFilter(label)
-                setChecked([])
-              }}
-            >
-              {label}
-              <Badge
-                variant={active ? "outline" : "secondary"}
-                className={cn(
-                  "h-4 min-w-4 px-1 text-[11px] tabular-nums",
-                  active && "bg-background/75"
-                )}
-              >
-                {count}
-              </Badge>
-            </Button>
-          )
-        })}
-      </div>
-
-      {!loading && filter === "All" && needle === "" ? (
-        <PlannedBatches
-          rows={visible.filter(hasSteps)}
-          canUpdate={project.canUpdate}
-          record={(rows) => {
-            setBatch({ action: "order", rows })
-          }}
-          exportPdfs={(rows) => {
-            setPdfRows(rows)
-          }}
-        />
-      ) : null}
-
-      {/* Main content */}
-      {loading && visible.length === 0 ? (
-        <div
-          className="grid grid-cols-1 gap-4 p-4 @sm/wb:grid-cols-2 @md/wb:p-5"
-          role="status"
-        >
-          <span className="sr-only">Loading competitions</span>
-          {[0, 1].map((i) => (
-            <div key={i} className="grid gap-2">
-              <Skeleton className="aspect-[1.414/1] rounded-xl" />
-              <Skeleton className="h-4 w-2/3" />
-              <Skeleton className="h-3 w-1/2" />
-            </div>
-          ))}
-        </div>
-      ) : visible.length === 0 ? (
-        <Empty className="py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <AwardIcon />
-            </EmptyMedia>
-            <EmptyTitle>
-              {results.length
-                ? "No matching competitions"
-                : "No active certificate tasks"}
-            </EmptyTitle>
-            <EmptyDescription>
-              {results.length
-                ? "Try a different search term or switch back to All."
-                : "Competitions using the Podium Certificates flow appear here automatically."}
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : view === "grid" ? (
-        <div className="grid grid-cols-1 gap-4 p-4 @sm/wb:grid-cols-2 @md/wb:p-5">
-          {visible.map((row) => {
-            const d = row.details
-            const isSelectable = selectable(row)
-            const isChecked = isSelectable && checked.includes(row.flowId)
-            const isNext = nextUp?.flowId === row.flowId
-            const statusState = statusSummary(d)
-
-            if (!d) {
-              return (
-                <Link
-                  key={row.flowId}
-                  to="/tasks/$id"
-                  params={{ id: row.flowId }}
-                  className="group/cert block rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                >
-                  <Card
-                    size="sm"
-                    className="h-full gap-0 pt-0 ring-destructive/30 transition hover:ring-destructive/60"
-                  >
-                    <CertificatePreviewFrame name={row.name} details={null}>
-                      <StatusPill
-                        state={statusState}
-                        className="absolute top-2.5 right-2.5"
-                      />
-                    </CertificatePreviewFrame>
-                    <CardContent className="grid gap-1 p-3.5">
-                      <span className="truncate font-semibold">{row.name}</span>
-                      <span className="inline-flex items-center gap-1 text-xs text-destructive">
-                        Check missing certificate steps
-                        <ArrowUpRightIcon className="size-3.5 shrink-0" />
-                      </span>
-                    </CardContent>
-                  </Card>
-                </Link>
-              )
-            }
-
-            return (
-              <Card
-                key={row.flowId}
-                size="sm"
-                className={cn(
-                  "group/cert gap-0 pt-0 transition-all",
-                  isChecked
-                    ? "ring-2 ring-primary"
-                    : "hover:shadow-sm hover:ring-foreground/20"
-                )}
-              >
-                <div className="relative">
-                  <button
-                    type="button"
-                    className="block w-full text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-                    onClick={() => {
-                      setOpenState({ flowId: row.flowId })
-                    }}
-                  >
-                    <CertificatePreviewFrame
-                      name={row.name}
-                      details={d}
-                      overlaySpace
-                    />
-                  </button>
-                  {isSelectable ? (
-                    <Checkbox
-                      checked={isChecked}
-                      aria-label={`Select ${row.name}`}
-                      disabled={!isChecked && selected.length >= MAX_BATCH_SIZE}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                      }}
-                      onCheckedChange={(next) => {
-                        toggleRow(row, next === true)
-                      }}
-                      className="absolute top-2.5 left-2.5 z-10 bg-background/90 shadow-xs backdrop-blur-sm"
-                    />
-                  ) : null}
-                  <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1.5">
-                    {isNext ? (
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          "backdrop-blur-sm",
-                          nextUpUrgency === "overdue"
-                            ? "border-destructive/40 bg-destructive/15 text-destructive"
-                            : nextUpUrgency === "soon"
-                              ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                              : "bg-background/85 text-foreground"
-                        )}
-                      >
-                        Next up
-                      </Badge>
-                    ) : null}
-                    <StatusPill state={statusState} />
-                  </div>
-                  {d.canva?.url != null ? (
-                    <Badge
-                      variant="outline"
-                      className="pointer-events-none absolute bottom-2 left-2.5 bg-background/85 font-mono text-[11px] tabular-nums backdrop-blur-sm"
-                    >
-                      p.{String(d.pdfPage)}
-                    </Badge>
-                  ) : null}
-                </div>
-
-                <CardContent className="flex flex-1 flex-col gap-3.5 px-3.5 pt-3.5 pb-3">
-                  <button
-                    type="button"
-                    className="grid gap-1 rounded-sm text-left focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-                    onClick={() => {
-                      setOpenState({ flowId: row.flowId })
-                    }}
-                  >
-                    <span
-                      className="truncate text-sm leading-snug font-semibold"
-                      title={row.name}
-                    >
-                      {row.name}
-                    </span>
-                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-                      <span
-                        className={cn(
-                          "font-medium",
-                          isUnordered(d) &&
-                            (() => {
-                              const days = daysUntil(row.start, today)
-                              if (days !== null && days < 0)
-                                return "text-destructive"
-                              if (days !== null && days <= 14)
-                                return "text-amber-700 dark:text-amber-400"
-                              return ""
-                            })()
-                        )}
-                      >
-                        {countdown(row.start, today)}
-                      </span>
-                      {row.start !== null ? (
-                        <>
-                          <span
-                            aria-hidden
-                            className="text-muted-foreground/40"
-                          >
-                            ·
-                          </span>
-                          <span>{formatDate(row.start)}</span>
-                        </>
-                      ) : null}
-                    </span>
-                  </button>
-
-                  <ProgressRail details={d} />
-                </CardContent>
-
-                <CardFooter className="mt-auto items-center justify-between gap-2 px-3.5 py-2.5">
-                  <OrderDeadlineBadge
-                    details={d}
-                    today={today}
-                    onSetDate={
-                      project.canUpdate && d.canEdit
-                        ? () => {
-                            setOpenState({
-                              flowId: row.flowId,
-                              focusDate: true,
-                            })
-                          }
-                        : undefined
-                    }
-                  />
-                  <CardQuickAction
-                    row={row}
-                    editable={project.canUpdate && d.canEdit}
-                    onGenerate={() => {
-                      setBatch({ action: "generate", rows: [row] })
-                    }}
-                    onLink={() => {
-                      setLinking(row)
-                    }}
-                    onExportPdf={() => {
-                      setPdfRows([row])
-                    }}
-                    onConfirmShare={() => {
-                      confirmShare(row)
-                    }}
-                    onRecordOrder={() => {
-                      setBatch({ action: "order", rows: [row] })
-                    }}
-                  />
-                </CardFooter>
-              </Card>
-            )
-          })}
-        </div>
-      ) : (
-        <div className="divide-y overflow-hidden rounded-b-xl">
-          <div
-            aria-hidden
-            className="hidden grid-cols-[1.25rem_minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-3 bg-muted/30 px-4 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase @md/wb:px-5 @xl/wb:grid"
-          >
-            <span />
-            <span>Competition</span>
-            <span>Progress</span>
-            <span className="text-right">Status &amp; action</span>
-          </div>
-          {visible.map((row) => {
-            const d = row.details
-            const isSelectable = selectable(row)
-            const isChecked = isSelectable && checked.includes(row.flowId)
-
-            if (!d) {
-              return (
-                <div
-                  key={row.flowId}
-                  className="flex items-center gap-3 px-4 py-3 @md/wb:px-5"
-                >
-                  <span className="size-4 shrink-0" />
-                  <Link
-                    to="/tasks/$id"
-                    params={{ id: row.flowId }}
-                    className="flex flex-1 flex-wrap items-center justify-between gap-2 hover:underline"
-                  >
-                    <span className="font-medium">{row.name}</span>
-                    <span className="inline-flex items-center gap-1 text-xs text-destructive">
-                      Check missing certificate steps
-                      <ArrowUpRightIcon className="size-3.5 shrink-0" />
-                    </span>
-                  </Link>
-                </div>
-              )
-            }
-
-            return (
-              <div
-                key={row.flowId}
-                className={cn(
-                  "grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3 transition hover:bg-muted/25 @md/wb:px-5 @xl/wb:grid-cols-[1.25rem_minmax(0,1.2fr)_minmax(0,1fr)_auto]",
-                  isChecked && "bg-primary/5"
-                )}
-              >
-                {isSelectable ? (
-                  <Checkbox
-                    checked={isChecked}
-                    aria-label={`Select ${row.name}`}
-                    disabled={!isChecked && selected.length >= MAX_BATCH_SIZE}
-                    onCheckedChange={(next) => {
-                      toggleRow(row, next === true)
-                    }}
-                  />
-                ) : (
-                  <span className="size-4" />
-                )}
-
-                <button
-                  type="button"
-                  className="flex min-w-0 items-center gap-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                  onClick={() => {
-                    setOpenState({ flowId: row.flowId })
-                  }}
-                >
-                  <CertificatePreviewFrame
-                    name={row.name}
-                    details={d}
-                    compact
-                  />
-                  <span className="grid min-w-0 gap-0.5">
-                    <span
-                      className="truncate text-sm font-medium"
-                      title={row.name}
-                    >
-                      {row.name}
-                    </span>
-                    <span className="truncate text-xs text-muted-foreground tabular-nums">
-                      {countdown(row.start, today)}
-                      {row.start !== null ? ` · ${formatDate(row.start)}` : ""}
-                    </span>
-                  </span>
-                </button>
-
-                <div className="col-start-2 @xl/wb:col-start-auto">
-                  <ProgressRail details={d} compact />
-                </div>
-
-                <div className="col-start-2 flex flex-wrap items-center justify-between gap-2 @xl/wb:col-start-auto @xl/wb:flex-nowrap @xl/wb:justify-end">
-                  <OrderDeadlineBadge
-                    details={d}
-                    today={today}
-                    onSetDate={
-                      project.canUpdate && d.canEdit
-                        ? () => {
-                            setOpenState({
-                              flowId: row.flowId,
-                              focusDate: true,
-                            })
-                          }
-                        : undefined
-                    }
-                  />
-                  <CardQuickAction
-                    row={row}
-                    editable={project.canUpdate && d.canEdit}
-                    onGenerate={() => {
-                      setBatch({ action: "generate", rows: [row] })
-                    }}
-                    onLink={() => {
-                      setLinking(row)
-                    }}
-                    onExportPdf={() => {
-                      setPdfRows([row])
-                    }}
-                    onConfirmShare={() => {
-                      confirmShare(row)
-                    }}
-                    onRecordOrder={() => {
-                      setBatch({ action: "order", rows: [row] })
-                    }}
-                  />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {selected.length > 0 ? (
-        <div className="pb-3">
-          <SelectionBar
-            rows={selected}
-            clear={() => {
-              setChecked([])
-            }}
-            begin={(action) => {
-              setBatch({ action, rows: selected })
-            }}
-            exportPdfs={(rows) => {
-              setPdfRows(rows)
+        <ResponsiveModal.Content>
+          <ResponsiveModal.Header>
+            <ResponsiveModal.Title>Selection changed</ResponsiveModal.Title>
+            <ResponsiveModal.Description>
+              One or more competitions are no longer available. Return to the
+              queue and check your selection.
+            </ResponsiveModal.Description>
+          </ResponsiveModal.Header>
+          <ResponsiveModal.Footer>
+            <ResponsiveModal.Close asChild>
+              <Button type="button" variant="outline">
+                Close
+              </Button>
+            </ResponsiveModal.Close>
+          </ResponsiveModal.Footer>
+        </ResponsiveModal.Content>
+      </ResponsiveModal.Root>
+    )
+    if (dialog.kind === "details" || dialog.kind === "link") {
+      const row = lookup(dialog.flowId)
+      if (!row) return unavailable
+      if (dialog.kind === "link") {
+        return row.details.canva ? (
+          <LinkDesignDialog
+            integrationId={row.details.canva.id}
+            competitionName={row.name}
+            close={() => {
+              back(row.flowId)
             }}
           />
-        </div>
-      ) : null}
-
-      {loading && visible.length > 0 ? (
-        <p
-          className="border-t p-3 text-center text-xs text-muted-foreground"
-          role="status"
-        >
-          Loading more competitions…
-        </p>
-      ) : null}
-
-      {detail && hasSteps(detail) && !batch && !pdfRows && !linking ? (
+        ) : (
+          unavailable
+        )
+      }
+      const group = row.details.purchase?.groupId
+      return (
         <CertificateDetails
-          key={detail.flowId}
+          key={row.flowId}
           projectId={project._id}
-          row={detail}
-          focusDate={openState?.focusDate === true}
-          editable={project.canUpdate && detail.details.canEdit}
+          row={row}
+          editable={project.canUpdate && row.details.canEdit}
           companions={
             group !== undefined
               ? results
                   .filter(
-                    (row) =>
-                      row.flowId !== open &&
-                      row.details?.purchase?.groupId === group
+                    (other) =>
+                      other.flowId !== row.flowId &&
+                      other.details?.purchase?.groupId === group
                   )
-                  .map((row) => row.name)
+                  .map((other) => other.name)
               : []
           }
-          close={() => {
-            setOpenState(undefined)
-          }}
+          close={close}
           onAction={(action) => {
-            setBatch({ action, rows: [detail] })
+            run(action, [row], { returnTo: row.flowId })
           }}
           onExportPdf={() => {
-            setPdfRows([detail])
+            run("pdf", [row], { returnTo: row.flowId })
           }}
           onLinkDesign={() => {
-            setLinking(detail)
+            setDialog({ kind: "link", flowId: row.flowId })
           }}
         />
-      ) : null}
+      )
+    }
+    const rows = dialog.flowIds.flatMap((id) => {
+      const row = lookup(id)
+      return row ? [row] : []
+    })
+    if (dialog.kind === "pdf" && rows.length !== dialog.flowIds.length)
+      return unavailable
+    return dialog.kind === "pdf" ? (
+      <PdfExportDialog
+        rows={rows}
+        project={project}
+        close={() => {
+          back(dialog.returnTo)
+        }}
+        onEditPage={(row) => {
+          setDialog({ kind: "details", flowId: row.flowId })
+        }}
+      />
+    ) : (
+      <BatchDialog
+        action={dialog.action}
+        rows={rows}
+        expectedCount={dialog.flowIds.length}
+        batchTaskId={dialog.batchTaskId}
+        project={project}
+        close={(success) => {
+          if (success) {
+            close()
+            setChecked([])
+          } else {
+            back(dialog.returnTo)
+          }
+        }}
+        onCreated={(id) => {
+          setBatchRoute(id)
+        }}
+      />
+    )
+  }
 
-      {pdfRows ? (
-        <PdfExportDialog
-          rows={pdfRows}
-          project={project}
-          close={() => {
-            setPdfRows(undefined)
-          }}
-          onProceedToOrder={() => {
-            const rowsToOrder = pdfRows
-            setPdfRows(undefined)
-            setBatch({ action: "order", rows: rowsToOrder })
-          }}
-        />
-      ) : null}
+  return (
+    <Card className="col-span-full">
+      <CardHeader>
+        <CardTitle>Certificates</CardTitle>
+        <CardAction>{actions}</CardAction>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        <PlannedBatches rows={results} open={setBatchRoute} />
 
-      {linking && linking.details.canva ? (
-        <LinkDesignDialog
-          integrationId={linking.details.canva.id}
-          competitionName={linking.name}
-          close={() => {
-            setLinking(undefined)
-          }}
-        />
-      ) : null}
-
-      {batch ? (
-        <BatchDialog
-          {...batch}
-          project={project}
-          close={(success) => {
-            setBatch(undefined)
-            if (success) {
-              setOpenState(undefined)
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="min-w-40 flex-1">
+            <InputGroupAddon align="inline-start">
+              <SearchIcon aria-hidden />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search competitions and suppliers"
+              placeholder="Search competitions…"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setChecked([])
+              }}
+            />
+          </InputGroup>
+          <NativeSelect
+            aria-label="Filter certificate competitions"
+            value={filter}
+            onChange={(event) => {
+              const next = filters.find((value) => value === event.target.value)
+              if (next) setFilter(next)
               setChecked([])
-            }
+            }}
+          >
+            {filters.map((value) => (
+              <NativeSelectOption key={value} value={value}>
+                {value}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+
+        {selected.length > 0 ? (
+          <SelectionActions
+            rows={selected}
+            onAction={run}
+            clear={() => {
+              setChecked([])
+            }}
+          />
+        ) : project.canUpdate && visible.some(selectable) ? (
+          <p className="text-sm text-muted-foreground">
+            Select competitions to create a print batch or take another action.
+          </p>
+        ) : null}
+        {visible.length > 0 ? (
+          <ItemGroup aria-label="Certificate competitions" className="gap-0">
+            {visible.map((row) => {
+              const canSelect = selectable(row)
+              const isSelected = canSelect && checked.includes(row.flowId)
+              return (
+                <QueueRow
+                  key={row.flowId}
+                  row={row}
+                  today={today}
+                  canSelect={canSelect}
+                  selected={isSelected}
+                  selectionFull={selected.length >= MAX_BATCH_SIZE}
+                  onSelect={(next) => {
+                    setChecked((previous) =>
+                      next
+                        ? [...previous, row.flowId]
+                        : previous.filter((id) => id !== row.flowId)
+                    )
+                  }}
+                  openDetails={() => {
+                    setDialog({ kind: "details", flowId: row.flowId })
+                  }}
+                  openBatch={setBatchRoute}
+                />
+              )
+            })}
+          </ItemGroup>
+        ) : status === "Exhausted" ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <AwardIcon />
+              </EmptyMedia>
+              <EmptyTitle>
+                {results.length
+                  ? "No matching competitions"
+                  : "No active certificate tasks"}
+              </EmptyTitle>
+              <EmptyDescription>
+                {results.length
+                  ? "Try changing the search or filter."
+                  : "Active competitions with the Podium Certificates flow appear here."}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : null}
+        {status !== "Exhausted" ? (
+          <p
+            role="status"
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+          >
+            <Spinner />
+            Loading competitions…
+          </p>
+        ) : null}
+      </CardContent>
+
+      {activeBatchId ? (
+        <BatchDetails
+          project={project}
+          batchTaskId={activeBatchId}
+          dialogOpen={dialog !== null}
+          close={() => {
+            setDialog(null)
+            setBatchRoute(null)
           }}
-        />
-      ) : null}
+          openCompetition={(flowId) => {
+            setDialog({ kind: "details", flowId })
+          }}
+          run={(action, rows) => {
+            run(
+              action,
+              rows,
+              action === "order" ? { batchTaskId: activeBatchId } : undefined
+            )
+          }}
+        >
+          {renderDialogs}
+        </BatchDetails>
+      ) : (
+        renderDialogs([])
+      )}
     </Card>
   )
 }

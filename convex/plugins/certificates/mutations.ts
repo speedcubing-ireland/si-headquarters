@@ -5,10 +5,15 @@ import {
   mutation,
   type MutationCtx,
 } from "@/convex/_generated/server"
+import { parseLocalDate } from "@/convex/competitions/dates"
 import { throwForbidden } from "@/convex/errors"
 import { queueTaskIntegration } from "@/convex/integrations/taskIntegrations/mutations"
 import { scheduleTaskStatusNotifications } from "@/convex/notifications/events"
-import { requireProjectForUpdate } from "@/convex/projects/access"
+import { buildPrincipalForUserId } from "@/convex/permissions/principal"
+import {
+  canReadProject,
+  requireProjectForUpdate,
+} from "@/convex/projects/access"
 import { getNextTaskOrder } from "@/convex/tasks/hierarchy"
 import { insertTask } from "@/convex/tasks/model"
 import { requestTaskStatusChange } from "@/convex/tasks/status/recompute"
@@ -20,7 +25,7 @@ import {
   TaskStatusLoader,
   buildTaskStatusViewWithFlowPosition,
 } from "@/convex/tasks/status/resolver"
-import { liveCompetition, readCertificate } from "./model"
+import { liveCompetition, loadBatchMembership, readCertificate } from "./model"
 
 const target = v.object({
   flowId: v.id("tasks"),
@@ -80,7 +85,7 @@ async function loadSelection(
       }
     })
   )
-  return { rows, actor: principal.userId }
+  return { rows, actor: principal.userId, project }
 }
 
 async function saveData(
@@ -109,25 +114,46 @@ export const generate = mutation({
 })
 
 export const planBatch = mutation({
-  args: { ...selection, phaseId: v.id("phases") },
+  args: {
+    ...selection,
+    phaseId: v.id("phases"),
+    name: v.string(),
+    assigneeId: v.optional(v.nullable(v.id("users"))),
+    dueDate: v.optional(v.nullable(v.string())),
+  },
   returns: v.id("tasks"),
-  handler: async (ctx, { projectId, items, phaseId }) => {
-    const { rows, actor } = await loadSelection(ctx, projectId, items)
+  handler: async (
+    ctx,
+    { projectId, items, phaseId, name, assigneeId, dueDate }
+  ) => {
+    const { rows, actor, project } = await loadSelection(ctx, projectId, items)
     const phase = await ctx.db.get("phases", phaseId)
     if (phase?.owner.type !== "projects" || phase.owner.id !== projectId)
       conflict("Choose a phase in this project.")
     if (!rows.every((row) => row.canPlan))
       conflict("Some orders are already planned, cancelled or complete.")
+    const taskName = name.trim()
+    if (!taskName || taskName.length > 150)
+      conflict("Enter a batch task name of at most 150 characters.")
+    if (dueDate != null && !parseLocalDate(dueDate))
+      conflict("Enter a valid due date.")
+    if (assigneeId != null) {
+      const assignee = await buildPrincipalForUserId(ctx, assigneeId)
+      if (!assignee || !(await canReadProject(ctx, assignee, project)))
+        conflict("Choose an active assignee who can open this project.")
+    }
     const parent = { type: "phases", id: phaseId } as const
     const dates = rows
-      .flatMap((row) => (row.dueDate !== null ? [row.dueDate] : []))
+      .flatMap((row) =>
+        row.dueDate !== null && parseLocalDate(row.dueDate) ? [row.dueDate] : []
+      )
       .sort()
     const batchTaskId = await insertTask(
       ctx,
       {
-        name: `Order batch certificates · ${String(rows.length)} ${rows.length === 1 ? "competition" : "competitions"}`,
+        name: taskName,
         description:
-          "Record the purchase in the Certificates workbench to complete the linked order tasks.",
+          "Use Open print batch to see the linked competitions and record the order after placing it with the supplier.",
         kind: "standard",
         parent,
         root: phase.owner,
@@ -136,8 +162,8 @@ export const planBatch = mutation({
         status: "to-do",
         statusIntent: { type: "manual", status: "to-do" },
         owner: { type: "users", id: actor },
-        assigneeIds: null,
-        dueDate: dates[0] ?? null,
+        assigneeIds: assigneeId != null ? [assigneeId] : null,
+        dueDate: dueDate === undefined ? (dates[0] ?? null) : dueDate,
       },
       actor
     )
@@ -148,10 +174,13 @@ export const planBatch = mutation({
           competitionId: row.competitionId,
           batchTaskId,
           batchProjectId: projectId,
+          batchAttachmentId: project.workbenchAttachmentIds?.certificates,
           data: {
             kind: "certificates",
             pdfPage: row.record?.data.pdfPage,
-            purchase: null,
+            pdfPageId: row.record?.data.pdfPageId,
+            purchase: row.record?.data.purchase ?? null,
+            previousPurchase: row.record?.data.previousPurchase,
           },
         })
       )
@@ -175,19 +204,16 @@ async function finishBatch(
   batchTaskId: Id<"tasks">,
   actor: Id<"users">
 ) {
-  const members = await ctx.db
-    .query("taskWorkbenchData")
-    .withIndex("by_batchTaskId", (q) => q.eq("batchTaskId", batchTaskId))
-    .take(MAX_BATCH_SIZE + 1)
-  if (members.length > MAX_BATCH_SIZE)
-    conflict("This batch exceeds the order limit.")
+  const members = await loadBatchMembership(ctx, batchTaskId)
+  if (members.length > MAX_BATCH_SIZE) return "blocked"
   const pending = await Promise.all(
     members.map(async (member) => {
       const task = await ctx.db.get("tasks", member.taskId)
       if (
-        !task ||
+        task?.root.type !== "competitions" ||
         task.root.id !== member.competitionId ||
-        isTerminalComplete(task.status)
+        task.status === "cancelled" ||
+        (task.status === "done" && member.data.purchase !== null)
       )
         return false
       const [competition, parent] = await Promise.all([
@@ -199,9 +225,9 @@ async function finishBatch(
       return competition !== null && parent?.status !== "cancelled"
     })
   )
-  if (pending.some(Boolean)) return
+  if (pending.some(Boolean)) return "pending"
   const batch = await ctx.db.get("tasks", batchTaskId)
-  if (!batch) return
+  if (!batch || isTerminalComplete(batch.status)) return "closed"
   // The coordination task is ordinary project work and may have gained its own reviewers.
   const view = await buildTaskStatusViewWithFlowPosition(
     new TaskStatusLoader(ctx),
@@ -210,18 +236,32 @@ async function finishBatch(
   const next = view.statusOptions.find(
     (status) => status === "done" || status === "awaiting-review"
   )
-  if (!next)
-    conflict(
-      "The batch task has outstanding work. Check its subtasks and flow before recording the order."
-    )
+  if (!next) return batch.status === "awaiting-review" ? "review" : "blocked"
   await complete(ctx, batchTaskId, actor, next)
+  return next === "done" ? "closed" : "review"
 }
 
 export const recordOrder = mutation({
-  args: { ...selection, supplier: v.string(), reference: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { projectId, items, supplier, reference }) => {
+  args: {
+    ...selection,
+    supplier: v.string(),
+    reference: v.string(),
+    batchTaskId: v.optional(v.id("tasks")),
+  },
+  returns: v.object({ openBatchTaskIds: v.array(v.id("tasks")) }),
+  handler: async (
+    ctx,
+    { projectId, items, supplier, reference, batchTaskId }
+  ) => {
     const { rows, actor } = await loadSelection(ctx, projectId, items)
+    if (
+      batchTaskId !== undefined &&
+      !rows.every((row) => row.batch?.id === batchTaskId)
+    ) {
+      conflict(
+        "The print batch has changed. Check its current members before recording."
+      )
+    }
     if (!supplier.trim() || supplier.length > 150 || reference.length > 150)
       conflict("Enter a supplier and keep both fields within 150 characters.")
     if (!rows.every((row) => row.canOrder))
@@ -241,17 +281,26 @@ export const recordOrder = mutation({
       await saveData(ctx, row.recordId, {
         taskId: row.orderId,
         competitionId: row.competitionId,
-        batchTaskId: row.batch?.id ?? null,
-        batchProjectId: row.batch ? projectId : null,
+        batchTaskId: row.record?.batchTaskId ?? null,
+        batchProjectId: row.record?.batchProjectId ?? null,
+        batchAttachmentId: row.record?.batchAttachmentId,
+        batchReleased: row.record?.batchReleased,
         data: {
           kind: "certificates",
           pdfPage: row.record?.data.pdfPage,
+          pdfPageId: row.record?.data.pdfPageId,
           purchase,
+          previousPurchase: row.record?.data.previousPurchase,
         },
       })
     }
-    for (const id of batches) await finishBatch(ctx, id, actor)
-    return null
+    const openBatchTaskIds = []
+    for (const id of batches) {
+      if ((await finishBatch(ctx, id, actor)) === "blocked") {
+        openBatchTaskIds.push(id)
+      }
+    }
+    return { openBatchTaskIds }
   },
 })
 
@@ -260,12 +309,15 @@ export const setPdfPage = mutation({
     projectId: v.id("projects"),
     item: target,
     pageNumber: v.number(),
+    pageId: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, { projectId, item, pageNumber }) => {
+  handler: async (ctx, { projectId, item, pageNumber, pageId }) => {
     if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > 200) {
       conflict("Enter a whole page number between 1 and 200.")
     }
+    if (pageId !== undefined && (pageId.length === 0 || pageId.length > 200))
+      conflict("The Canva page ID is invalid.")
     const { rows } = await loadSelection(ctx, projectId, [item])
     const row = rows[0]
     await saveData(ctx, row.recordId, {
@@ -273,10 +325,14 @@ export const setPdfPage = mutation({
       competitionId: row.competitionId,
       batchTaskId: row.record?.batchTaskId ?? null,
       batchProjectId: row.record?.batchProjectId ?? null,
+      batchAttachmentId: row.record?.batchAttachmentId,
+      batchReleased: row.record?.batchReleased,
       data: {
         kind: "certificates",
         pdfPage: pageNumber,
+        pdfPageId: pageId,
         purchase: row.record?.data.purchase ?? null,
+        previousPurchase: row.record?.data.previousPurchase,
       },
     })
     return null

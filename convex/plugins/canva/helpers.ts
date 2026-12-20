@@ -86,7 +86,7 @@ export function parseCanvaDesignUrl(url: string): {
 export async function fetchCanvaDesignMetadata(
   accessToken: string,
   designId: string
-): Promise<{ title: string; thumbnailUrl?: string }> {
+): Promise<{ title: string; thumbnailUrl?: string; pageCount?: number }> {
   const design = await fetchCanvaDesignRecord(accessToken, designId)
   const title = readString(design, "title")
   if (title === undefined || title.trim() === "") {
@@ -95,7 +95,11 @@ export async function fetchCanvaDesignMetadata(
       message: "Canva design has no title.",
     })
   }
-  return { title: title.trim(), thumbnailUrl: canvaThumbnailUrl(design) }
+  return {
+    title: title.trim(),
+    thumbnailUrl: canvaThumbnailUrl(design),
+    pageCount: readNumber(design, "page_count"),
+  }
 }
 
 export async function fetchCanvaThumbnailUrl(
@@ -406,8 +410,32 @@ function isMissingScopeResponse(
 }
 
 export interface CanvaDesignPageInfo {
+  id: string | null
   pageNumber: number
   thumbnailUrl: string | null
+}
+
+function parseCanvaDesignPages(body: JsonRecord | null): CanvaDesignPageInfo[] {
+  const items = body !== null ? readObjectArray(body, "items") : undefined
+  const pages: CanvaDesignPageInfo[] = []
+  for (const item of items ?? []) {
+    if (!isPlainObject(item)) continue
+    const pageNumber =
+      readNumber(item, "page_number") ?? readNumber(item, "index")
+    if (
+      pageNumber === undefined ||
+      !Number.isInteger(pageNumber) ||
+      pageNumber < 1
+    )
+      continue
+    const thumbnail = readRecord(item, "thumbnail")
+    pages.push({
+      id: readString(item, "id") ?? null,
+      pageNumber,
+      thumbnailUrl: thumbnail ? (readString(thumbnail, "url") ?? null) : null,
+    })
+  }
+  return pages
 }
 
 export async function fetchCanvaDesignPages(
@@ -415,7 +443,7 @@ export async function fetchCanvaDesignPages(
   designId: string
 ): Promise<CanvaDesignPageInfo[]> {
   const response = await fetch(
-    `https://api.canva.com/rest/v1/designs/${encodeURIComponent(designId)}/pages?limit=100`,
+    `https://api.canva.com/rest/v1/designs/${encodeURIComponent(designId)}/pages?limit=200`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   )
   if (!response.ok) {
@@ -430,56 +458,23 @@ export async function fetchCanvaDesignPages(
         `Could not load Canva pages (HTTP ${String(response.status)}).`,
     })
   }
-  const body = await readJsonObject(response)
-  const items = body !== null ? readObjectArray(body, "items") : undefined
-  if (items === undefined) return []
-  const pages: CanvaDesignPageInfo[] = []
-  for (const item of items) {
-    if (!isPlainObject(item)) continue
-    const rawPage =
-      readNumber(item, "page_number") ?? readNumber(item, "index") ?? null
-    if (rawPage === null || !Number.isInteger(rawPage) || rawPage < 1) {
-      continue
-    }
-    const thumb = readRecord(item, "thumbnail")
-    const thumbnailUrl =
-      thumb !== undefined ? (readString(thumb, "url") ?? null) : null
-    pages.push({ pageNumber: rawPage, thumbnailUrl })
-  }
-  return pages
+  return parseCanvaDesignPages(await readJsonObject(response))
 }
 
-export async function fetchCanvaDesignPageThumbnail(
+export async function fetchCanvaDesignPage(
   accessToken: string,
   designId: string,
   pageNumber: number
-): Promise<string | undefined> {
+): Promise<CanvaDesignPageInfo | undefined> {
   if (!Number.isInteger(pageNumber) || pageNumber < 1) return undefined
   const response = await fetch(
     `https://api.canva.com/rest/v1/designs/${encodeURIComponent(designId)}/pages?offset=${String(pageNumber)}&limit=1`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   )
   if (!response.ok) return undefined
-  const body = await readJsonObject(response)
-  const items = body !== null ? readObjectArray(body, "items") : undefined
-  if (items === undefined || items.length === 0) return undefined
-  const first = items[0]
-  if (!isPlainObject(first)) return undefined
-  const thumb = readRecord(first, "thumbnail")
-  return thumb !== undefined ? readString(thumb, "url") : undefined
-}
-
-export async function fetchCanvaDesignPageCount(
-  accessToken: string,
-  designId: string
-): Promise<number | null> {
-  try {
-    const pages = await fetchCanvaDesignPages(accessToken, designId)
-    return pages.length
-  } catch (caught) {
-    if (caught instanceof CanvaMissingScopeError) throw caught
-    return null
-  }
+  return parseCanvaDesignPages(await readJsonObject(response)).find(
+    (page) => page.pageNumber === pageNumber
+  )
 }
 
 // Note: Canva's public Connect API (/v1/exports) supports PDF type, export_quality,
