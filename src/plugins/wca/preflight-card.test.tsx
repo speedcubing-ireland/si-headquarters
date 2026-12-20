@@ -47,7 +47,7 @@ const row: TaskIntegrationCardRow = {
   },
 }
 
-test("renders competition name title, findings with tab context, direct fix links, and bottom actions without filter tabs or metadata noise", () => {
+test("renders collapsed scannable report with competition name, inline counts, destination hint, and bottom actions", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: "Test2027",
     competitionName: "Castletown Showdown 2027",
@@ -58,21 +58,17 @@ test("renders competition name title, findings with tab context, direct fix link
   const html = renderToStaticMarkup(<PreflightCard row={row} />)
   expect(html).toContain("Report ready")
   expect(html).toContain("Castletown Showdown 2027")
+  expect(html).toContain("1 warning")
+  expect(html).toContain("Check scoring software")
+  expect(html).toContain("Results tab")
+  expect(html).toContain('aria-expanded="false"')
   expect(html).not.toContain("All (1)")
   expect(html).not.toContain("Warnings (1)")
   expect(html).not.toContain("Edit on WCA:")
   expect(html).not.toContain("Tabs &amp; info")
-  expect(html).toContain("Results tab")
-  expect(html).toContain("Use the ILR link.")
-  expect(html).toContain("Additional checks")
   expect(html).toContain("Gemini Helium")
   expect(html).toContain("1 automated check passed")
-  expect(html).toContain("&lt;script&gt;")
   expect(html).not.toContain("<script>")
-  expect(html).toContain("Edit Results tab")
-  expect(html).toContain(
-    "https://www.worldcubeassociation.org/competitions/Test2027/tabs"
-  )
   expect(html).toContain("Run again")
   expect(html).toContain("Copy report")
   expect(html).toContain('data-slot="card-footer"')
@@ -240,7 +236,9 @@ test("dims previous report while running and shows expand control for multiple f
   }
   const html = renderToStaticMarkup(<PreflightCard row={multiRow} />)
   expect(html).toContain("opacity-60")
-  expect(html).toContain("Collapse all")
-  expect(html).toContain(">Errors<")
-  expect(html).toContain(">Warnings<")
+  expect(html).toContain("Expand all")
+  expect(html).toContain("1 error")
+  expect(html).toContain("1 warning")
+  expect(html).not.toContain(">Errors<")
+  expect(html).not.toContain(">Warnings<")
 })

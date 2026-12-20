@@ -63,11 +63,15 @@ Severity & tone:
 - Avoid generic boilerplate and post-event reminders.
 
 Output quality:
-- summary: plain English, NO Markdown, at most 2 short sentences (target under 240 characters). Reflect the OVERALL status combining alreadyFlaggedByAutoChecks and your new findings.
-- Each finding: concise action-oriented title, exact location, one sentence of evidence, concise citation in reference, one concrete actionable recommendation (include the exact suggested value/text when possible), accurate category, and accurate wcaArea ("edit", "events", "schedule", "tabs", or "none") so the UI can link directly to the right WCA editor page.
-- Main event (main_event_id) is set on the main competition settings page (wcaArea: "edit"), NOT the Events editor.
+- summary: ONE crisp plain-English verdict sentence (NO Markdown, target under 120 characters). Give the overall readiness status only — do NOT list every individual issue or repeat finding titles in the summary.
+- Each finding:
+  - title: short, scannable headline (ideally under 60 characters). Never put event/round IDs like "333", "sq1-r2", or "333bf-r1" in the title — use full names like "Square-1 Round 2" or "3x3x3 Blindfolded Round 1".
+  - evidence: one short plain-English fact adding new context (do NOT repeat the title). Never expose raw API keys/values (like main_event_id, event_ids, scoretaking_software, null, using_payment_integrations?) or raw ISO UTC timestamps (use readable local dates like "25 Jun 2027, 19:30 IST").
+  - recommendation: one concrete, short action telling the organiser what to change (include exact suggested wording/value when applicable).
+  - location: exact field, readable round name, or exact competition tab title (e.g. "Groups tab", "T-shirts tab"; never just "Tabs").
+  - reference: concise policy/regulation citation only.
+  - wcaArea: accurate editor page ("edit", "events", "schedule", "tabs", or "none"). Main event (main_event_id) is on "edit" (Settings), NOT "events".
 - Whenever a finding refers to a competition tab (or Information), name the exact tab title in location, evidence, and recommendation rather than saying "tabs" generically.
-- Write evidence and recommendation in plain English for an organiser or delegate: avoid raw API field names (like main_event_id, event_ids, scoretaking_software) and raw ISO UTC timestamps (use readable local dates like "25 Jun 2027, 19:30 IST"). Do not repeat the headline verbatim in evidence.
 - Return an empty findings array if nothing beyond alreadyFlaggedByAutoChecks needs attention.
 - This review is advisory and cannot grant WCAT approval.`
 

@@ -38,17 +38,18 @@ const findingDescriptions = {
   category: "Primary preflight area this finding belongs to.",
   wcaArea:
     "Which WCA competition editor page fixes or verifies this finding: edit (main competition settings, including main event and Information), events, schedule, tabs, or none.",
-  title: "Short, specific action-oriented headline (ideally under 70 chars).",
+  title:
+    "Short, scannable headline (ideally under 60 chars). Use full event/round names (e.g. 'Square-1 Round 2'), never codes like 'sq1-r2' or '333'.",
   location:
-    "Concise exact field, event, round code, or exact competition tab title (e.g. 'Groups tab', 'T-shirts tab'; never just 'Tabs').",
+    "Concise exact field, readable round name, or exact competition tab title (e.g. 'Groups tab', 'T-shirts tab'; never just 'Tabs').",
   evidence:
-    "One crisp plain-English sentence stating the observed fact (readable dates, no raw API field names or ISO timestamps; don't repeat the title).",
+    "One short plain-English sentence adding new context (readable local dates, no raw API field names, null, event codes, or ISO timestamps; never repeat the title).",
   reference:
     "Exact policy section/item, verbatim WCA Regulation (Articles 1, 9, A1a, H), or additional check name.",
   recommendation:
-    "One concrete, actionable fix or verification step (include exact suggested value when applicable).",
+    "One crisp, concrete action (include exact suggested wording/value when applicable).",
   summary:
-    "At most 2 short plain-English sentences (target under 240 chars): overall readiness verdict and top blockers.",
+    "One short plain-English verdict sentence (target under 120 chars). Overall readiness only — do not list individual issues.",
 } as const
 
 // Schema sent to Gemini's constrained-decoding engine: intentionally omits

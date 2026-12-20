@@ -416,11 +416,80 @@ describe("runDeterministicPreflightChecks", () => {
     })
     const result = runDeterministicPreflightChecks(data, REVIEWED_AT)
     const mainEventFinding = result.findings.find((f) =>
-      f.title.startsWith("Non-standard main event selected")
+      f.title.startsWith("Non-standard main event")
     )
     expect(mainEventFinding).toMatchObject({
       wcaArea: "edit",
+      title: "Non-standard main event (2x2x2 Cube)",
       location: "Competition settings (Main event)",
     })
+    expect(mainEventFinding?.evidence).not.toContain("222")
+  })
+
+  test("formats dates and round names in plain English without raw codes", () => {
+    const data = makeData(
+      {
+        refund_policy_limit_date: "2027-01-24T19:30:00Z",
+        waiting_list_deadline_date: "2027-01-25T19:30:00Z",
+        event_ids: ["333", "sq1"],
+      },
+      {
+        events: [
+          {
+            id: "333",
+            rounds: [
+              {
+                id: "333-r1",
+                format: "a",
+                timeLimit: { centiseconds: 60_000, cumulativeRoundIds: [] },
+                cutoff: null,
+                participationRuleset: {
+                  participationSource: { type: "registrations" },
+                },
+              },
+            ],
+          },
+          {
+            id: "sq1",
+            rounds: [
+              {
+                id: "sq1-r1",
+                format: "a",
+                timeLimit: { centiseconds: 60_000, cumulativeRoundIds: [] },
+                cutoff: null,
+                participationRuleset: {
+                  participationSource: { type: "registrations" },
+                },
+              },
+              {
+                id: "sq1-r2",
+                format: "a",
+                timeLimit: null,
+                cutoff: null,
+                participationRuleset: {
+                  participationSource: {
+                    type: "round",
+                    roundId: "sq1-r1",
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      }
+    )
+    const result = runDeterministicPreflightChecks(data, REVIEWED_AT)
+    const refundFinding = result.findings.find(
+      (f) => f.title === "Refund and waiting list deadlines differ"
+    )
+    expect(refundFinding?.evidence).not.toContain("T19:30:00Z")
+    expect(refundFinding?.evidence).toContain("24 Jan 2027")
+    const timeLimitFinding = result.findings.find((f) =>
+      f.title.startsWith("Missing time limit")
+    )
+    expect(timeLimitFinding?.title).toBe(
+      "Missing time limit for Square-1 Round 2"
+    )
+    expect(timeLimitFinding?.evidence).not.toContain("sq1-r2")
   })
 })

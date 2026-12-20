@@ -1,7 +1,7 @@
 import type { PreflightWcaArea } from "@/convex/plugins/wca/preflightReport"
 
 const wcaEditAreas = [
-  { area: "edit", label: "Competition", path: "/edit" },
+  { area: "edit", label: "Settings", path: "/edit" },
   { area: "events", label: "Events", path: "/events/edit" },
   { area: "schedule", label: "Schedule", path: "/schedule/edit" },
   { area: "tabs", label: "Tabs", path: "/tabs" },

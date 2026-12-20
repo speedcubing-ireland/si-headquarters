@@ -368,6 +368,25 @@ function formatLocal(isoOrMs: string | number, timeZone: string): string {
   }
 }
 
+function formatReadableDateOnly(dateStr: string): string {
+  const ms = parseUtcMidnight(dateStr)
+  if (ms === null) return dateStr
+  return formatInTimeZone(new Date(ms), "UTC", "EEE d MMM yyyy")
+}
+
+function formatReadableTime(
+  isoOrMs: string | number,
+  timeZone: string
+): string {
+  try {
+    const date = new Date(isoOrMs)
+    if (Number.isNaN(date.getTime())) return String(isoOrMs)
+    return formatInTimeZone(date, timeZone, "HH:mm zzz")
+  } catch {
+    return formatUtc(isoOrMs)
+  }
+}
+
 function formatReadableDate(
   isoOrMs: string | number,
   timeZone: string
@@ -530,6 +549,17 @@ function autoFinding(
   finding: Omit<PreflightFinding, "source">
 ): PreflightFinding {
   return { ...finding, source: "auto" }
+}
+
+function formatEventLabel(eventId: string): string {
+  return getOfficialSpec(eventId)?.name ?? eventId
+}
+
+function formatRoundLabel(roundId: string): string {
+  const base = baseRoundIdFromActivityCode(roundId) ?? roundId
+  const match = /^([a-z0-9]+)-r(\d+)$/.exec(base)
+  if (match === null) return base
+  return `${formatEventLabel(match[1])} Round ${match[2]}`
 }
 
 function getOfficialSpec(eventId: string): OfficialEventSpec | undefined {
@@ -860,10 +890,11 @@ export function runDeterministicPreflightChecks(
         wcaArea: "edit",
         title: "No main event selected",
         location: "Competition settings (Main event)",
-        evidence: "No main event is selected.",
+        evidence:
+          "Competitions usually designate a main event (typically 3x3x3 Cube).",
         reference: "Announcement Criteria 7.3",
         recommendation:
-          "Select the competition's main event on the main competition settings page (typically 3x3x3 Cube), or leave unset intentionally (required for Quiet/FMC Championships per 9.1.6.1).",
+          "Choose a main event on the competition settings page, or leave it blank for Quiet/FMC Championships.",
       })
     )
   } else if (mainEventId !== undefined) {
@@ -874,28 +905,29 @@ export function runDeterministicPreflightChecks(
           severity: "error",
           category: "events",
           wcaArea: "edit",
-          title: "Main event is not in the event list",
+          title: `Main event "${formatEventLabel(mainEventId)}" isn't offered`,
           location: "Competition settings (Main event)",
-          evidence: `The main event is set to "${mainEventId}", which isn't one of this competition's events.`,
+          evidence:
+            "The selected main event isn't included in this competition's event list.",
           reference: "Announcement Criteria 7.3.4",
           recommendation:
-            "Select an official event that is actually offered at this competition on the main competition settings page.",
+            "Pick an official event offered at this competition on the competition settings page.",
         })
       )
     } else if (mainEventId !== "333") {
       eventsClean = false
-      const label = getOfficialSpec(mainEventId)?.name ?? mainEventId
+      const label = formatEventLabel(mainEventId)
       findings.push(
         autoFinding({
           severity: "warning",
           category: "events",
           wcaArea: "edit",
-          title: `Non-standard main event selected (${label})`,
+          title: `Non-standard main event (${label})`,
           location: "Competition settings (Main event)",
-          evidence: `Main event is set to ${label} (${mainEventId}) instead of 3x3x3 Cube.`,
+          evidence: `Most competitions use 3x3x3 Cube as the main event instead of ${label}.`,
           reference: "Announcement Criteria 7.3.2 & 9.1.6",
           recommendation:
-            "Confirm this main event choice is intentional and clearly explained on the page (championships must use 3x3x3 Cube or none for Quiet/FMC).",
+            "Confirm this choice is intentional and explain it on the competition page (championships must use 3x3x3 Cube, or none for Quiet/FMC).",
         })
       )
     }
@@ -943,6 +975,7 @@ export function runDeterministicPreflightChecks(
         round: r,
       })
 
+      const roundName = formatRoundLabel(r.id)
       const formatLabel = Object.hasOwn(FORMAT_LABELS, r.format)
         ? FORMAT_LABELS[r.format]
         : `Unknown (${r.format})`
@@ -953,11 +986,11 @@ export function runDeterministicPreflightChecks(
             severity: "error",
             category: "events",
             wcaArea: "events",
-            title: `Invalid round format for ${spec.name}`,
-            location: `Round ${r.id}`,
-            evidence: `${spec.name} round ${r.id} uses format "${r.format}" (${formatLabel}); allowed formats are ${spec.validFormats.map((f) => `"${f}" (${FORMAT_LABELS[f]})`).join(", ")}.`,
+            title: `Invalid format for ${roundName}`,
+            location: roundName,
+            evidence: `Currently set to ${formatLabel}; allowed formats are ${spec.validFormats.map((f) => FORMAT_LABELS[f]).join(", ")}.`,
             reference: "WCA Regulation 9b",
-            recommendation: `Update ${r.id} to an official format for ${spec.name}.`,
+            recommendation: `Change ${roundName} to an official format for ${spec.name}.`,
           })
         )
       }
@@ -969,11 +1002,11 @@ export function runDeterministicPreflightChecks(
             severity: "error",
             category: "events",
             wcaArea: "events",
-            title: `Missing time limit for ${r.id}`,
-            location: `Round ${r.id}`,
-            evidence: `Round ${r.id} has no timeLimit set.`,
+            title: `Missing time limit for ${roundName}`,
+            location: roundName,
+            evidence: `${roundName} doesn't have a time limit configured yet.`,
             reference: "WCA Regulation 9s",
-            recommendation: `Set a time limit for ${r.id} in the Events editor.`,
+            recommendation: `Set a time limit for ${roundName} on the Events page.`,
           })
         )
       } else if (
@@ -988,10 +1021,10 @@ export function runDeterministicPreflightChecks(
             category: "events",
             wcaArea: "events",
             title: `Cumulative time limit not allowed for ${spec.name}`,
-            location: `Round ${r.id}`,
-            evidence: `${r.id} uses a cumulative time limit (${formatCentiseconds(r.timeLimit.centiseconds)} across ${r.timeLimit.cumulativeRoundIds.join(", ")}), which is disallowed for ${spec.name}.`,
+            location: roundName,
+            evidence: `${roundName} uses ${formatCentiseconds(r.timeLimit.centiseconds)} cumulative across ${r.timeLimit.cumulativeRoundIds.map(formatRoundLabel).join(", ")}.`,
             reference: "WCA Regulation A1a2",
-            recommendation: `Switch ${r.id} to a per-attempt time limit.`,
+            recommendation: `Switch ${roundName} to a per-attempt time limit.`,
           })
         )
       }
@@ -1009,11 +1042,11 @@ export function runDeterministicPreflightChecks(
               severity: "error",
               category: "events",
               wcaArea: "events",
-              title: `Cutoff not allowed for ${spec.name} (${formatLabel})`,
-              location: `Round ${r.id}`,
-              evidence: `${r.id} has a cutoff (${String(r.cutoff.numberOfAttempts)} attempts), which is not valid for ${spec.name} format "${r.format}".`,
+              title: `Cutoff not allowed for ${roundName}`,
+              location: roundName,
+              evidence: `${spec.name} in ${formatLabel} format cannot have a cutoff.`,
               reference: "WCA Regulation 9b",
-              recommendation: `Remove the cutoff from ${r.id}.`,
+              recommendation: `Remove the cutoff from ${roundName}.`,
             })
           )
         } else if (
@@ -1026,11 +1059,11 @@ export function runDeterministicPreflightChecks(
               severity: "error",
               category: "events",
               wcaArea: "events",
-              title: `Invalid cutoff attempts for ${r.id}`,
-              location: `Round ${r.id}`,
-              evidence: `${r.id} uses ${String(r.cutoff.numberOfAttempts)} cutoff attempts; valid count is ${allowedAttempts.join(" or ")}.`,
+              title: `Invalid cutoff attempts for ${roundName}`,
+              location: roundName,
+              evidence: `Set to ${String(r.cutoff.numberOfAttempts)} attempts; must be ${allowedAttempts.join(" or ")}.`,
               reference: "WCA Regulation 9b",
-              recommendation: `Set cutoff attempts for ${r.id} to ${allowedAttempts.join(" or ")}.`,
+              recommendation: `Change cutoff attempts for ${roundName} to ${allowedAttempts.join(" or ")}.`,
             })
           )
         }
@@ -1038,19 +1071,19 @@ export function runDeterministicPreflightChecks(
           eventsClean = false
           const roundLabel =
             roundNum === event.rounds.length
-              ? "final"
-              : `round ${String(roundNum)}`
+              ? `${spec?.name ?? event.id} Final`
+              : roundName
           findings.push(
             autoFinding({
               severity: "warning",
               category: "events",
               wcaArea: "events",
-              title: `Cutoff set in ${roundLabel} (${r.id})`,
-              location: `Round ${r.id}`,
-              evidence: `${r.id} has a cutoff of ${formatCentiseconds(r.cutoff.resultValue)} in ${String(r.cutoff.numberOfAttempts)} attempt(s).`,
+              title: `Later-round cutoff in ${roundLabel}`,
+              location: roundName,
+              evidence: `Cutoff is ${formatCentiseconds(r.cutoff.resultValue)} in ${String(r.cutoff.numberOfAttempts)} attempt${r.cutoff.numberOfAttempts === 1 ? "" : "s"}.`,
               reference: "Past WCAT guidance (later-round cutoffs)",
               recommendation:
-                "Confirm this later-round/final cutoff is intentional; cutoffs are generally discouraged after round 1.",
+                "Confirm this is intentional — cutoffs are usually avoided after round 1.",
             })
           )
         }
@@ -1061,6 +1094,7 @@ export function runDeterministicPreflightChecks(
       if (linked.length > 0 && r.id === linked[0]) {
         for (const partnerId of linked.slice(1)) {
           const partner = roundsById.get(partnerId)
+          const partnerName = formatRoundLabel(partnerId)
           if (
             roundNum !== 1 ||
             partner === undefined ||
@@ -1072,12 +1106,11 @@ export function runDeterministicPreflightChecks(
                 severity: "error",
                 category: "events",
                 wcaArea: "events",
-                title: `Invalid Dual Rounds configuration for ${event.id}`,
-                location: `Rounds ${linked.join(", ")}`,
-                evidence: `Dual Rounds (${linked.join(", ")}) must only include the first two rounds of the event.`,
+                title: `Invalid Dual Rounds for ${formatEventLabel(event.id)}`,
+                location: linked.map(formatRoundLabel).join(", "),
+                evidence: `Linked rounds (${linked.map(formatRoundLabel).join(", ")}) may only include the first two rounds.`,
                 reference: "WCA Regulation 9v1",
-                recommendation:
-                  "Update linkedRounds so only round 1 and round 2 are linked.",
+                recommendation: "Link only round 1 and round 2 as Dual Rounds.",
               })
             )
           } else if (
@@ -1093,12 +1126,12 @@ export function runDeterministicPreflightChecks(
                 severity: "error",
                 category: "events",
                 wcaArea: "events",
-                title: `Dual Rounds settings mismatch (${r.id} / ${partner.id})`,
-                location: `Rounds ${r.id}, ${partner.id}`,
-                evidence: `${r.id} and ${partner.id} do not share identical format, cutoff, and time limit.`,
+                title: `Dual Rounds don't match for ${formatEventLabel(event.id)}`,
+                location: `${roundName}, ${partnerName}`,
+                evidence: `${roundName} and ${partnerName} must use the exact same format, cutoff, and time limit.`,
                 reference: "WCA Regulation 9v3",
                 recommendation:
-                  "Match the format, cutoff, and time limit across both Dual Rounds.",
+                  "Update both rounds so their format, cutoff, and time limit match.",
               })
             )
           }
@@ -1125,11 +1158,11 @@ export function runDeterministicPreflightChecks(
               severity: "error",
               category: "events",
               wcaArea: "events",
-              title: `Missing advancement condition for ${r.id}`,
-              location: `Round ${r.id}`,
-              evidence: `Round ${r.id} advances from a previous round without a resultCondition set.`,
+              title: `Missing advancement condition for ${roundName}`,
+              location: roundName,
+              evidence: `No advancement target is set for moving into ${roundName}.`,
               reference: "Announcement Criteria 7.1.2",
-              recommendation: `Add the planned advancement condition for advancing into ${r.id}.`,
+              recommendation: `Set the advancement condition for ${roundName} on the Events page.`,
             })
           )
         }
@@ -1203,7 +1236,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "schedule",
         title: `Round(s) missing from schedule (${String(unscheduledRounds.length)})`,
         location: "Schedule tab",
-        evidence: `No scheduled timeframe found for: ${unscheduledRounds.join(", ")}.`,
+        evidence: `Not yet placed on the schedule: ${unscheduledRounds.map(formatRoundLabel).join(", ")}.`,
         reference: "Announcement Criteria 8.5",
         recommendation:
           "Add scheduled timeframes for every planned round (or request an incomplete-schedule exception from WCAT).",
@@ -1223,7 +1256,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "schedule",
         title: "Schedule lists round(s) not in Events tab",
         location: "Schedule tab",
-        evidence: `Scheduled activity code(s) have no matching round in events: ${orphanScheduledRounds.join(", ")}.`,
+        evidence: `Scheduled without a matching round on the Events page: ${orphanScheduledRounds.map(formatRoundLabel).join(", ")}.`,
         reference: "Announcement Criteria 7.2, 8.5",
         recommendation:
           "Remove the stray scheduled activity or add the matching round in the Events tab.",
@@ -1248,7 +1281,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "schedule",
         title: "Empty stage(s) on the schedule",
         location: emptyStages.join(", "),
-        evidence: `Room/stage has no activities populated: ${emptyStages.join(", ")}.`,
+        evidence: `No events scheduled on: ${emptyStages.join(", ")}.`,
         reference: "Past WCAT feedback (schedule completeness)",
         recommendation:
           "Populate events on the empty stage(s) or remove unused rooms before submission.",
@@ -1270,7 +1303,7 @@ export function runDeterministicPreflightChecks(
             wcaArea: "schedule",
             title: "Schedule day count does not match competition dates",
             location: "Schedule tab",
-            evidence: `${startDate} to ${endDate} is ${String(expectedDays)} day(s), but schedule.numberOfDays is ${String(data.schedule.numberOfDays)}.`,
+            evidence: `${formatReadableDateOnly(startDate)} to ${formatReadableDateOnly(endDate)} spans ${String(expectedDays)} day${expectedDays === 1 ? "" : "s"}, while the schedule is set to ${String(data.schedule.numberOfDays)}.`,
             reference:
               "WCA Competition Requirements 5 & Announcement Criteria 8.5",
             recommendation:
@@ -1318,15 +1351,16 @@ export function runDeterministicPreflightChecks(
       spanHours: hours,
     })
     if (hours > 16) {
+      const readableDay = formatReadableDateOnly(day)
       scheduleClean = false
       findings.push(
         autoFinding({
           severity: "error",
           category: "schedule",
           wcaArea: "schedule",
-          title: `Schedule day exceeds 16 hours (${day})`,
-          location: `Schedule (${day})`,
-          evidence: `Official events span ${String(hours)} hours from ${formatLocal(span.minStart, primaryTimeZone)} to ${formatLocal(span.maxEnd, primaryTimeZone)}.`,
+          title: `Schedule day exceeds 16 hours (${readableDay})`,
+          location: `Schedule (${readableDay})`,
+          evidence: `Events run for ${String(hours)} hours, from ${formatReadableTime(span.minStart, primaryTimeZone)} to ${formatReadableTime(span.maxEnd, primaryTimeZone)}.`,
           reference: "Announcement Criteria 8.4",
           recommendation:
             "Shorten the day or include at least a 9-hour break so official events do not exceed 16 hours.",
@@ -1339,18 +1373,20 @@ export function runDeterministicPreflightChecks(
         (span.minStart - prev.maxEnd) / MS_PER_HOUR
       )
       if (breakHours < 9) {
+        const readableDay = formatReadableDateOnly(day)
+        const readablePrevDay = formatReadableDateOnly(orderedDays[i - 1][0])
         scheduleClean = false
         findings.push(
           autoFinding({
             severity: "error",
             category: "schedule",
             wcaArea: "schedule",
-            title: `Overnight break under 9 hours before ${day}`,
-            location: `Schedule (${orderedDays[i - 1][0]} → ${day})`,
-            evidence: `Break between the last event on ${orderedDays[i - 1][0]} and first event on ${day} is ${String(breakHours)} hours.`,
+            title: `Overnight break under 9 hours before ${readableDay}`,
+            location: `Schedule (${readablePrevDay} → ${readableDay})`,
+            evidence: `Only ${String(breakHours)} hours between the end of ${readablePrevDay} and start of ${readableDay}.`,
             reference: "Announcement Criteria 8.4",
             recommendation:
-              "Provide at least a 9-hour break between competition days.",
+              "Leave at least a 9-hour break between competition days.",
           })
         )
       }
@@ -1394,6 +1430,7 @@ export function runDeterministicPreflightChecks(
         return subDay === mbldDay && sub.startMs < mbld.startMs
       })
       if (matchingSubs.length === 0) {
+        const mbldLabel = formatRoundLabel(mbld.activityCode)
         scheduleClean = false
         mbldSlotClean = false
         findings.push(
@@ -1402,8 +1439,8 @@ export function runDeterministicPreflightChecks(
             category: "schedule",
             wcaArea: "schedule",
             title: "No Multi-Blind cube submission slot found",
-            location: `Schedule (${mbld.activityCode}, ${mbldDay})`,
-            evidence: `${mbld.activityCode} starts at ${formatLocal(mbld.startMs, primaryTimeZone)}, with no dedicated cube submission slot detected earlier that day.`,
+            location: `Schedule (${mbldLabel}, ${formatReadableDateOnly(mbldDay)})`,
+            evidence: `${mbldLabel} starts at ${formatReadableDate(mbld.startMs, primaryTimeZone)}, with no cube submission slot earlier that day.`,
             reference: "WCA Regulation H1a & past WCAT checks",
             recommendation:
               "Add a dedicated Multi-Blind puzzle submission slot before the attempt (or note clearly if submission happens inside an extra slot).",
@@ -1418,12 +1455,12 @@ export function runDeterministicPreflightChecks(
           if (otherEventId === null || otherEventId === "333mbf") continue
           if (getOfficialSpec(otherEventId)?.uses3x3Cube !== true) continue
           if (isOverlap(sub, other)) {
-            overlapping3x3.push(`${other.name} (${other.activityCode})`)
+            overlapping3x3.push(other.name)
           } else if (
             other.startMs >= sub.endMs &&
             other.startMs < mbld.startMs
           ) {
-            between3x3.push(`${other.name} (${other.activityCode})`)
+            between3x3.push(other.name)
           }
         }
         if (overlapping3x3.length > 0) {
@@ -1436,7 +1473,7 @@ export function runDeterministicPreflightChecks(
               wcaArea: "schedule",
               title: "Multi-Blind submission overlaps 3x3 event",
               location: `Schedule (${sub.name})`,
-              evidence: `Submission slot (${formatLocal(sub.startMs, primaryTimeZone)}) overlaps with: ${[...new Set(overlapping3x3)].join(", ")}.`,
+              evidence: `${sub.name} (${formatReadableDate(sub.startMs, primaryTimeZone)}) overlaps with: ${[...new Set(overlapping3x3)].join(", ")}.`,
               reference: "Past WCAT guidance (MBLD submission conflicts)",
               recommendation:
                 "Shift the Multi-Blind submission slot so competitors are not using their 3x3 cubes at the same time (especially One-Handed).",
@@ -1444,6 +1481,7 @@ export function runDeterministicPreflightChecks(
           )
         }
         if (between3x3.length > 0) {
+          const mbldLabel = formatRoundLabel(mbld.activityCode)
           scheduleClean = false
           mbldSlotClean = false
           findings.push(
@@ -1452,8 +1490,8 @@ export function runDeterministicPreflightChecks(
               category: "schedule",
               wcaArea: "schedule",
               title: "3x3 event scheduled between MBLD submission and attempt",
-              location: `Schedule (${mbld.activityCode})`,
-              evidence: `Between "${sub.name}" and ${mbld.activityCode}, these 3x3-cube events run: ${[...new Set(between3x3)].join(", ")}.`,
+              location: `Schedule (${mbldLabel})`,
+              evidence: `Between "${sub.name}" and ${mbldLabel}, these 3x3-cube events run: ${[...new Set(between3x3)].join(", ")}.`,
               reference: "Past WCAT guidance (MBLD cube retention)",
               recommendation:
                 "Confirm competitors will have spare 3x3 cubes or move the submission slot after those 3x3 events.",
@@ -1504,7 +1542,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "edit",
         title: `Less than ${String(minAnnouncementDays)} days before competition start`,
         location: "Start date / Announcement date",
-        evidence: `${announcedAt !== null ? "Announced" : "Reviewed"} ${String(daysToStart)} days before 00:00 UTC on ${startDate ?? "start date"} (minimum is ${String(minAnnouncementDays)} days).`,
+        evidence: `${announcedAt !== null ? "Announced" : "Reviewed"} ${String(daysToStart)} days before ${startDate !== undefined ? formatReadableDateOnly(startDate) : "the start date"} (minimum is ${String(minAnnouncementDays)} days).`,
         reference: isFmcOnly
           ? "Announcement Criteria 2.5.1.1"
           : "WCA Competition Requirements 1",
@@ -1671,7 +1709,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "edit",
         title: "Paid competition has no payment integration connected",
         location: "Registration & payment settings",
-        evidence: `Base entry fee is ${String(baseEntryFee / 100)} ${currencyCode ?? ""} with WCA registration enabled, but using_payment_integrations? is false.`,
+        evidence: `Base entry fee is ${String(baseEntryFee / 100)} ${currencyCode ?? ""}, but no payment integration is connected.`,
         reference: "Announcement Criteria 6.3 & past WCAT holds",
         recommendation:
           "Connect Stripe (or the relevant payment integration) and verify clear payment instructions appear on the competition pages.",
@@ -1691,7 +1729,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "edit",
         title: "Guest entry status or limit is unclear",
         location: "Guest entry settings",
-        evidence: `guests_enabled is true, guest_entry_status is "${guestEntryStatus}", guests_per_registration_limit is ${guestsLimit == null ? "unset" : String(guestsLimit)}.`,
+        evidence: `Guests are enabled, guest entry status is "${guestEntryStatus}", and the guest limit per competitor is ${guestsLimit == null ? "not set" : String(guestsLimit)}.`,
         reference: "Announcement Criteria 5.4 & 6.1.1",
         recommendation:
           "Set a clear guest entry status and per-competitor guest limit to match your Spectators/General info wording.",

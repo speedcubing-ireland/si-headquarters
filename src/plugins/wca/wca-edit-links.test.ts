@@ -8,7 +8,7 @@ test("builds WCA edit links from a linked competition URL", () => {
   expect(links).toEqual([
     {
       area: "edit",
-      label: "Competition",
+      label: "Settings",
       href: "https://www.worldcubeassociation.org/competitions/CastletownShowdown2027/edit",
     },
     {
