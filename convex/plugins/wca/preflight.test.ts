@@ -325,6 +325,15 @@ describe("WCA preflight task", () => {
     expect(competition?.wcaCompetitionId).toBeUndefined()
   })
 
+  test("asks stale clients without an expected link to refresh", async () => {
+    const { user, id, finish, requests } = await setup()
+    await user.mutation(api.integrations.taskIntegrations.mutations.run, { id })
+    const row = await finish()
+    expect(row.status).toBe("error")
+    expect(row.lastMessage).toBe("Refresh the page and run the checks again.")
+    expect(requests).toHaveLength(0)
+  })
+
   test("a queued review cannot switch to a different competition", async () => {
     const { start, finish, link, requests } = await setup()
     await start()

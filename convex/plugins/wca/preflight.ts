@@ -196,6 +196,9 @@ async function fetchReport(
 
 export const runPreflight: TaskIntegrationRunner = async (ctx, run) => {
   const { wcaCompetitionId } = requireRunResource(run, "wcaCompetition")
+  if (run.input.expectedWcaCompetitionId === undefined) {
+    throw new Error("Refresh the page and run the checks again.")
+  }
   const linkChanged =
     "The WCA competition link changed. Check the link and run again."
   if (run.input.expectedWcaCompetitionId !== wcaCompetitionId) {
