@@ -37,10 +37,12 @@ const findingDescriptions = {
     "Use error only for a clear breach of an applicable requirement or demonstrable contradiction; warning for likely mistakes and recommendations; manual for material checks that require human verification.",
   category: "Primary preflight area this finding belongs to.",
   wcaArea:
-    "Which WCA competition editor page fixes or verifies this finding: edit (main competition settings), events, schedule, tabs, or none.",
+    "Which WCA competition editor page fixes or verifies this finding: edit (main competition settings, including main event and Information), events, schedule, tabs, or none.",
   title: "Short, specific action-oriented headline (ideally under 70 chars).",
-  location: "Concise exact field, tab, event, or round code.",
-  evidence: "One crisp sentence quoting the observed fact or contradiction.",
+  location:
+    "Concise exact field, event, round code, or exact competition tab title (e.g. 'Groups tab', 'T-shirts tab'; never just 'Tabs').",
+  evidence:
+    "One crisp plain-English sentence stating the observed fact (readable dates, no raw API field names or ISO timestamps; don't repeat the title).",
   reference:
     "Exact policy section/item, verbatim WCA Regulation (Articles 1, 9, A1a, H), or additional check name.",
   recommendation:

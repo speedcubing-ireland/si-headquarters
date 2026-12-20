@@ -2,6 +2,7 @@ import { useQuery } from "convex/react"
 import {
   AlertCircleIcon,
   AlertTriangleIcon,
+  ArrowRightIcon,
   CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
@@ -26,13 +27,9 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { Spinner } from "@/components/ui/spinner"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { api } from "@/convex/_generated/api"
 import type { TaskIntegrationOutput } from "@/convex/integrations/taskIntegrations/validators"
-import {
-  type PreflightCategory,
-  requirementsUrl,
-} from "@/convex/plugins/wca/preflightReport"
+import { requirementsUrl } from "@/convex/plugins/wca/preflightReport"
 import {
   TaskIntegrationCardShell,
   type TaskIntegrationCardRow,
@@ -52,43 +49,26 @@ type StoredPreflightOutput = Extract<
 type StoredPreflightFinding =
   StoredPreflightOutput["report"]["findings"][number]
 type Severity = StoredPreflightFinding["severity"]
-type FindingFilter = Severity | "all"
 
 const SEVERITIES: readonly Severity[] = ["error", "warning", "manual"]
 
 const SEVERITY_META = {
   error: {
     label: "Errors",
-    actionLabel: "Fix",
     icon: AlertCircleIcon,
-    dotClass: "bg-destructive",
     iconClass: "text-destructive",
   },
   warning: {
     label: "Warnings",
-    actionLabel: "Fix",
     icon: AlertTriangleIcon,
-    dotClass: "bg-amber-500 dark:bg-amber-400",
     iconClass: "text-amber-600 dark:text-amber-400",
   },
   manual: {
     label: "Manual checks",
-    actionLabel: "Verify",
     icon: EyeIcon,
-    dotClass: "bg-muted-foreground/60",
     iconClass: "text-muted-foreground",
   },
 } as const
-
-const CATEGORY_LABELS: Record<PreflightCategory, string> = {
-  naming: "Naming",
-  venue: "Venue & pin",
-  events: "Events",
-  schedule: "Schedule",
-  registration: "Registration",
-  tabs: "Tabs & info",
-  policy: "WCAT policy",
-}
 
 const MODEL_LABELS: Record<string, string> = {
   "gemini-helium": "Gemini Helium",
@@ -98,25 +78,23 @@ function displayModelName(model: string): string {
   return MODEL_LABELS[model] ?? model
 }
 
-function isFindingFilter(value: string): value is FindingFilter {
-  return (
-    value === "all" ||
-    value === "error" ||
-    value === "warning" ||
-    value === "manual"
-  )
-}
-
 function findingKey(item: StoredPreflightFinding, index: number): string {
   return `${item.severity}|${item.title}|${item.location}|${String(index)}`
 }
 
+function specificTabLocation(item: StoredPreflightFinding): string | null {
+  if (item.wcaArea !== "tabs") return null
+  const trimmed = item.location.trim()
+  if (trimmed === "" || /^tabs?$/i.test(trimmed)) return null
+  return trimmed
+}
+
 function formatReportAsMarkdown(
-  competitionId: string,
+  competitionLabel: string,
   summary: string,
   findings: readonly StoredPreflightFinding[]
 ): string {
-  const lines = [`**Preflight checks — ${competitionId}**`, "", summary]
+  const lines = [`**Preflight checks — ${competitionLabel}**`, "", summary]
   for (const severity of SEVERITIES) {
     const items = findings.filter((item) => item.severity === severity)
     if (items.length === 0) continue
@@ -133,6 +111,20 @@ function formatReportAsMarkdown(
   return lines.join("\n")
 }
 
+function editLinkLabel(
+  directLink: WcaEditLink,
+  item: StoredPreflightFinding
+): { label: string; extraLocation: string | null } {
+  const tabLocation = specificTabLocation(item)
+  if (tabLocation === null) {
+    return { label: `Edit ${directLink.label}`, extraLocation: null }
+  }
+  if (tabLocation.length <= 32 && !tabLocation.includes(",")) {
+    return { label: `Edit ${tabLocation}`, extraLocation: null }
+  }
+  return { label: `Edit ${directLink.label}`, extraLocation: tabLocation }
+}
+
 function FindingRow({
   itemKey,
   item,
@@ -145,50 +137,59 @@ function FindingRow({
   const meta = SEVERITY_META[item.severity]
   const Icon = meta.icon
   const directLink = wcaEditLinkForArea(editLinks, item.wcaArea)
-  const metadataParts = [
-    item.location,
-    item.category !== undefined ? CATEGORY_LABELS[item.category] : null,
-    item.source === "auto" ? "Auto" : null,
-  ].filter((part): part is string => part !== null && part !== "")
+  const linkInfo =
+    directLink !== undefined ? editLinkLabel(directLink, item) : null
+  const fallbackTabLocation =
+    directLink === undefined ? specificTabLocation(item) : null
 
   return (
     <AccordionItem value={itemKey}>
-      <AccordionTrigger className="items-start gap-3 rounded-none py-3 transition-colors hover:no-underline **:data-[slot=accordion-trigger-icon]:mt-0.5">
-        <Icon className={cn("mt-0.5 size-4 shrink-0", meta.iconClass)} />
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-sm leading-snug font-medium text-foreground">
-            {item.title}
-          </p>
-          {metadataParts.length > 0 ? (
-            <p className="text-xs leading-relaxed font-normal text-muted-foreground">
-              {metadataParts.join(" · ")}
-            </p>
-          ) : null}
-        </div>
+      <AccordionTrigger className="items-center gap-3 rounded-none py-3 transition-colors hover:no-underline **:data-[slot=accordion-trigger-icon]:mt-0">
+        <Icon className={cn("size-4 shrink-0", meta.iconClass)} />
+        <span className="min-w-0 flex-1 text-sm leading-snug font-medium text-foreground">
+          {item.title}
+        </span>
       </AccordionTrigger>
       <AccordionContent className="pt-0 pb-4 pl-7 [&_a]:no-underline [&_p:not(:last-child)]:mb-0">
-        <div className="flex flex-col gap-2.5 text-sm">
+        <div className="flex flex-col gap-3 text-sm">
           <p className="leading-relaxed text-muted-foreground">
             {item.evidence}
           </p>
-          <p className="leading-relaxed text-foreground">
-            {item.recommendation}
-          </p>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span className="text-xs text-muted-foreground/80">
+          <div className="flex items-start gap-2 text-foreground">
+            <ArrowRightIcon className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
+            <p className="leading-relaxed">{item.recommendation}</p>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pt-0.5">
+            {directLink !== undefined && linkInfo !== null ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <a
+                  href={directLink.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground/90 transition-colors hover:text-foreground hover:underline!"
+                >
+                  {linkInfo.label}
+                  <ExternalLinkIcon className="size-3 text-muted-foreground" />
+                </a>
+                {linkInfo.extraLocation !== null ? (
+                  <>
+                    <span className="text-muted-foreground/50">·</span>
+                    <span className="text-muted-foreground">
+                      {linkInfo.extraLocation}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            ) : fallbackTabLocation !== null ? (
+              <span className="text-xs text-muted-foreground">
+                {fallbackTabLocation}
+              </span>
+            ) : (
+              <span />
+            )}
+            <span className="text-xs text-muted-foreground/70">
               {item.reference}
             </span>
-            {directLink !== undefined ? (
-              <a
-                href={directLink.href}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline!"
-              >
-                Edit {directLink.label}
-                <ExternalLinkIcon className="size-3" />
-              </a>
-            ) : null}
           </div>
         </div>
       </AccordionContent>
@@ -196,64 +197,64 @@ function FindingRow({
   )
 }
 
-function PreflightReportBody({
-  output,
-  editLinks,
-  reviewedAt,
-  dimmed,
-}: {
-  output: StoredPreflightOutput
-  editLinks: readonly WcaEditLink[]
-  reviewedAt: number | null
-  dimmed: boolean
-}) {
-  const findings = output.report.findings
-  const passedChecks = output.report.passedChecks ?? []
+export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
+  const setup = useQuery(api.plugins.wca.preflightStatus.forTask, {
+    taskId: row.taskId,
+  })
+  const [openState, setOpenState] = useState<{
+    reportKey: string
+    keys: string[]
+  } | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  const output = row.output?.kind === "wca_preflight" ? row.output : null
+  const editLinks = wcaEditLinks(setup?.competitionUrl)
+  const reviewedAt = output?.reviewedAt ?? row.lastRunAt
+  const outdated =
+    setup !== undefined &&
+    output !== null &&
+    output.competitionId !== setup.competitionId
+  const isCompletedReport = row.status === "completed" && output !== null
+  const isRunning = row.status === "running"
+  const competitionLabel =
+    setup?.competitionName !== null &&
+    setup?.competitionName !== undefined &&
+    setup.competitionName.trim() !== ""
+      ? setup.competitionName
+      : (setup?.competitionId ?? output?.competitionId ?? "")
+
+  const findings = output?.report.findings ?? []
+  const passedChecks = output?.report.passedChecks ?? []
+  const hasFindings = findings.some(
+    (item) => item.severity === "error" || item.severity === "warning"
+  )
   const keyedFindings = findings.map((item, index) => ({
     key: findingKey(item, index),
     item,
   }))
-  const [filter, setFilter] = useState<FindingFilter>("all")
-  const [openItems, setOpenItems] = useState<string[]>(() =>
+  const groupedFindings = SEVERITIES.map((severity) => ({
+    severity,
+    entries: keyedFindings.filter((entry) => entry.item.severity === severity),
+  })).filter((group) => group.entries.length > 0)
+  const reportKey =
+    output !== null ? `${output.competitionId}:${String(reviewedAt ?? "")}` : ""
+  const defaultOpenKeys =
     findings.length <= 3
       ? keyedFindings.map((entry) => entry.key)
       : keyedFindings
           .filter((entry) => entry.item.severity === "error")
           .map((entry) => entry.key)
-  )
-  const [copied, setCopied] = useState(false)
-
-  const counts: Record<Severity, number> = {
-    error: findings.filter((item) => item.severity === "error").length,
-    warning: findings.filter((item) => item.severity === "warning").length,
-    manual: findings.filter((item) => item.severity === "manual").length,
-  }
-  const activeFilter: FindingFilter =
-    filter !== "all" && counts[filter] === 0 ? "all" : filter
-  const visibleFindings =
-    activeFilter === "all"
-      ? keyedFindings
-      : keyedFindings.filter((entry) => entry.item.severity === activeFilter)
-  const visibleKeys = visibleFindings.map((entry) => entry.key)
-  const allVisibleOpen =
-    visibleKeys.length > 0 &&
-    visibleKeys.every((key) => openItems.includes(key))
-
-  function handleToggleAll() {
-    if (allVisibleOpen) {
-      const visibleSet = new Set(visibleKeys)
-      setOpenItems((prev) => prev.filter((key) => !visibleSet.has(key)))
-    } else {
-      setOpenItems((prev) => Array.from(new Set([...prev, ...visibleKeys])))
-    }
-  }
+  const openItems =
+    openState?.reportKey === reportKey ? openState.keys : defaultOpenKeys
+  const allKeys = keyedFindings.map((entry) => entry.key)
+  const allOpen =
+    allKeys.length > 0 && allKeys.every((key) => openItems.includes(key))
 
   function handleCopy() {
-    const text = formatReportAsMarkdown(
-      output.competitionId,
-      output.report.summary,
-      findings
-    )
+    if (output === null) return
+    const label =
+      competitionLabel !== "" ? competitionLabel : output.competitionId
+    const text = formatReportAsMarkdown(label, output.report.summary, findings)
     void navigator.clipboard
       .writeText(text)
       .then(() => {
@@ -267,168 +268,12 @@ function PreflightReportBody({
       })
   }
 
-  return (
-    <div className={cn("space-y-4 transition-opacity", dimmed && "opacity-60")}>
-      <p className="leading-relaxed text-foreground/85">
-        {output.report.summary}
-      </p>
-
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b">
-          {findings.length > 0 ? (
-            <Tabs
-              value={activeFilter}
-              onValueChange={(value) => {
-                if (isFindingFilter(value)) setFilter(value)
-              }}
-              className="gap-0"
-            >
-              <TabsList
-                variant="line"
-                className="h-9 gap-4 p-0 group-data-horizontal/tabs:h-9"
-              >
-                <TabsTrigger
-                  value="all"
-                  className="flex-none px-0 text-xs tabular-nums group-data-horizontal/tabs:after:bottom-[-1px]"
-                >
-                  All ({findings.length})
-                </TabsTrigger>
-                {SEVERITIES.map((severity) => {
-                  const count = counts[severity]
-                  if (count === 0) return null
-                  const meta = SEVERITY_META[severity]
-                  return (
-                    <TabsTrigger
-                      key={severity}
-                      value={severity}
-                      className="flex-none gap-1.5 px-0 text-xs tabular-nums group-data-horizontal/tabs:after:bottom-[-1px]"
-                    >
-                      <span
-                        className={cn("size-1.5 rounded-full", meta.dotClass)}
-                      />
-                      {meta.label} ({count})
-                    </TabsTrigger>
-                  )
-                })}
-              </TabsList>
-            </Tabs>
-          ) : (
-            <span className="inline-flex h-9 items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2Icon className="size-4" />
-              No issues flagged
-            </span>
-          )}
-          {findings.length > 0 ? (
-            <div className="mb-1 flex items-center gap-1">
-              {visibleFindings.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="text-muted-foreground"
-                  onClick={handleToggleAll}
-                >
-                  {allVisibleOpen ? "Collapse all" : "Expand all"}
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="text-muted-foreground"
-                onClick={handleCopy}
-              >
-                {copied ? (
-                  <>
-                    <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <CopyIcon />
-                    Copy report
-                  </>
-                )}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-
-        {visibleFindings.length > 0 ? (
-          <Accordion
-            type="multiple"
-            value={openItems}
-            onValueChange={setOpenItems}
-          >
-            {visibleFindings.map(({ key, item }) => (
-              <FindingRow
-                key={key}
-                itemKey={key}
-                item={item}
-                editLinks={editLinks}
-              />
-            ))}
-          </Accordion>
-        ) : null}
-      </div>
-
-      {passedChecks.length > 0 ? (
-        <Collapsible className="border-t pt-3">
-          <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
-            <CheckCircle2Icon className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span className="flex-1 text-left tabular-nums">
-              {passedChecks.length} automated{" "}
-              {passedChecks.length === 1 ? "check" : "checks"} passed
-            </span>
-            <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground/70 transition-transform group-data-[state=open]:rotate-180" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ul className="mt-2.5 grid gap-1.5 pl-7 text-xs text-muted-foreground sm:grid-cols-2">
-              {passedChecks.map((check) => (
-                <li key={check} className="flex items-start gap-1.5">
-                  <CheckIcon className="mt-0.5 size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <span>{check}</span>
-                </li>
-              ))}
-            </ul>
-          </CollapsibleContent>
-        </Collapsible>
-      ) : null}
-
-      <p className="border-t pt-3 text-xs text-muted-foreground">
-        {reviewedAt !== null ? `${formatDateTime(reviewedAt)} · ` : null}
-        {displayModelName(output.model)} ·{" "}
-        <a
-          className="underline hover:text-foreground"
-          href={requirementsUrl}
-          target="_blank"
-          rel="noreferrer"
-        >
-          WCA requirements
-        </a>{" "}
-        v{output.policyVersion}
-      </p>
-    </div>
-  )
-}
-
-export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
-  const setup = useQuery(api.plugins.wca.preflightStatus.forTask, {
-    taskId: row.taskId,
-  })
-
-  const output = row.output?.kind === "wca_preflight" ? row.output : null
-  const editLinks = wcaEditLinks(setup?.competitionUrl)
-  const reviewedAt = output?.reviewedAt ?? row.lastRunAt
-  const outdated =
-    setup !== undefined &&
-    output !== null &&
-    output.competitionId !== setup.competitionId
-  const hasFindings =
-    output?.report.findings.some(
-      (item) => item.severity === "error" || item.severity === "warning"
-    ) === true
-  const isCompletedReport = row.status === "completed" && output !== null
+  function handleToggleAll() {
+    setOpenState({
+      reportKey,
+      keys: allOpen ? [] : allKeys,
+    })
+  }
 
   return (
     <TaskIntegrationCardShell
@@ -448,18 +293,15 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
             : "default"
           : undefined
       }
-    >
-      {({ actions, status }) => {
-        const isRunning = status === "running"
-        const runButton = (
+      actions={({ actions, status }) => (
+        <>
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={
               setup?.configured !== true ||
               setup.competitionId === null ||
-              isRunning ||
+              status === "running" ||
               actions.pending === "run"
             }
             onClick={() => {
@@ -470,10 +312,10 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
               }
             }}
           >
-            {isRunning ? (
+            {status === "running" ? (
               <>
                 <Spinner className="size-3.5" />
-                Checking…
+                Checking competition…
               </>
             ) : output ? (
               "Run again"
@@ -481,108 +323,191 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
               "Run checks"
             )}
           </Button>
-        )
+          {!outdated && output !== null && findings.length > 0 ? (
+            <>
+              <Button type="button" variant="outline" onClick={handleCopy}>
+                {copied ? (
+                  <>
+                    <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <CopyIcon />
+                    Copy report
+                  </>
+                )}
+              </Button>
+              {findings.length > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="ml-auto text-muted-foreground"
+                  onClick={handleToggleAll}
+                >
+                  {allOpen ? "Collapse all" : "Expand all"}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </>
+      )}
+    >
+      <div className="space-y-4 text-sm wrap-anywhere">
+        {setup?.competitionId === null ? (
+          <p className="text-muted-foreground">
+            Link a WCA competition before running checks.
+          </p>
+        ) : null}
 
-        return (
-          <div className="space-y-4 text-sm wrap-anywhere">
-            {setup?.competitionId === null ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-muted-foreground">
-                  Link a WCA competition before running checks.
-                </p>
-                {runButton}
-              </div>
-            ) : setup !== undefined ? (
-              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b pb-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                    {setup.competitionUrl !== null &&
-                    setup.competitionUrl !== "" ? (
-                      <a
-                        href={setup.competitionUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
-                      >
-                        {setup.competitionId}
-                        <ExternalLinkIcon className="size-3 text-muted-foreground" />
-                      </a>
-                    ) : (
-                      <span className="font-medium text-foreground">
-                        {setup.competitionId}
-                      </span>
-                    )}
-                  </div>
-                  {editLinks.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                      <span>Edit on WCA:</span>
-                      {editLinks.map((link, index) => (
-                        <span
-                          key={link.label}
-                          className="inline-flex items-center gap-2"
-                        >
-                          {index > 0 ? (
-                            <span className="text-border">·</span>
-                          ) : null}
-                          <a
-                            className="transition-colors hover:text-foreground hover:underline"
-                            href={link.href}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {link.label}
-                          </a>
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-                {runButton}
-              </div>
-            ) : null}
+        {setup?.configured === false ? (
+          <p className="text-muted-foreground">
+            Ask an administrator to configure the Gemini API key in Convex.
+          </p>
+        ) : null}
 
-            {setup?.configured === false ? (
-              <p className="text-muted-foreground">
-                Ask an administrator to configure the Gemini API key in Convex.
-              </p>
-            ) : null}
+        {isRunning ? (
+          <Alert>
+            <Spinner />
+            <AlertDescription>
+              Checking competition… This can take a few minutes. You can close
+              this page and return later.
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-            {isRunning ? (
+        {outdated ? (
+          <p className="text-muted-foreground">
+            The last report was for {output.competitionId}. Run checks on the
+            current competition to get a new report.
+          </p>
+        ) : output !== null && setup !== undefined ? (
+          <>
+            {row.status !== "completed" ? (
               <Alert>
-                <Spinner />
                 <AlertDescription>
-                  Checking competition… This can take a few minutes. You can
-                  close this page and return later.
+                  Showing the previous successful review.
                 </AlertDescription>
               </Alert>
             ) : null}
 
-            {outdated ? (
-              <p className="text-muted-foreground">
-                The last report was for {output.competitionId}. Run checks on
-                the current competition to get a new report.
+            <div
+              className={cn(
+                "space-y-4 transition-opacity",
+                isRunning && "opacity-60"
+              )}
+            >
+              <div className="space-y-1.5">
+                {setup.competitionUrl !== null &&
+                setup.competitionUrl !== "" ? (
+                  <a
+                    href={setup.competitionUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-base font-semibold text-foreground hover:underline"
+                  >
+                    {competitionLabel}
+                    <ExternalLinkIcon className="size-3.5 text-muted-foreground" />
+                  </a>
+                ) : (
+                  <p className="text-base font-semibold text-foreground">
+                    {competitionLabel}
+                  </p>
+                )}
+                <p className="leading-relaxed text-muted-foreground">
+                  {output.report.summary}
+                </p>
+              </div>
+
+              {groupedFindings.length > 0 ? (
+                <div className="space-y-4">
+                  {groupedFindings.map(({ severity, entries }) => {
+                    const groupKeys = new Set(entries.map((entry) => entry.key))
+                    return (
+                      <div key={severity} className="space-y-1">
+                        {groupedFindings.length > 1 ? (
+                          <p className="text-xs font-medium text-muted-foreground">
+                            {SEVERITY_META[severity].label}
+                          </p>
+                        ) : null}
+                        <Accordion
+                          type="multiple"
+                          value={openItems.filter((key) => groupKeys.has(key))}
+                          onValueChange={(keys) => {
+                            setOpenState({
+                              reportKey,
+                              keys: [
+                                ...openItems.filter(
+                                  (key) => !groupKeys.has(key)
+                                ),
+                                ...keys,
+                              ],
+                            })
+                          }}
+                          className="border-t"
+                        >
+                          {entries.map(({ key, item }) => (
+                            <FindingRow
+                              key={key}
+                              itemKey={key}
+                              item={item}
+                              editLinks={editLinks}
+                            />
+                          ))}
+                        </Accordion>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 border-t pt-3 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2Icon className="size-4" />
+                  No issues flagged
+                </div>
+              )}
+
+              {passedChecks.length > 0 ? (
+                <Collapsible className="border-t pt-3">
+                  <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                    <CheckCircle2Icon className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span className="flex-1 text-left tabular-nums">
+                      {passedChecks.length} automated{" "}
+                      {passedChecks.length === 1 ? "check" : "checks"} passed
+                    </span>
+                    <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground/70 transition-transform group-data-[state=open]:rotate-180" />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <ul className="mt-2.5 grid gap-1.5 pl-7 text-xs text-muted-foreground sm:grid-cols-2">
+                      {passedChecks.map((check) => (
+                        <li key={check} className="flex items-start gap-1.5">
+                          <CheckIcon className="mt-0.5 size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          <span>{check}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </CollapsibleContent>
+                </Collapsible>
+              ) : null}
+
+              <p className="border-t pt-3 text-xs text-muted-foreground">
+                {reviewedAt !== null
+                  ? `${formatDateTime(reviewedAt)} · `
+                  : null}
+                {displayModelName(output.model)} ·{" "}
+                <a
+                  className="underline hover:text-foreground"
+                  href={requirementsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  WCA requirements
+                </a>{" "}
+                v{output.policyVersion}
               </p>
-            ) : output !== null && setup !== undefined ? (
-              <>
-                {row.status !== "completed" ? (
-                  <Alert>
-                    <AlertDescription>
-                      Showing the previous successful review.
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-                <PreflightReportBody
-                  key={`${output.competitionId}:${String(reviewedAt ?? "")}`}
-                  output={output}
-                  editLinks={editLinks}
-                  reviewedAt={reviewedAt}
-                  dimmed={isRunning}
-                />
-              </>
-            ) : null}
-          </div>
-        )
-      }}
+            </div>
+          </>
+        ) : null}
+      </div>
     </TaskIntegrationCardShell>
   )
 }

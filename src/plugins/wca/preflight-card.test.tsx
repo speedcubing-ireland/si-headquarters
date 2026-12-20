@@ -47,19 +47,21 @@ const row: TaskIntegrationCardRow = {
   },
 }
 
-test("renders advisory findings as plain text with direct fix links, source badge, and passed checks", () => {
+test("renders competition name title, findings with tab context, direct fix links, and bottom actions without filter tabs or metadata noise", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: "Test2027",
+    competitionName: "Castletown Showdown 2027",
     competitionUrl:
       "https://www.worldcubeassociation.org/competitions/Test2027",
     configured: true,
   })
   const html = renderToStaticMarkup(<PreflightCard row={row} />)
   expect(html).toContain("Report ready")
-  expect(html).toContain("All (1)")
-  expect(html).toContain("Warnings (1)")
-  expect(html).toContain("Tabs &amp; info")
-  expect(html).toContain("Auto")
+  expect(html).toContain("Castletown Showdown 2027")
+  expect(html).not.toContain("All (1)")
+  expect(html).not.toContain("Warnings (1)")
+  expect(html).not.toContain("Edit on WCA:")
+  expect(html).not.toContain("Tabs &amp; info")
   expect(html).toContain("Results tab")
   expect(html).toContain("Use the ILR link.")
   expect(html).toContain("Additional checks")
@@ -67,25 +69,19 @@ test("renders advisory findings as plain text with direct fix links, source badg
   expect(html).toContain("1 automated check passed")
   expect(html).toContain("&lt;script&gt;")
   expect(html).not.toContain("<script>")
-  expect(html).toContain("Edit on WCA:")
-  expect(html).toContain("Edit Tabs")
-  expect(html).toContain(
-    "https://www.worldcubeassociation.org/competitions/Test2027/edit"
-  )
-  expect(html).toContain(
-    "https://www.worldcubeassociation.org/competitions/Test2027/events/edit"
-  )
-  expect(html).toContain(
-    "https://www.worldcubeassociation.org/competitions/Test2027/schedule/edit"
-  )
+  expect(html).toContain("Edit Results tab")
   expect(html).toContain(
     "https://www.worldcubeassociation.org/competitions/Test2027/tabs"
   )
+  expect(html).toContain("Run again")
+  expect(html).toContain("Copy report")
+  expect(html).toContain('data-slot="card-footer"')
 })
 
 test("hides stale findings when the linked competition changes", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: "Other2027",
+    competitionName: "Other Open 2027",
     competitionUrl:
       "https://www.worldcubeassociation.org/competitions/Other2027",
     configured: true,
@@ -93,6 +89,7 @@ test("hides stale findings when the linked competition changes", () => {
   const html = renderToStaticMarkup(<PreflightCard row={row} />)
   expect(html).toContain("Link changed")
   expect(html).not.toContain("Check scoring software")
+  expect(html).not.toContain("Copy report")
 })
 
 test.each(["running", "error"] as const)(
@@ -100,6 +97,7 @@ test.each(["running", "error"] as const)(
   (status) => {
     vi.mocked(useQuery).mockReturnValue({
       competitionId: "Test2027",
+      competitionName: "Castletown Showdown 2027",
       competitionUrl:
         "https://www.worldcubeassociation.org/competitions/Test2027",
       configured: true,
@@ -125,6 +123,7 @@ test.each(["running", "error"] as const)(
 test("disables checks and prompts for Gemini API key when unconfigured", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: "Test2027",
+    competitionName: "Castletown Showdown 2027",
     competitionUrl: null,
     configured: false,
   })
@@ -136,6 +135,7 @@ test("disables checks and prompts for Gemini API key when unconfigured", () => {
 test("disables checks and hides findings without a competition link", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: null,
+    competitionName: null,
     competitionUrl: null,
     configured: true,
   })
@@ -148,17 +148,19 @@ test("disables checks and hides findings without a competition link", () => {
 test("omits edit links when the linked WCA URL is unavailable", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: "Test2027",
+    competitionName: null,
     competitionUrl: null,
     configured: true,
   })
   const html = renderToStaticMarkup(<PreflightCard row={row} />)
-  expect(html).not.toContain("Edit on WCA:")
+  expect(html).toContain("Test2027")
   expect(html).not.toContain("Edit Tabs")
 })
 
 test("uses neutral badge without counts when findings exist and green badge when clean", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: "Test2027",
+    competitionName: "Castletown Showdown 2027",
     competitionUrl:
       "https://www.worldcubeassociation.org/competitions/Test2027",
     configured: true,
@@ -193,6 +195,7 @@ test("uses neutral badge without counts when findings exist and green badge when
 test("dims previous report while running and shows expand control for multiple findings", () => {
   vi.mocked(useQuery).mockReturnValue({
     competitionId: "Test2027",
+    competitionName: "Castletown Showdown 2027",
     competitionUrl:
       "https://www.worldcubeassociation.org/competitions/Test2027",
     configured: true,
@@ -238,4 +241,6 @@ test("dims previous report while running and shows expand control for multiple f
   const html = renderToStaticMarkup(<PreflightCard row={multiRow} />)
   expect(html).toContain("opacity-60")
   expect(html).toContain("Collapse all")
+  expect(html).toContain(">Errors<")
+  expect(html).toContain(">Warnings<")
 })

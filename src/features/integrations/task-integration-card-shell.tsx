@@ -44,7 +44,7 @@ export function TaskIntegrationCardShell({
 }: {
   actions?: (context: TaskIntegrationCardContext) => ReactNode
   alert?: (context: TaskIntegrationCardContext) => ReactNode
-  children?: ReactNode | ((context: TaskIntegrationCardContext) => ReactNode)
+  children?: ReactNode
   icon: ReactNode
   lastMessageClassName?: string
   row: TaskIntegrationCardRow
@@ -57,8 +57,6 @@ export function TaskIntegrationCardShell({
   const status = isIntegrationStatus(row.status) ? row.status : "idle"
   const context = { actions, row, status }
   const resolvedAlert = alert?.(context)
-  const resolvedChildren =
-    typeof children === "function" ? children(context) : children
   const resolvedActions = renderActions?.(context)
 
   return (
@@ -84,8 +82,8 @@ export function TaskIntegrationCardShell({
           </IntegrationCardAlertDescription>
         </IntegrationCardAlert>
       ) : null}
-      {isFilled(resolvedChildren) ? (
-        <IntegrationCardBody>{resolvedChildren}</IntegrationCardBody>
+      {isFilled(children) ? (
+        <IntegrationCardBody>{children}</IntegrationCardBody>
       ) : null}
       {showLastMessage && row.lastMessage !== null ? (
         <IntegrationCardBody>

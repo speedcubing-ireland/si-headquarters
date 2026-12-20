@@ -285,6 +285,7 @@ describe("WCA preflight task (Gemini Helium)", () => {
     const { run, requests, status } = await setup()
     expect(await status()).toEqual({
       competitionId: details.id,
+      competitionName: details.name,
       competitionUrl: details.url,
       configured: true,
     })

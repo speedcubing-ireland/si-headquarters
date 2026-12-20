@@ -403,5 +403,24 @@ describe("runDeterministicPreflightChecks", () => {
     expect(titles).toContain("Possible leftover text for unoffered Square-1")
     // "o'clock" must NOT trigger a false positive for Clock!
     expect(titles.some((t) => t.includes("Clock"))).toBe(false)
+    const groupsFinding = result.findings.find(
+      (f) => f.title === "External Competition Groups link alongside ILR"
+    )
+    expect(groupsFinding?.evidence).toContain("Live Results & Groups tab")
+  })
+
+  test("points main event findings to the main competition settings page", () => {
+    const data = makeData({
+      event_ids: ["333", "222"],
+      main_event_id: "222",
+    })
+    const result = runDeterministicPreflightChecks(data, REVIEWED_AT)
+    const mainEventFinding = result.findings.find((f) =>
+      f.title.startsWith("Non-standard main event selected")
+    )
+    expect(mainEventFinding).toMatchObject({
+      wcaArea: "edit",
+      location: "Competition settings (Main event)",
+    })
   })
 })

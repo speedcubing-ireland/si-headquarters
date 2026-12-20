@@ -368,6 +368,19 @@ function formatLocal(isoOrMs: string | number, timeZone: string): string {
   }
 }
 
+function formatReadableDate(
+  isoOrMs: string | number,
+  timeZone: string
+): string {
+  try {
+    const date = new Date(isoOrMs)
+    if (Number.isNaN(date.getTime())) return String(isoOrMs)
+    return formatInTimeZone(date, timeZone, "d MMM yyyy, HH:mm zzz")
+  } catch {
+    return formatUtc(isoOrMs)
+  }
+}
+
 function formatUtc(isoOrMs: string | number): string {
   const date = new Date(isoOrMs)
   if (Number.isNaN(date.getTime())) return String(isoOrMs)
@@ -750,7 +763,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "schedule",
         title: "No venue configured on the schedule tab",
         location: "Schedule tab",
-        evidence: "The WCIF schedule contains zero venues.",
+        evidence: "No venues have been added to the schedule yet.",
         reference: "Announcement Criteria 2.1, 8.1",
         recommendation:
           "Add the competition venue and coordinates in the WCA schedule editor.",
@@ -844,13 +857,13 @@ export function runDeterministicPreflightChecks(
       autoFinding({
         severity: "warning",
         category: "events",
-        wcaArea: "events",
+        wcaArea: "edit",
         title: "No main event selected",
-        location: "Events tab (Main event)",
-        evidence: "main_event_id is unset (null).",
+        location: "Competition settings (Main event)",
+        evidence: "No main event is selected.",
         reference: "Announcement Criteria 7.3",
         recommendation:
-          "Select the competition's main event (typically 3x3x3 Cube), or leave unset intentionally (required for Quiet/FMC Championships per 9.1.6.1).",
+          "Select the competition's main event on the main competition settings page (typically 3x3x3 Cube), or leave unset intentionally (required for Quiet/FMC Championships per 9.1.6.1).",
       })
     )
   } else if (mainEventId !== undefined) {
@@ -860,13 +873,13 @@ export function runDeterministicPreflightChecks(
         autoFinding({
           severity: "error",
           category: "events",
-          wcaArea: "events",
+          wcaArea: "edit",
           title: "Main event is not in the event list",
-          location: "Events tab (Main event)",
-          evidence: `main_event_id is "${mainEventId}", which is not in event_ids.`,
+          location: "Competition settings (Main event)",
+          evidence: `The main event is set to "${mainEventId}", which isn't one of this competition's events.`,
           reference: "Announcement Criteria 7.3.4",
           recommendation:
-            "Select an official event that is actually offered at this competition.",
+            "Select an official event that is actually offered at this competition on the main competition settings page.",
         })
       )
     } else if (mainEventId !== "333") {
@@ -876,9 +889,9 @@ export function runDeterministicPreflightChecks(
         autoFinding({
           severity: "warning",
           category: "events",
-          wcaArea: "events",
+          wcaArea: "edit",
           title: `Non-standard main event selected (${label})`,
-          location: "Events tab (Main event)",
+          location: "Competition settings (Main event)",
           evidence: `Main event is set to ${label} (${mainEventId}) instead of 3x3x3 Cube.`,
           reference: "Announcement Criteria 7.3.2 & 9.1.6",
           recommendation:
@@ -914,7 +927,7 @@ export function runDeterministicPreflightChecks(
           location: `Events tab (event "${event.id}")`,
           evidence: `Event ID "${event.id}" is not listed in WCA Regulation 9b.`,
           reference: "WCA Regulation 9b",
-          recommendation: `Remove "${event.id}" from official events (unofficial events must not be listed in the official Events tab or WCIF).`,
+          recommendation: `Remove "${event.id}" from the Events page (unofficial events cannot be listed as official events).`,
         })
       )
     }
@@ -1522,7 +1535,7 @@ export function runDeterministicPreflightChecks(
             wcaArea: "edit",
             title: "Registration opens under 48 hours from now/announcement",
             location: "Registration open time",
-            evidence: `Registration opens ${formatUtc(regOpenMs)} (${formatLocal(regOpenMs, primaryTimeZone)}), which is ${String(hoursToRegOpen)}h after ${announcedAt !== null ? `announcement (${formatUtc(refMs)})` : `this review (${formatUtc(refMs)})`}.`,
+            evidence: `Registration opens ${formatReadableDate(regOpenMs, primaryTimeZone)}, which is ${String(hoursToRegOpen)}h after ${announcedAt !== null ? `announcement (${formatReadableDate(refMs, primaryTimeZone)})` : `this review (${formatReadableDate(refMs, primaryTimeZone)})`}.`,
             reference: "Announcement Criteria 6.2.1",
             recommendation:
               "Shift registration open to at least 48 hours after expected WCAT announcement in UTC (allow extra buffer for weekend queues and coordinated announcements).",
@@ -1537,7 +1550,7 @@ export function runDeterministicPreflightChecks(
             wcaArea: "edit",
             title: "Tight 48-hour registration opening buffer",
             location: "Registration open time",
-            evidence: `Registration opens ${formatUtc(regOpenMs)} (${formatLocal(regOpenMs, primaryTimeZone)}), ${String(hoursToRegOpen)}h from now${isFridayOrWeekendUtc ? " (submitted on a Friday/weekend)" : ""}.`,
+            evidence: `Registration opens ${formatReadableDate(regOpenMs, primaryTimeZone)}, ${String(hoursToRegOpen)}h from now${isFridayOrWeekendUtc ? " (submitted on a Friday/weekend)" : ""}.`,
             reference: "Announcement Criteria 6.2.1 & past WCAT queue notes",
             recommendation:
               "Leave extra margin past 48 hours (and beyond :00 seconds for coordinated announcements) so WCAT review delay does not push registration below the 48-hour threshold.",
@@ -1560,7 +1573,7 @@ export function runDeterministicPreflightChecks(
             wcaArea: "edit",
             title: "Registration closes before or when it opens",
             location: "Registration open / close times",
-            evidence: `Open is ${formatUtc(regOpenMs)}, close is ${formatUtc(regCloseMs)}.`,
+            evidence: `Opens ${formatReadableDate(regOpenMs, primaryTimeZone)}, closes ${formatReadableDate(regCloseMs, primaryTimeZone)}.`,
             reference: "Announcement Criteria 6.2",
             recommendation:
               "Set registration close strictly after registration open.",
@@ -1578,7 +1591,7 @@ export function runDeterministicPreflightChecks(
               wcaArea: "edit",
               title: "Event change deadline is before registration closes",
               location: "Event change deadline",
-              evidence: `Event change deadline (${formatUtc(changeMs)}) is earlier than registration close (${formatUtc(regCloseMs)}).`,
+              evidence: `Event change deadline (${formatReadableDate(changeMs, primaryTimeZone)}) is earlier than registration close (${formatReadableDate(regCloseMs, primaryTimeZone)}).`,
               reference: "Announcement Criteria 6.4.1",
               recommendation:
                 "Set the event change deadline to registration close or later.",
@@ -1613,7 +1626,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "edit",
         title: "Refund and waiting list deadlines differ",
         location: "Refund / Waiting list deadlines",
-        evidence: `Refund deadline is ${formatUtc(refundDeadline)}, waiting list deadline is ${formatUtc(waitingListDeadline)}.`,
+        evidence: `Refund deadline is ${formatReadableDate(refundDeadline, primaryTimeZone)}, waiting list deadline is ${formatReadableDate(waitingListDeadline, primaryTimeZone)}.`,
         reference: "Announcement Criteria 6.5.2.2",
         recommendation:
           "Align the waiting list acceptance deadline with the refund deadline (or confirm the difference is intentional and clearly explained).",
@@ -1637,7 +1650,7 @@ export function runDeterministicPreflightChecks(
         wcaArea: "edit",
         title: "Refund and event change deadlines differ",
         location: "Refund / Event change deadlines",
-        evidence: `Refund deadline is ${formatUtc(refundDeadline)}, event change deadline is ${formatUtc(eventChangeDeadline)}.`,
+        evidence: `Refund deadline is ${formatReadableDate(refundDeadline, primaryTimeZone)}, event change deadline is ${formatReadableDate(eventChangeDeadline, primaryTimeZone)}.`,
         reference: "Announcement Criteria 6.6.2.1",
         recommendation:
           "Align the refund deadline with the event change deadline unless the event change deadline is during the competition.",
@@ -1737,14 +1750,17 @@ export function runDeterministicPreflightChecks(
 
   if (scoretakingSoftware === "internal" && wcaLiveLinks.length > 0) {
     tabsClean = false
+    const locations = [...new Set(wcaLiveLinks.map((l) => l.location))].join(
+      ", "
+    )
     findings.push(
       autoFinding({
         severity: "warning",
         category: "tabs",
         wcaArea: "tabs",
         title: "WCA Live linked while ILR scoretaking is selected",
-        location: [...new Set(wcaLiveLinks.map((l) => l.location))].join(", "),
-        evidence: `scoretaking_software is "internal" (integrated live results / ILR), but text links to WCA Live (${wcaLiveLinks[0].url}).`,
+        location: locations,
+        evidence: `This competition uses Integrated Live Results (ILR), but ${locations} links to WCA Live (${wcaLiveLinks[0].url}).`,
         reference: "Past WCAT feedback (ILR vs WCA Live)",
         recommendation:
           "Replace WCA Live links with the integrated live results (ILR) link or confirm scoretaking software selection.",
@@ -1753,14 +1769,17 @@ export function runDeterministicPreflightChecks(
   }
   if (scoretakingSoftware === "internal" && groupsLinks.length > 0) {
     tabsClean = false
+    const locations = [...new Set(groupsLinks.map((l) => l.location))].join(
+      ", "
+    )
     findings.push(
       autoFinding({
         severity: "warning",
         category: "tabs",
         wcaArea: "tabs",
         title: "External Competition Groups link alongside ILR",
-        location: [...new Set(groupsLinks.map((l) => l.location))].join(", "),
-        evidence: `scoretaking_software is "internal" (ILR), while text links to ${groupsLinks[0].url}.`,
+        location: locations,
+        evidence: `This competition uses Integrated Live Results (ILR), but ${locations} links to an external Competition Groups page (${groupsLinks[0].url}).`,
         reference: "Past WCAT feedback (ILR vs external links)",
         recommendation:
           "Confirm whether groups should stay on Competition Groups or be linked via ILR instead.",
