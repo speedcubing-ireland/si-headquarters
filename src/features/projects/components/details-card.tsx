@@ -5,10 +5,7 @@ import {
   PhaseProgressTracker,
   type PhaseProgressData,
 } from "@/features/phases/phase-progress-tracker"
-import {
-  ProjectWorkflowButton,
-  type InstalledWorkflows,
-} from "@/features/projects/components/workflows-card"
+import { AddWorkbench } from "@/plugins/workbenches"
 import { PROJECT_STATUS_LABELS } from "@/features/projects/project-status"
 import { ObjectDetailsCard } from "@/features/shared/object-details-card"
 import { useMutation } from "convex/react"
@@ -16,9 +13,7 @@ import { useMutation } from "convex/react"
 export function ProjectDetailsCard({
   project,
   progress,
-  workflows,
 }: {
-  workflows: InstalledWorkflows | undefined
   progress: PhaseProgressData | undefined
   project: ProjectPageData
 }) {
@@ -50,11 +45,7 @@ export function ProjectDetailsCard({
       }
       isWatching={project.isWatching}
       watchObject={{ type: "projects", id: projectId }}
-      footer={
-        project.canUpdate ? (
-          <ProjectWorkflowButton installed={workflows} projectId={projectId} />
-        ) : null
-      }
+      footer={project.canUpdate ? <AddWorkbench project={project} /> : null}
     />
   )
 }

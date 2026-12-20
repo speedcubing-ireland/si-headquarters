@@ -5,10 +5,6 @@ import {
   oauthService,
 } from "@/convex/integrations/validators"
 import {
-  projectWorkflowFields,
-  projectWorkflowRunFields,
-} from "@/convex/projectWorkflows/validators"
-import {
   taskIntegrationId,
   taskIntegrationOutput,
   taskIntegrationStatus,
@@ -74,18 +70,4 @@ export const integrationPluginTables = {
   })
     .index("by_taskId", ["taskId"])
     .index("by_taskId_and_integrationId", ["taskId", "integrationId"]),
-}
-
-export const projectWorkflowTables = {
-  projectWorkflows: defineTable(projectWorkflowFields)
-    .index("by_projectId", ["projectId"])
-    .index("by_projectId_and_workflowId", ["projectId", "workflowId"])
-    .index("by_workflowId_and_enabled", ["workflowId", "enabled"]),
-  workflowRuns: defineTable(projectWorkflowRunFields)
-    .index("by_projectWorkflowId", ["projectWorkflowId"])
-    .index("by_projectWorkflowId_and_queuedAt", [
-      "projectWorkflowId",
-      "queuedAt",
-    ])
-    .index("by_status", ["status"]),
 }

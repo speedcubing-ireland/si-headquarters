@@ -1,3 +1,4 @@
+import { workbenchId } from "@/convex/workbenches/validators"
 import { v } from "convex/values"
 import { PROJECT_STATUSES } from "@/convex/projects/statuses"
 import { objectRef } from "@/convex/utils"
@@ -20,6 +21,7 @@ export const projectsFields = {
   leadUserId: v.nullable(v.id("users")),
   phaseId: v.nullable(v.id("phases")),
   status: projectStatus,
+  workbenches: v.optional(v.array(workbenchId)),
 }
 
 export const projectMemberFields = {

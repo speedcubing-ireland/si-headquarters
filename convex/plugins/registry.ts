@@ -1,13 +1,10 @@
 import {
   integrationPluginTables,
   oauthPluginTables,
-  projectWorkflowTables,
 } from "@/convex/plugins/validators"
-import type { BackendProjectWorkflowPlugin } from "@/convex/projectWorkflows/types"
 import type { BackendIntegrationPlugin } from "@/convex/integrations/taskIntegrations/pluginContract"
 import type { CompetitionDeletionPlugin } from "@/convex/competitions/deletionPlugin"
 import type { ObjectResourceRemovalPlugin } from "@/convex/integrations/objectResourcePlugin"
-import { certificatesPlugin } from "@/convex/plugins/certificates/plugin"
 import { eventsTables } from "@/convex/plugins/events/validators"
 import { refundsTables } from "@/convex/plugins/refunds/validators"
 import { socialMediaTables } from "@/convex/plugins/socialMedia/validators"
@@ -22,9 +19,7 @@ import { sponsorCompetitionDeletionPlugin } from "@/convex/plugins/sponsor/admin
 import { wcaObjectResourceRemovalPlugin } from "@/convex/plugins/wca/competitionLink"
 import { wcaCompetitionDeletionPlugin } from "@/convex/plugins/wca/linkIssues"
 
-type BackendPlugin = BackendIntegrationPlugin & BackendProjectWorkflowPlugin
-
-export const INTEGRATION_PLUGINS = [
+export const INTEGRATION_PLUGINS: readonly BackendIntegrationPlugin[] = [
   // The Sheets schedule transfer integration needs both a Google sheet
   // and a WCA competition, so the plugin is only useful when both are enabled.
   ...(isFeatureEnabled("google") && isFeatureEnabled("wcaIntegration")
@@ -33,11 +28,6 @@ export const INTEGRATION_PLUGINS = [
   ...(isFeatureEnabled("wcaIntegration") ? [wcaPlugin] : []),
   ...(isFeatureEnabled("canva") ? [canvaPlugin] : []),
   ...(isFeatureEnabled("discord") ? [discordPlugin] : []),
-] as const satisfies readonly BackendIntegrationPlugin[]
-
-export const BACKEND_PLUGINS: readonly BackendPlugin[] = [
-  ...INTEGRATION_PLUGINS,
-  certificatesPlugin,
 ]
 
 export const COMPETITION_DELETION_PLUGINS = [
@@ -56,7 +46,6 @@ export const OBJECT_RESOURCE_REMOVAL_PLUGINS = [
 export const pluginTables = {
   ...oauthPluginTables,
   ...integrationPluginTables,
-  ...projectWorkflowTables,
   ...eventsTables,
   ...refundsTables,
   ...socialMediaTables,

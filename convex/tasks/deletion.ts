@@ -20,6 +20,7 @@ const TASK_READ_CONCURRENCY = 2
 interface TaskScopedRows {
   blockedEdges: Doc<"taskBlockers">[]
   blockingEdges: Doc<"taskBlockers">[]
+  workbenchData: Doc<"taskWorkbenchData">[]
   integrations: Doc<"taskIntegrations">[]
   assignees: Doc<"taskAssignees">[]
   labelAssignments: Doc<"taskLabelAssignments">[]
@@ -32,6 +33,7 @@ interface TaskScopedRows {
 
 export interface TaskDeletionPlan {
   blockerEdges: Doc<"taskBlockers">[]
+  workbenchData: Doc<"taskWorkbenchData">[]
   integrations: Doc<"taskIntegrations">[]
   assignees: Doc<"taskAssignees">[]
   labelAssignments: Doc<"taskLabelAssignments">[]
@@ -46,6 +48,7 @@ export interface TaskDeletionPlan {
 function emptyTaskDeletionPlan(taskIds: Id<"tasks">[]): TaskDeletionPlan {
   return {
     blockerEdges: [],
+    workbenchData: [],
     integrations: [],
     assignees: [],
     labelAssignments: [],
@@ -73,6 +76,7 @@ async function loadTaskScopedRows(
     reminders,
     nudgeCooldowns,
     subscriptions,
+    workbenchData,
     integrations,
   ] = await Promise.all([
     ctx.db
@@ -111,6 +115,10 @@ async function loadTaskScopedRows(
       )
       .take(take),
     ctx.db
+      .query("taskWorkbenchData")
+      .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
+      .take(take),
+    ctx.db
       .query("taskIntegrations")
       .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
       .take(take),
@@ -126,6 +134,7 @@ async function loadTaskScopedRows(
     reminders,
     nudgeCooldowns,
     subscriptions,
+    workbenchData,
     integrations,
   ]
   if (relations.some((rows) => rows.length > MAX_ROWS_PER_TASK_RELATION)) {
@@ -137,6 +146,7 @@ async function loadTaskScopedRows(
   return {
     blockedEdges,
     blockingEdges,
+    workbenchData,
     integrations,
     assignees,
     labelAssignments,
@@ -177,6 +187,7 @@ export async function prepareTaskDeletion(
         rows.reminders.length +
         rows.nudgeCooldowns.length +
         rows.subscriptions.length +
+        rows.workbenchData.length +
         rows.integrations.length
 
       reserveDeletionWork(budget, {
@@ -184,6 +195,7 @@ export async function prepareTaskDeletion(
         scheduledFunctions: 1,
         writes: scopedWriteCount + 1,
       })
+      plan.workbenchData.push(...rows.workbenchData)
       plan.integrations.push(...rows.integrations)
       plan.assignees.push(...rows.assignees)
       plan.labelAssignments.push(...rows.labelAssignments)
@@ -234,6 +246,9 @@ export async function executeTaskDeletion(
     }),
     runDeletionWork(plan.subscriptions, async (row) => {
       await ctx.db.delete("subscriptions", row._id)
+    }),
+    runDeletionWork(plan.workbenchData, async (row) => {
+      await ctx.db.delete("taskWorkbenchData", row._id)
     }),
     runDeletionWork(plan.integrations, async (row) => {
       await ctx.db.delete("taskIntegrations", row._id)

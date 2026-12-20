@@ -1,13 +1,13 @@
 import type { Id } from "@/convex/_generated/dataModel"
 import type { QueryCtx } from "@/convex/_generated/server"
 import type { NotificationDraft } from "@/convex/notifications/validators"
-import { BACKEND_PLUGINS } from "@/convex/plugins/registry"
+import { INTEGRATION_PLUGINS } from "@/convex/plugins/registry"
 
 const MAX_TASK_INTEGRATIONS = 20
 
 type ReadCtx = Pick<QueryCtx, "db">
 
-const taskEnrichers = BACKEND_PLUGINS.flatMap((plugin) =>
+const taskEnrichers = INTEGRATION_PLUGINS.flatMap((plugin) =>
   plugin.enrichTaskNotification === undefined
     ? []
     : [plugin.enrichTaskNotification]

@@ -31,6 +31,7 @@ import {
 } from "@/convex/tasks/reviews/validators"
 import { taskBlockersFields } from "@/convex/tasks/blockers/validators"
 import { savedViewFields } from "@/convex/views/validators"
+import { taskWorkbenchData } from "@/convex/workbenches/validators"
 import { pluginTables } from "@/convex/plugins/registry"
 import {
   discordOverdueSummaryMessageFields,
@@ -115,7 +116,9 @@ const schema = defineSchema(
     })
       .index("by_userId", ["userId"])
       .index("by_taskId", ["taskId"]),
+    taskWorkbenchData,
     tasks: defineTable(tasksFields)
+      .index("by_templateKey_and_root_type", ["templateKey", "root.type"])
       .index("by_parent_type_and_parent_id_and_order", [
         "parent.type",
         "parent.id",

@@ -7,6 +7,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import { resolveValidServiceToken } from "@/convex/integrations/tokens"
 import {
   fetchCanvaDesignMetadata,
+  fetchCanvaDesignPageThumbnail,
   fetchCanvaThumbnailUrl,
   parseCanvaDesignUrl,
 } from "@/convex/plugins/canva/helpers"
@@ -75,7 +76,10 @@ export const linkDesign = action({
 })
 
 export const refreshThumbnail = action({
-  args: { id: v.id("taskIntegrations") },
+  args: {
+    id: v.id("taskIntegrations"),
+    pageNumber: v.optional(v.number()),
+  },
   returns: v.union(
     v.object({
       success: v.literal(true),
@@ -84,31 +88,44 @@ export const refreshThumbnail = action({
     }),
     v.object({ success: v.literal(false), message: v.string() })
   ),
-  handler: async (ctx, args) => {
-    const design = await ctx.runQuery(
+  handler: async (
+    ctx,
+    args
+  ): Promise<
+    | { success: true; thumbnailUrl: string; refreshAfterMs: number }
+    | { success: false; message: string }
+  > => {
+    const design: { designId: string } | null = await ctx.runQuery(
       internal.plugins.canva.mutations.loadDesignForThumbnailRefresh,
       { integrationRowId: args.id }
     )
     if (design === null) {
       return {
-        success: false as const,
+        success: false,
         message: "This integration does not have a Canva design to preview.",
       }
     }
 
     const accessToken = await resolveValidServiceToken(ctx, "canva")
-    const thumbnailUrl = await fetchCanvaThumbnailUrl(
-      accessToken,
-      design.designId
-    )
+    const pageThumbnail =
+      args.pageNumber !== undefined && args.pageNumber > 1
+        ? await fetchCanvaDesignPageThumbnail(
+            accessToken,
+            design.designId,
+            args.pageNumber
+          )
+        : undefined
+    const thumbnailUrl =
+      pageThumbnail ??
+      (await fetchCanvaThumbnailUrl(accessToken, design.designId))
     if (thumbnailUrl === undefined) {
       return {
-        success: false as const,
+        success: false,
         message: "Canva did not provide a thumbnail.",
       }
     }
     return {
-      success: true as const,
+      success: true,
       thumbnailUrl,
       refreshAfterMs: THUMBNAIL_REFRESH_AFTER_MS,
     }

@@ -8,7 +8,7 @@ import type {
   TaskIntegrationDefinition,
 } from "@/convex/integrations/taskIntegrations/pluginContract"
 import type { TaskIntegrationId } from "@/convex/integrations/taskIntegrations/validators"
-import { BACKEND_PLUGINS } from "@/convex/plugins/registry"
+import { INTEGRATION_PLUGINS } from "@/convex/plugins/registry"
 
 export function buildTaskIntegrationDefinitions(
   plugin: BackendIntegrationPlugin
@@ -41,7 +41,7 @@ export function buildTaskIntegrationDefinitions(
 
 const integrationById = new Map<TaskIntegrationId, TaskIntegrationDefinition>()
 
-for (const plugin of BACKEND_PLUGINS) {
+for (const plugin of INTEGRATION_PLUGINS) {
   for (const integration of buildTaskIntegrationDefinitions(plugin)) {
     if (integrationById.has(integration.id)) {
       throw new Error(`Duplicate task integration id: ${integration.id}`)

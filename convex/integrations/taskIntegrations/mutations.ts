@@ -9,7 +9,10 @@ import {
   getIntegrationDefinition,
   getRunnableIntegrationDefinition,
 } from "@/convex/integrations/taskIntegrations/registry"
-import type { TaskIntegrationId } from "@/convex/integrations/taskIntegrations/validators"
+import type {
+  TaskIntegrationId,
+  TaskIntegrationRunInput,
+} from "@/convex/integrations/taskIntegrations/validators"
 import { requireCompetitionScopedTask } from "@/convex/tasks/hierarchy"
 import {
   manualTaskIntegrationStatus,
@@ -18,7 +21,7 @@ import {
   taskIntegrationRunInput,
   taskIntegrationStatus,
 } from "@/convex/integrations/taskIntegrations/validators"
-import type { Id } from "@/convex/_generated/dataModel"
+import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 
 export async function insertTaskIntegrationIfMissing(
@@ -87,6 +90,62 @@ export const detach = mutation({
 // after a crash. Allow an extra minute for scheduling and result delivery.
 const RUN_TIMEOUT_MS = 11 * 60_000
 
+// The caller authorizes the task before scheduling, including in batch mutations.
+export async function queueTaskIntegration(
+  ctx: MutationCtx,
+  row: Doc<"taskIntegrations">,
+  input?: TaskIntegrationRunInput
+) {
+  getRunnableIntegrationDefinition(row.integrationId)
+
+  if (row.status === "running") {
+    throw new ConvexError({
+      code: "CONFLICT",
+      message: "Integration is already running.",
+    })
+  }
+
+  const runId = crypto.randomUUID()
+
+  // Older reports only recorded the review time on the task integration.
+  const previous = row.output
+  await ctx.db.patch("taskIntegrations", row._id, {
+    ...(previous?.kind === "wca_preflight" &&
+    previous.reviewedAt === undefined &&
+    row.lastRunAt !== null
+      ? { output: { ...previous, reviewedAt: row.lastRunAt } }
+      : {}),
+    status: "running",
+    lastMessage: null,
+    lastRunAt: Date.now(),
+    runId,
+  })
+
+  await ctx.scheduler.runAfter(
+    0,
+    internal.integrations.taskIntegrations.runner.runIntegration,
+    {
+      integrationRowId: row._id,
+      runId,
+      input: input ?? {},
+    }
+  )
+  // Scheduled atomically with the action. The runId guard makes this a
+  // no-op if the action finished, was detached, or has since been retried.
+  await ctx.scheduler.runAfter(
+    RUN_TIMEOUT_MS,
+    internal.integrations.taskIntegrations.mutations.applyRunResult,
+    {
+      integrationRowId: row._id,
+      runId,
+      status: "error",
+      lastMessage:
+        "The integration timed out. Check the result before trying again.",
+      output: null,
+    }
+  )
+}
+
 export const run = mutation({
   args: {
     id: v.id("taskIntegrations"),
@@ -102,54 +161,7 @@ export const run = mutation({
       })
     }
     await authorizeTaskRun(ctx, row.taskId)
-    getRunnableIntegrationDefinition(row.integrationId)
-
-    if (row.status === "running") {
-      throw new ConvexError({
-        code: "CONFLICT",
-        message: "Integration is already running.",
-      })
-    }
-
-    const runId = crypto.randomUUID()
-
-    // Older reports only recorded the review time on the task integration.
-    const previous = row.output
-    await ctx.db.patch("taskIntegrations", args.id, {
-      ...(previous?.kind === "wca_preflight" &&
-      previous.reviewedAt === undefined &&
-      row.lastRunAt !== null
-        ? { output: { ...previous, reviewedAt: row.lastRunAt } }
-        : {}),
-      status: "running",
-      lastMessage: null,
-      lastRunAt: Date.now(),
-      runId,
-    })
-
-    await ctx.scheduler.runAfter(
-      0,
-      internal.integrations.taskIntegrations.runner.runIntegration,
-      {
-        integrationRowId: args.id,
-        runId,
-        input: args.input ?? {},
-      }
-    )
-    // Scheduled atomically with the action. The runId guard makes this a
-    // no-op if the action finished, was detached, or has since been retried.
-    await ctx.scheduler.runAfter(
-      RUN_TIMEOUT_MS,
-      internal.integrations.taskIntegrations.mutations.applyRunResult,
-      {
-        integrationRowId: args.id,
-        runId,
-        status: "error",
-        lastMessage:
-          "The integration timed out. Check the result before trying again.",
-        output: null,
-      }
-    )
+    await queueTaskIntegration(ctx, row, args.input)
     return null
   },
 })

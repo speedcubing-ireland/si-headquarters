@@ -13,7 +13,7 @@ const backendCoreDirs = [
   "convex/users",
   "convex/impersonation",
   "convex/integrations",
-  "convex/projectWorkflows",
+  "convex/workbenches",
   "convex/access",
 ]
 

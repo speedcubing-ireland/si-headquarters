@@ -2,6 +2,7 @@ import { defineOAuthPlugin, type OAuthPluginMeta } from "../oauthProvider"
 import { CANVA_OAUTH_ENV } from "@/convex/plugins/canva/definition"
 
 const SCOPE = [
+  "design:content:read",
   "design:content:write",
   "design:meta:read",
   "folder:read",

@@ -115,6 +115,7 @@ import type * as phases_wcaMilestones from "../phases/wcaMilestones.js";
 import type * as plugins_canva_api from "../plugins/canva/api.js";
 import type * as plugins_canva_backendPlugin from "../plugins/canva/backendPlugin.js";
 import type * as plugins_canva_definition from "../plugins/canva/definition.js";
+import type * as plugins_canva_exports from "../plugins/canva/exports.js";
 import type * as plugins_canva_helpers from "../plugins/canva/helpers.js";
 import type * as plugins_canva_links from "../plugins/canva/links.js";
 import type * as plugins_canva_mutations from "../plugins/canva/mutations.js";
@@ -122,9 +123,10 @@ import type * as plugins_canva_oauth from "../plugins/canva/oauth.js";
 import type * as plugins_canva_openapiClient_client_index from "../plugins/canva/openapiClient/client/index.js";
 import type * as plugins_canva_presets from "../plugins/canva/presets.js";
 import type * as plugins_canva_runners from "../plugins/canva/runners.js";
-import type * as plugins_certificates_plugin from "../plugins/certificates/plugin.js";
+import type * as plugins_certificates_constants from "../plugins/certificates/constants.js";
+import type * as plugins_certificates_model from "../plugins/certificates/model.js";
+import type * as plugins_certificates_mutations from "../plugins/certificates/mutations.js";
 import type * as plugins_certificates_queries from "../plugins/certificates/queries.js";
-import type * as plugins_certificates_workflows from "../plugins/certificates/workflows.js";
 import type * as plugins_discord_actions from "../plugins/discord/actions.js";
 import type * as plugins_discord_api from "../plugins/discord/api.js";
 import type * as plugins_discord_channels from "../plugins/discord/channels.js";
@@ -280,14 +282,6 @@ import type * as plugins_wca_testFixtures from "../plugins/wca/testFixtures.js";
 import type * as plugins_wca_twoFactor from "../plugins/wca/twoFactor.js";
 import type * as plugins_wca_validators from "../plugins/wca/validators.js";
 import type * as plugins_wca_wcifCompetition from "../plugins/wca/wcifCompetition.js";
-import type * as projectWorkflows_constants from "../projectWorkflows/constants.js";
-import type * as projectWorkflows_mutations from "../projectWorkflows/mutations.js";
-import type * as projectWorkflows_queries from "../projectWorkflows/queries.js";
-import type * as projectWorkflows_registry from "../projectWorkflows/registry.js";
-import type * as projectWorkflows_runner from "../projectWorkflows/runner.js";
-import type * as projectWorkflows_runnerQueries from "../projectWorkflows/runnerQueries.js";
-import type * as projectWorkflows_types from "../projectWorkflows/types.js";
-import type * as projectWorkflows_validators from "../projectWorkflows/validators.js";
 import type * as projects_access from "../projects/access.js";
 import type * as projects_model from "../projects/model.js";
 import type * as projects_mutations from "../projects/mutations.js";
@@ -376,6 +370,8 @@ import type * as wcaLogin_internal from "../wcaLogin/internal.js";
 import type * as wcaLogin_queries from "../wcaLogin/queries.js";
 import type * as wcaLogin_wcaLogin from "../wcaLogin/wcaLogin.js";
 import type * as wcaLogin_wcaLoginPaths from "../wcaLogin/wcaLoginPaths.js";
+import type * as workbenches_mutations from "../workbenches/mutations.js";
+import type * as workbenches_validators from "../workbenches/validators.js";
 
 import type {
   ApiFromModules,
@@ -491,6 +487,7 @@ declare const fullApi: ApiFromModules<{
   "plugins/canva/api": typeof plugins_canva_api;
   "plugins/canva/backendPlugin": typeof plugins_canva_backendPlugin;
   "plugins/canva/definition": typeof plugins_canva_definition;
+  "plugins/canva/exports": typeof plugins_canva_exports;
   "plugins/canva/helpers": typeof plugins_canva_helpers;
   "plugins/canva/links": typeof plugins_canva_links;
   "plugins/canva/mutations": typeof plugins_canva_mutations;
@@ -498,9 +495,10 @@ declare const fullApi: ApiFromModules<{
   "plugins/canva/openapiClient/client/index": typeof plugins_canva_openapiClient_client_index;
   "plugins/canva/presets": typeof plugins_canva_presets;
   "plugins/canva/runners": typeof plugins_canva_runners;
-  "plugins/certificates/plugin": typeof plugins_certificates_plugin;
+  "plugins/certificates/constants": typeof plugins_certificates_constants;
+  "plugins/certificates/model": typeof plugins_certificates_model;
+  "plugins/certificates/mutations": typeof plugins_certificates_mutations;
   "plugins/certificates/queries": typeof plugins_certificates_queries;
-  "plugins/certificates/workflows": typeof plugins_certificates_workflows;
   "plugins/discord/actions": typeof plugins_discord_actions;
   "plugins/discord/api": typeof plugins_discord_api;
   "plugins/discord/channels": typeof plugins_discord_channels;
@@ -656,14 +654,6 @@ declare const fullApi: ApiFromModules<{
   "plugins/wca/twoFactor": typeof plugins_wca_twoFactor;
   "plugins/wca/validators": typeof plugins_wca_validators;
   "plugins/wca/wcifCompetition": typeof plugins_wca_wcifCompetition;
-  "projectWorkflows/constants": typeof projectWorkflows_constants;
-  "projectWorkflows/mutations": typeof projectWorkflows_mutations;
-  "projectWorkflows/queries": typeof projectWorkflows_queries;
-  "projectWorkflows/registry": typeof projectWorkflows_registry;
-  "projectWorkflows/runner": typeof projectWorkflows_runner;
-  "projectWorkflows/runnerQueries": typeof projectWorkflows_runnerQueries;
-  "projectWorkflows/types": typeof projectWorkflows_types;
-  "projectWorkflows/validators": typeof projectWorkflows_validators;
   "projects/access": typeof projects_access;
   "projects/model": typeof projects_model;
   "projects/mutations": typeof projects_mutations;
@@ -752,6 +742,8 @@ declare const fullApi: ApiFromModules<{
   "wcaLogin/queries": typeof wcaLogin_queries;
   "wcaLogin/wcaLogin": typeof wcaLogin_wcaLogin;
   "wcaLogin/wcaLoginPaths": typeof wcaLogin_wcaLoginPaths;
+  "workbenches/mutations": typeof workbenches_mutations;
+  "workbenches/validators": typeof workbenches_validators;
 }>;
 
 /**

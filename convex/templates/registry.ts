@@ -102,6 +102,12 @@ export interface CompetitionTemplateDefinition {
 
 const L = TASK_LABEL_CODES
 
+export const CERTIFICATE_TASK_KEYS = {
+  flow: "podium-certificates",
+  design: "design-certificate",
+  order: "certificates-ordered",
+} as const
+
 export const SPONSORSHIP_TASK_TEMPLATE_KEY = "sponsorship"
 
 export const standardCompetitionTemplate = {
@@ -291,7 +297,7 @@ export const standardCompetitionTemplate = {
           labels: [L.registration],
         },
         {
-          key: "podium-certificates",
+          key: CERTIFICATE_TASK_KEYS.flow,
           name: "Podium Certificates",
           description: "Design and order certificates for the competition.",
           kind: "flow",
@@ -299,7 +305,7 @@ export const standardCompetitionTemplate = {
           labels: [L.certificates],
           subtasks: [
             {
-              key: "design-certificate",
+              key: CERTIFICATE_TASK_KEYS.design,
               name: "Design Certificate",
               description:
                 "Prepare final certificate designs for approval and print.",
@@ -309,7 +315,7 @@ export const standardCompetitionTemplate = {
               integrationIds: ["canva.certificates"],
             },
             {
-              key: "certificates-ordered",
+              key: CERTIFICATE_TASK_KEYS.order,
               name: "Certificates Ordered",
               description: "Order certificates for the competition.",
               owner: { type: "teamName", teamName: TEAM_NAMES.FINANCE },

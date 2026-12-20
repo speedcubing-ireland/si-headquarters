@@ -89,6 +89,7 @@ export const getPageRoot = query({
       name: project.name,
       description: project.description,
       status: project.status,
+      workbenches: project.workbenches ?? [],
       scope: project.scope,
       leadUserId: project.leadUserId,
       phaseId: project.phaseId,

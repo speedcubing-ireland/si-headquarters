@@ -1,0 +1,328 @@
+import { convexTest } from "convex-test"
+import { describe, expect, test } from "vitest"
+import { api, internal } from "@/convex/_generated/api"
+import type { MutationCtx } from "@/convex/_generated/server"
+import schema from "@/convex/schema"
+import { modules } from "@/convex/test.setup"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+import {
+  insertBlankCompetition,
+  insertCompetitionPhase,
+  insertBlankProject,
+  insertProjectPhase,
+  insertSeedTask,
+  seedVolunteerTestUser,
+  insertTestUser,
+} from "@/convex/testHelpers"
+import { CERTIFICATE_TASK_KEYS as keys } from "@/convex/templates/registry"
+
+installFakeConvexTimers()
+const { list } = api.plugins.certificates.queries
+const { planBatch, recordOrder, generate } = api.plugins.certificates.mutations
+const { setAttached } = api.workbenches.mutations
+const purchase = { supplier: "  Printer  ", reference: " A42 " }
+
+async function competition(ctx: MutationCtx, dueDate: string) {
+  const competitionId = await insertBlankCompetition(ctx)
+  const phaseId = await insertCompetitionPhase(ctx, competitionId, "Setup", "a")
+  const flowId = await insertSeedTask(ctx, {
+    parent: { type: "phases", id: phaseId },
+    order: "a",
+    kind: "flow",
+    templateKey: keys.flow,
+  })
+  const parent = { type: "tasks", id: flowId } as const
+  const designId = await insertSeedTask(ctx, {
+    parent,
+    order: "a",
+    templateKey: keys.design,
+    name: "Renamed artwork",
+    integrationIds: ["canva.certificates"],
+  })
+  const orderId = await insertSeedTask(ctx, {
+    parent,
+    order: "b",
+    templateKey: keys.order,
+    dueDate,
+  })
+  return { competitionId, flowId, designId, orderId }
+}
+
+async function setup() {
+  const t = convexTest({ schema, modules, transactionLimits: true })
+  const seed = await t.run(async (ctx) => {
+    const lead = await seedVolunteerTestUser(ctx)
+    const projectId = await insertBlankProject(ctx)
+    const phaseId = await insertProjectPhase(ctx, projectId, "Printing", "a")
+    await ctx.db.patch("projects", projectId, { leadUserId: lead, phaseId })
+    const a = await competition(ctx, "2027-03-15")
+    const b = await competition(ctx, "2027-02-20")
+    return { projectId, phaseId, lead, a, b }
+  })
+  const { projectId, lead, a, b } = seed
+  const client = t.withIdentity({ subject: lead })
+  const attach = { projectId, id: "certificates", attached: true } as const
+  await client.mutation(setAttached, attach)
+  const args = { projectId, paginationOpts: { numItems: 30, cursor: null } }
+  const batch = { projectId, items: [a, b] }
+  const rows = async () => (await client.query(list, args)).page
+  const ready = async (item: typeof a) => {
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: item.flowId,
+      status: "auto",
+    })
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: item.designId,
+      status: "done",
+    })
+  }
+  return { t, client, ...seed, attach, args, batch, rows, ready }
+}
+
+describe("certificate workbench", () => {
+  test("attachment is idempotent and grants no project or competition privileges", async () => {
+    const { t, client, attach, projectId, args, batch, rows, a } = await setup()
+    await client.mutation(setAttached, attach)
+    expect(
+      (await client.query(api.projects.queries.getPageRoot, { id: projectId }))
+        ?.workbenches
+    ).toEqual(["certificates"])
+    expect(await rows()).toHaveLength(2)
+    const viewer = t.withIdentity({
+      subject: await t.run((ctx) => seedVolunteerTestUser(ctx)),
+    })
+    await expect(
+      viewer.mutation(setAttached, { ...attach, attached: false })
+    ).rejects.toThrow()
+    await expect(viewer.mutation(generate, batch)).rejects.toThrow()
+    const user = await t.run((ctx) => insertTestUser(ctx))
+    const restricted = t.withIdentity({ subject: user })
+    await expect(restricted.query(list, args)).rejects.toThrow()
+    await t.run(async (ctx) => {
+      await ctx.db.insert("projectMembers", {
+        projectId,
+        member: { type: "users", id: user },
+      })
+      await ctx.db.patch("competitions", a.competitionId, {
+        people: { compLead: user, leadDelegate: null, organisers: [] },
+      })
+    })
+    expect(
+      (await restricted.query(list, args)).page.map((row) => row.flowId)
+    ).toEqual([a.flowId])
+    await expect(restricted.mutation(generate, batch)).rejects.toThrow()
+    expect(
+      (await rows()).every((row) => row.details?.canGenerate === true)
+    ).toBe(true)
+  })
+
+  test("renamed tasks work, missing steps are flagged and dead competitions are excluded", async () => {
+    const { t, rows, a, b, client, batch } = await setup()
+    expect(
+      (await rows()).find((row) => row.flowId === a.flowId)?.details?.designId
+    ).toBe(a.designId)
+    await t.run(async (ctx) => {
+      await ctx.db.patch("competitions", a.competitionId, {
+        cancelledAt: Date.now(),
+      })
+      await ctx.db.patch("tasks", b.designId, { templateKey: undefined })
+    })
+    expect(await rows()).toMatchObject([{ flowId: b.flowId, details: null }])
+    await expect(client.mutation(generate, batch)).rejects.toThrow()
+    await t.run(async (ctx) => {
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        b.competitionId,
+        "Renamed",
+        "b",
+        "gray",
+        "completed"
+      )
+      await ctx.db.patch("competitions", b.competitionId, { phaseId })
+    })
+    expect(await rows()).toEqual([])
+  })
+
+  test("queues existing integrations once, leaving design and approval to people", async () => {
+    const { client, rows, batch } = await setup()
+    await client.mutation(generate, batch)
+    const data = await rows()
+    expect(data.map((row) => row.details?.canva?.status)).toEqual([
+      "running",
+      "running",
+    ])
+    expect(data[0].details?.designStatus).toBe("backlog")
+    await expect(client.mutation(generate, batch)).rejects.toThrow()
+    await expect(
+      client.mutation(generate, {
+        ...batch,
+        items: [batch.items[0], batch.items[0]],
+      })
+    ).rejects.toThrow()
+  })
+
+  test("plans once and records a combined purchase only after the actual review", async () => {
+    const { t, client, batch, phaseId, ready, a, b, rows, lead, attach } =
+      await setup()
+    const plan = { ...batch, phaseId }
+    const id = await client.mutation(planBatch, plan)
+    await expect(client.mutation(planBatch, plan)).rejects.toThrow()
+    const task = () => t.run((ctx) => ctx.db.get("tasks", id))
+    expect(await task()).toMatchObject({
+      rootPhase: { id: phaseId },
+      status: "to-do",
+      dueDate: "2027-02-20",
+    })
+    await ready(a)
+    const review = {
+      taskId: b.designId,
+      reviewer: { type: "users", id: lead },
+    } as const
+    await client.mutation(api.tasks.reviews.mutations.addReviewer, review)
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: b.flowId,
+      status: "auto",
+    })
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: b.designId,
+      status: "awaiting-review",
+    })
+    const order = { ...batch, ...purchase }
+    await expect(client.mutation(recordOrder, order)).rejects.toThrow()
+    expect(
+      (await rows()).find((row) => row.flowId === a.flowId)?.details
+        ?.orderStatus
+    ).toBe("to-do")
+    await client.mutation(api.tasks.reviews.mutations.approveReviewer, review)
+    await client.mutation(recordOrder, order)
+    expect((await task())?.status).toBe("done")
+    const [first, second] = await rows()
+    expect(first.details?.purchase).toMatchObject({
+      supplier: "Printer",
+      reference: "A42",
+      recorded: { by: lead },
+    })
+    expect(second.details?.purchase).toEqual(first.details?.purchase)
+    expect(second.details?.orderStatus).toBe("done")
+    await expect(client.mutation(recordOrder, order)).rejects.toThrow()
+    await client.mutation(setAttached, { ...attach, attached: false })
+    expect(await rows()).toEqual([])
+    await expect(client.mutation(planBatch, plan)).rejects.toThrow()
+    await client.mutation(setAttached, attach)
+    expect(await rows()).toEqual([first, second])
+    await client.mutation(api.tasks.mutations.reopenTask, { id: a.orderId })
+    expect(
+      (await rows()).find((row) => row.flowId === a.flowId)?.details?.purchase
+    ).toBeNull()
+  })
+
+  test("rejects foreign phases, keeps partial plans open and releases cancelled plans", async () => {
+    const { t, client, batch, phaseId, ready, a, b, rows } = await setup()
+    const foreign = await t.run(async (ctx) =>
+      insertProjectPhase(ctx, await insertBlankProject(ctx), "Other", "a")
+    )
+    await expect(
+      client.mutation(planBatch, { ...batch, phaseId: foreign })
+    ).rejects.toThrow()
+    const id = await client.mutation(planBatch, { ...batch, phaseId })
+    await ready(a)
+    await client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
+    expect((await t.run((ctx) => ctx.db.get("tasks", id)))?.status).toBe(
+      "to-do"
+    )
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id,
+      status: "cancelled",
+    })
+    expect(
+      (await rows()).find((row) => row.flowId === b.flowId)?.details?.canPlan
+    ).toBe(true)
+    await client.mutation(api.tasks.mutations.deleteTask, { id: a.flowId })
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("taskWorkbenchData")
+          .withIndex("by_taskId", (q) => q.eq("taskId", a.orderId))
+          .first()
+      )
+    ).toBeNull()
+  })
+
+  test("a detached project cannot keep another workbench locked", async () => {
+    const { t, client, lead, attach, batch, args, phaseId } = await setup()
+    const other = await t.run(async (ctx) => {
+      const id = await insertBlankProject(ctx)
+      await ctx.db.patch("projects", id, { leadUserId: lead })
+      return id
+    })
+    await client.mutation(setAttached, { ...attach, projectId: other })
+    const data = async () =>
+      (await client.query(list, { ...args, projectId: other })).page[0].details
+    await client.mutation(planBatch, { ...batch, phaseId })
+    expect(await data()).toMatchObject({
+      batch: null,
+      otherProject: true,
+      canPlan: false,
+    })
+    await client.mutation(setAttached, { ...attach, attached: false })
+    expect(await data()).toMatchObject({
+      batch: null,
+      otherProject: false,
+      canPlan: true,
+    })
+  })
+
+  test("withdrawn approval blocks the entire order even after selection", async () => {
+    const { client, ready, a, b, batch, rows, lead } = await setup()
+    await ready(a)
+    await ready(b)
+    expect((await rows()).every((row) => row.details?.canOrder === true)).toBe(
+      true
+    )
+    await client.mutation(api.tasks.reviews.mutations.addReviewer, {
+      taskId: b.designId,
+      reviewer: { type: "users", id: lead },
+    })
+    await expect(
+      client.mutation(recordOrder, { ...batch, ...purchase })
+    ).rejects.toThrow()
+    expect(
+      (await rows()).every((row) => row.details?.orderStatus !== "done")
+    ).toBe(true)
+  })
+
+  test("cancelled competitions drop out of a plan and project reviewers still have a say", async () => {
+    const { t, client, phaseId, batch, ready, lead, a, b } = await setup()
+    const taskId = await client.mutation(planBatch, { ...batch, phaseId })
+    await client.mutation(api.tasks.reviews.mutations.addReviewer, {
+      taskId,
+      reviewer: { type: "users", id: lead },
+    })
+    await ready(a)
+    await t.run((ctx) =>
+      ctx.db.patch("competitions", b.competitionId, { cancelledAt: Date.now() })
+    )
+    await client.mutation(recordOrder, { ...batch, items: [a], ...purchase })
+    expect((await t.run((ctx) => ctx.db.get("tasks", taskId)))?.status).toBe(
+      "awaiting-review"
+    )
+    expect((await t.run((ctx) => ctx.db.get("tasks", b.orderId)))?.status).toBe(
+      "backlog"
+    )
+  })
+
+  test("migration previews and respects explicit detachment", async () => {
+    const { client, t, attach, projectId } = await setup()
+    await client.mutation(setAttached, { ...attach, attached: false })
+    const fresh = await t.run((ctx) => insertBlankProject(ctx))
+    const migrate = internal.workbenches.mutations.importCertificateProjects
+    const projectIds = [fresh, projectId, fresh]
+    expect(await t.mutation(migrate, { projectIds, dryRun: true })).toBe(1)
+    expect(await t.mutation(migrate, { projectIds, dryRun: false })).toBe(1)
+    expect(await t.mutation(migrate, { projectIds, dryRun: false })).toBe(0)
+    expect(
+      (await client.query(api.projects.queries.getPageRoot, { id: projectId }))
+        ?.workbenches
+    ).toEqual([])
+  })
+})

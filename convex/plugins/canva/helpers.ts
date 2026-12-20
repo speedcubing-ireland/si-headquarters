@@ -4,6 +4,8 @@ import {
   type JsonFieldValue,
   type JsonRecord,
   readJsonObject,
+  readNumber,
+  readObjectArray,
   readRecord,
   readString,
 } from "@/convex/integrations/jsonBoundary"
@@ -371,5 +373,218 @@ export async function runCanvaAutofillJob(
   throw new ConvexError({
     code: "TIMEOUT",
     message: "Timed out waiting for Canva autofill job.",
+  })
+}
+
+export class CanvaMissingScopeError extends Error {
+  constructor(scope: string) {
+    super(
+      `Canva connection is missing the ${scope} permission. Re-link Canva with "bun run auth canva" to enable PDF exports.`
+    )
+    this.name = "CanvaMissingScopeError"
+  }
+}
+
+async function readCanvaErrorMessage(
+  response: Response
+): Promise<{ code?: string; message?: string }> {
+  const body = await readJsonObject(response).catch(() => null)
+  if (body === null) return {}
+  return {
+    code: readString(body, "code"),
+    message: readString(body, "message"),
+  }
+}
+
+function isMissingScopeResponse(
+  status: number,
+  error: { code?: string; message?: string }
+) {
+  if (status !== 403) return false
+  const haystack = `${error.code ?? ""} ${error.message ?? ""}`.toLowerCase()
+  return haystack.includes("scope") || haystack.includes("missing_scope")
+}
+
+export interface CanvaDesignPageInfo {
+  pageNumber: number
+  thumbnailUrl: string | null
+}
+
+export async function fetchCanvaDesignPages(
+  accessToken: string,
+  designId: string
+): Promise<CanvaDesignPageInfo[]> {
+  const response = await fetch(
+    `https://api.canva.com/rest/v1/designs/${encodeURIComponent(designId)}/pages?limit=100`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  )
+  if (!response.ok) {
+    const error = await readCanvaErrorMessage(response)
+    if (isMissingScopeResponse(response.status, error)) {
+      throw new CanvaMissingScopeError("design:content:read")
+    }
+    throw new ConvexError({
+      code: "BAD_REQUEST",
+      message:
+        error.message ??
+        `Could not load Canva pages (HTTP ${String(response.status)}).`,
+    })
+  }
+  const body = await readJsonObject(response)
+  const items = body !== null ? readObjectArray(body, "items") : undefined
+  if (items === undefined) return []
+  const pages: CanvaDesignPageInfo[] = []
+  for (const item of items) {
+    if (!isPlainObject(item)) continue
+    const rawPage =
+      readNumber(item, "page_number") ?? readNumber(item, "index") ?? null
+    if (rawPage === null || !Number.isInteger(rawPage) || rawPage < 1) {
+      continue
+    }
+    const thumb = readRecord(item, "thumbnail")
+    const thumbnailUrl =
+      thumb !== undefined ? (readString(thumb, "url") ?? null) : null
+    pages.push({ pageNumber: rawPage, thumbnailUrl })
+  }
+  return pages
+}
+
+export async function fetchCanvaDesignPageThumbnail(
+  accessToken: string,
+  designId: string,
+  pageNumber: number
+): Promise<string | undefined> {
+  if (!Number.isInteger(pageNumber) || pageNumber < 1) return undefined
+  const response = await fetch(
+    `https://api.canva.com/rest/v1/designs/${encodeURIComponent(designId)}/pages?offset=${String(pageNumber)}&limit=1`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  )
+  if (!response.ok) return undefined
+  const body = await readJsonObject(response)
+  const items = body !== null ? readObjectArray(body, "items") : undefined
+  if (items === undefined || items.length === 0) return undefined
+  const first = items[0]
+  if (!isPlainObject(first)) return undefined
+  const thumb = readRecord(first, "thumbnail")
+  return thumb !== undefined ? readString(thumb, "url") : undefined
+}
+
+export async function fetchCanvaDesignPageCount(
+  accessToken: string,
+  designId: string
+): Promise<number | null> {
+  try {
+    const pages = await fetchCanvaDesignPages(accessToken, designId)
+    return pages.length
+  } catch (caught) {
+    if (caught instanceof CanvaMissingScopeError) throw caught
+    return null
+  }
+}
+
+// Note: Canva's public Connect API (/v1/exports) supports PDF type, export_quality,
+// size, and pages. It does not expose CMYK color profile, crop marks, or bleed flags.
+export async function runCanvaPdfExportJob(
+  accessToken: string,
+  input: {
+    designId: string
+    pageNumber: number
+    quality: "pro" | "regular"
+  }
+): Promise<{ urls: string[] }> {
+  if (!Number.isInteger(input.pageNumber) || input.pageNumber < 1) {
+    throw new ConvexError({
+      code: "BAD_REQUEST",
+      message: "Choose a valid page number starting at 1.",
+    })
+  }
+  const startResponse = await fetch("https://api.canva.com/rest/v1/exports", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      design_id: input.designId,
+      format: {
+        type: "pdf",
+        export_quality: input.quality,
+        pages: [input.pageNumber],
+      },
+    }),
+  })
+  if (!startResponse.ok) {
+    const error = await readCanvaErrorMessage(startResponse)
+    if (isMissingScopeResponse(startResponse.status, error)) {
+      throw new CanvaMissingScopeError("design:content:read")
+    }
+    throw new ConvexError({
+      code: "BAD_REQUEST",
+      message:
+        error.message ??
+        `Canva PDF export failed (HTTP ${String(startResponse.status)}).`,
+    })
+  }
+  const startBody = await readJsonObject(startResponse)
+  const jobRecord =
+    startBody !== null ? readRecord(startBody, "job") : undefined
+  const jobId =
+    jobRecord !== undefined ? readString(jobRecord, "id") : undefined
+  if (jobId === undefined) {
+    throw new Error("Canva PDF export did not return a job id.")
+  }
+
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const pollResponse = await fetch(
+      `https://api.canva.com/rest/v1/exports/${encodeURIComponent(jobId)}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    )
+    if (!pollResponse.ok) {
+      const error = await readCanvaErrorMessage(pollResponse)
+      throw new ConvexError({
+        code: "BAD_REQUEST",
+        message:
+          error.message ??
+          `Canva PDF export status failed (HTTP ${String(pollResponse.status)}).`,
+      })
+    }
+    const pollBody = await readJsonObject(pollResponse)
+    const pollJob = pollBody !== null ? readRecord(pollBody, "job") : undefined
+    const status =
+      pollJob !== undefined ? readString(pollJob, "status") : undefined
+
+    if (status === "failed") {
+      const errorRecord =
+        pollJob !== undefined ? readRecord(pollJob, "error") : undefined
+      const message =
+        errorRecord !== undefined
+          ? readString(errorRecord, "message")
+          : undefined
+      throw new ConvexError({
+        code: "BAD_REQUEST",
+        message: message ?? "Canva PDF export job failed.",
+      })
+    }
+
+    if (status === "success") {
+      const rawUrls = pollJob?.urls
+      const urls = Array.isArray(rawUrls)
+        ? rawUrls.filter((value): value is string => typeof value === "string")
+        : []
+      if (urls.length === 0) {
+        throw new ConvexError({
+          code: "BAD_REQUEST",
+          message: "Canva finished exporting without a download URL.",
+        })
+      }
+      return { urls }
+    }
+
+    await sleep(1000)
+  }
+
+  throw new ConvexError({
+    code: "TIMEOUT",
+    message: "Timed out waiting for Canva PDF export.",
   })
 }

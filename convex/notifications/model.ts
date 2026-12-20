@@ -39,7 +39,6 @@ import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { mainSiteUrl } from "@/convex/urls"
 import type { TaskReviewerRef } from "@/convex/tasks/reviews/validators"
 import { getLinkedDiscordChannelTarget } from "@/convex/integrations/objectResources"
-import { getProjectWorkflowDefinition } from "@/convex/projectWorkflows/registry"
 import { enrichTaskNotificationDraft } from "@/convex/notifications/enrichers"
 import {
   renderMentionText,
@@ -383,7 +382,6 @@ function actorSuppressionId(event: NotificationEvent): Id<"users"> | null {
       return event.actorId
     case "competitionCancelled":
     case "wcaLinkBroken":
-    case "projectWorkflowAttention":
     case "assignableTaskReady":
     case "taskUnblocked":
     case "taskDueSoon":
@@ -1120,36 +1118,6 @@ async function buildUpdatePublishedDrafts(
   })
 }
 
-async function buildProjectWorkflowAttentionDrafts(
-  ctx: ReadCtx,
-  event: Extract<NotificationEvent, { kind: "projectWorkflowAttention" }>
-) {
-  const [project, run] = await Promise.all([
-    ctx.db.get("projects", event.projectId),
-    ctx.db.get("workflowRuns", event.workflowRunId),
-  ])
-  if (project === null || run === null || project.leadUserId === null) return []
-  const definition = getProjectWorkflowDefinition(run.workflowId)
-  const url = projectUrl(project._id)
-  return [
-    projectDraftShell({
-      project,
-      actor: null,
-      target: { kind: "user", userId: project.leadUserId },
-      fallbackText: `Workflow needs attention: ${project.name}`,
-      title: `Workflow Needs Attention: ${project.name}`,
-      url,
-      fields: [
-        embedField(
-          ":twisted_rightwards_arrows:",
-          definition.label,
-          run.summary ?? "This workflow needs attention."
-        ),
-      ],
-    }),
-  ]
-}
-
 async function buildSponsorSetDrafts(
   ctx: ReadCtx,
   event: Extract<NotificationEvent, { kind: "sponsorSet" }>
@@ -1256,8 +1224,6 @@ async function buildEventDrafts(
       return await buildWcaLinkBrokenDrafts(ctx, event)
     case "updatePublished":
       return await buildUpdatePublishedDrafts(ctx, event)
-    case "projectWorkflowAttention":
-      return await buildProjectWorkflowAttentionDrafts(ctx, event)
     case "sponsorSet":
       return await buildSponsorSetDrafts(ctx, event)
     case "commentAdded":

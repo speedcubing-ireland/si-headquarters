@@ -160,11 +160,6 @@ export const notificationEvent = v.union(
     actorId: v.union(v.id("users"), v.null()),
   }),
   v.object({
-    kind: v.literal("projectWorkflowAttention"),
-    projectId: v.id("projects"),
-    workflowRunId: v.id("workflowRuns"),
-  }),
-  v.object({
     kind: v.literal("sponsorSet"),
     competitionId: v.id("competitions"),
     actorId: v.union(v.id("users"), v.null()),
