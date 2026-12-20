@@ -105,12 +105,23 @@ const helpSchema = z
   })
   .strict()
 
+export const PREFLIGHT_THINKING_LEVELS = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] as const
+
+export type PreflightThinkingLevel = (typeof PREFLIGHT_THINKING_LEVELS)[number]
+
 const wcaSchema = z
   .object({
     scheduleTemplateCompetitionId: nonEmptyString,
     preflight: z
       .strictObject({
         model: nonEmptyString,
+        thinkingLevel: z.enum(PREFLIGHT_THINKING_LEVELS).optional(),
         additionalChecks: z.array(nonEmptyString),
       })
       .optional(),

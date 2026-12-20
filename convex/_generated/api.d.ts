@@ -265,6 +265,7 @@ import type * as plugins_wca_managedCompetitions from "../plugins/wca/managedCom
 import type * as plugins_wca_oauth from "../plugins/wca/oauth.js";
 import type * as plugins_wca_openapiClient_client_index from "../plugins/wca/openapiClient/client/index.js";
 import type * as plugins_wca_preflight from "../plugins/wca/preflight.js";
+import type * as plugins_wca_preflightChecks from "../plugins/wca/preflightChecks.js";
 import type * as plugins_wca_preflightData from "../plugins/wca/preflightData.js";
 import type * as plugins_wca_preflightReport from "../plugins/wca/preflightReport.js";
 import type * as plugins_wca_preflightStatus from "../plugins/wca/preflightStatus.js";
@@ -640,6 +641,7 @@ declare const fullApi: ApiFromModules<{
   "plugins/wca/oauth": typeof plugins_wca_oauth;
   "plugins/wca/openapiClient/client/index": typeof plugins_wca_openapiClient_client_index;
   "plugins/wca/preflight": typeof plugins_wca_preflight;
+  "plugins/wca/preflightChecks": typeof plugins_wca_preflightChecks;
   "plugins/wca/preflightData": typeof plugins_wca_preflightData;
   "plugins/wca/preflightReport": typeof plugins_wca_preflightReport;
   "plugins/wca/preflightStatus": typeof plugins_wca_preflightStatus;

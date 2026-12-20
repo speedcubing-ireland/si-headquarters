@@ -33,9 +33,31 @@ export const taskIntegrationOutput = v.union(
     reviewedAt: v.optional(v.number()),
     report: v.object({
       summary: v.string(),
+      passedChecks: v.optional(v.array(v.string())),
       findings: v.array(
         v.object({
           severity: literalUnion(["error", "warning", "manual"] as const),
+          category: v.optional(
+            literalUnion([
+              "naming",
+              "venue",
+              "events",
+              "schedule",
+              "registration",
+              "tabs",
+              "policy",
+            ] as const)
+          ),
+          wcaArea: v.optional(
+            literalUnion([
+              "edit",
+              "events",
+              "schedule",
+              "tabs",
+              "none",
+            ] as const)
+          ),
+          source: v.optional(literalUnion(["auto", "ai"] as const)),
           title: v.string(),
           location: v.string(),
           evidence: v.string(),

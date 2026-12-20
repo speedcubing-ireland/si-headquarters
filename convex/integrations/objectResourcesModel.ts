@@ -34,10 +34,10 @@ export function findObjectResource(
     .unique()
 }
 
-export async function getLinkedWcaCompetitionId(
+export async function getLinkedWcaCompetition(
   ctx: Pick<QueryCtx, "db">,
   competitionId: Id<"competitions"> | null
-): Promise<string | null> {
+): Promise<{ id: string; url: string } | null> {
   if (competitionId === null) return null
   const link = await findObjectResource(
     ctx,
@@ -46,8 +46,15 @@ export async function getLinkedWcaCompetitionId(
     DEFAULT_RESOURCE_KEYS.wcaCompetition
   )
   return link?.data.resourceType === "wcaCompetition"
-    ? link.data.wcaCompetitionId
+    ? { id: link.data.wcaCompetitionId, url: link.data.url }
     : null
+}
+
+export async function getLinkedWcaCompetitionId(
+  ctx: Pick<QueryCtx, "db">,
+  competitionId: Id<"competitions"> | null
+): Promise<string | null> {
+  return (await getLinkedWcaCompetition(ctx, competitionId))?.id ?? null
 }
 
 export async function upsertObjectLinkedResource(

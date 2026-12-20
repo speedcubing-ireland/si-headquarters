@@ -100,6 +100,8 @@ const reviewData = z.object({
   }),
 })
 
+export type PreflightData = z.infer<typeof reviewData>
+
 function sameIds<T extends string | number>(expected: T[], actual: T[]) {
   const ids = new Set(expected)
   return (

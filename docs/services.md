@@ -94,29 +94,32 @@ loopback, so all three providers share `SITE_URL` exactly.
 ### WCA competition preflight checks
 
 Enable the WCA integration, connect an account that can view the draft
-competition, and set `OPENROUTER_API_KEY` in the Convex deployment. Create a
-key in [OpenRouter](https://openrouter.ai/settings/keys). Keep it server-side.
+competition, and set `GEMINI_API_KEY` in the Convex deployment. Create a key in
+[Google AI Studio](https://aistudio.google.com/apikey). Keep it server-side.
 
-In `config/organisation-config.ts`, `wca.preflight.model` selects an OpenRouter
-model with JSON Schema support. The default uses OpenRouter's free
-`~z-ai/glm-latest:free` alias. Availability and rate limits vary. Edit
+In `config/organisation-config.ts`, `wca.preflight.model` selects the Gemini
+model (default `gemini-helium`), and optional `wca.preflight.thinkingLevel`
+selects `minimal`, `low`, `medium`, `high` (default), or `xhigh`. Edit
 `wca.preflight.additionalChecks` to incorporate new WCAT feedback. Omit the
 `preflight` block to disable the integration.
 
 New competition templates attach the integration to **Preflight checks**.
 For existing competitions, attach **Preflight Checks** to a task. Link the
-competition and select **Run checks**. Each run reads the current
+competition and select **Run checks**. Each run first executes deterministic
+checks (naming/ID/whitespace, venue pin distance, official events/formats,
+deadlines & 48-hour UTC buffer, schedule coverage, Multi-Blind submission
+slots, ILR vs WCA Live links, stale unoffered-event references) and then calls
+the Gemini Interactions API (`store: false`) with the current
 [WCA requirements](https://raw.githubusercontent.com/thewca/wca-documents/refs/heads/master/documents/policies/external/Competition%20Requirements.md)
-and Articles 1 and 9 of the official
-[WCA Regulations](https://raw.githubusercontent.com/thewca/wca-regulations/official/wca-regulations.md)
-and sends them with the competition settings, page text, tabs, schedule and
-event rules to OpenRouter and its model provider. This includes draft
-information, listed organiser and delegate names, and any contact details in
-the page text. The review excludes other profile fields, individual results,
-scramble sets and WCIF extensions. It never requests the registration list or
-full authenticated WCIF.
+and relevant WCA Regulations (Articles 1, 9, H, and A1a/A2b1 of the official
+[WCA Regulations](https://raw.githubusercontent.com/thewca/wca-regulations/official/wca-regulations.md))
+plus competition settings, page text, tabs, schedule, and event rules. This
+includes draft information, listed organiser and delegate names, and any
+contact details in the page text. The review excludes other profile fields,
+individual results, scramble sets, and WCIF extensions. It never requests the
+registration list or full authenticated WCIF.
 
-Checks run in the background, so you can close the page. OpenRouter has five
+Checks run in the background, so you can close the page. Gemini has five
 minutes to respond. If the run fails, the task keeps the last successful
 report for the same WCA ID, with its original review time. A run interrupted
 before saving its result times out after eleven minutes. Select **Run again**

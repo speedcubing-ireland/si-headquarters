@@ -15,11 +15,28 @@ import {
   insertTestUser,
 } from "@/convex/testHelpers"
 
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1/interactions"
+
 const details = sampleCompetitionInfo({
   announced_at: null,
   event_ids: ["333"],
+  main_event_id: "333",
+  short_name: "Sample Open 2027",
+  name: "Sample Open 2027",
+  id: "SampleOpen2027",
+  start_date: "2027-03-01",
+  end_date: "2027-03-01",
+  registration_open: "2027-01-10T18:00:00Z",
+  registration_close: "2027-02-20T18:00:00Z",
+  waiting_list_deadline_date: "2027-02-20T18:00:00Z",
+  refund_policy_limit_date: "2027-02-20T18:00:00Z",
+  event_change_deadline_date: "2027-02-20T18:00:00Z",
+  latitude_degrees: 53.3498,
+  longitude_degrees: -6.2603,
   tabs: [{ id: 1, name: "Travel" }],
   guests_per_registration_limit: 2,
+  guest_entry_status: "free",
+  guests_enabled: true,
 })
 const policy =
   "# WCA Competition Requirements Policy\n### Version 5.5 {.version}\n### Announcement Criteria\nCheck the venue."
@@ -30,25 +47,37 @@ const regulationsDoc = [
   "## <article-2><competitors><competitors> Article 2: Competitors\n- 2a) Excluded article.",
   "## <article-9><events><events> Article 9: Events\n- 9p1) At least 25% of competitors must be eliminated between consecutive rounds of the same event.",
   "## <article-10><solved-state><solvedstate> Article 10: Solved State\n- 10a) Excluded article.",
+  "## <article-A><speedsolving><speedsolving> Article A: Speedsolving\n- A1a) Time limit per attempt or cumulative.\n- A1b) Excluded subsection.\n- A2b) Scrambling procedure.\n- A2c) Excluded subsection.",
+  "## <article-H><multi-blind><multiblind> Article H: 3x3x3 Multi-Blind\n- H1a) Submit number of puzzles before attempt.",
 ].join("\n\n")
-const report = {
-  summary: "Review the venue pin.",
+const aiReport = {
+  summary: "Check the venue coordinates before submitting.",
   findings: [
     {
-      severity: "warning",
-      location: "Schedule",
-      title: "Venue pin differs",
-      evidence: "The coordinates differ.",
-      reference: "Additional check 1",
-      recommendation: "Confirm the venue coordinates.",
+      severity: "warning" as const,
+      category: "venue" as const,
+      wcaArea: "schedule" as const,
+      title: "Venue pin wording needs confirmation",
+      location: "Travel tab",
+      evidence: "The description names a different entrance.",
+      reference: "Announcement Criteria 2.1",
+      recommendation: "Clarify which entrance the pin marks.",
     },
   ],
 }
 
-function completion(content: string, finishReason = "stop") {
+function geminiInteraction(
+  content: string,
+  { status = "completed", model = "gemini-helium" } = {}
+) {
   return Response.json({
-    model: "test-model",
-    choices: [{ finish_reason: finishReason, message: { content } }],
+    object: "interaction",
+    model,
+    status,
+    steps: [
+      { type: "thought", signature: "sig" },
+      { type: "model_output", content: [{ type: "text", text: content }] },
+    ],
   })
 }
 
@@ -60,7 +89,7 @@ async function setup({
   relinkDuringFetch = false,
   requirements = policy,
   regulations = regulationsDoc,
-  response = completion(JSON.stringify(report)),
+  response = geminiInteraction(JSON.stringify(aiReport)),
 } = {}) {
   const t = convexTest(schema, modules)
   const { userId, competitionId, taskId } = await t.run(async (ctx) => {
@@ -108,7 +137,7 @@ async function setup({
       requests.push(request)
       if (request.url === requirementsUrl) return new Response(requirements)
       if (request.url === regulationsUrl) return new Response(regulations)
-      if (request.url === "https://openrouter.ai/api/v1/chat/completions") {
+      if (request.url === GEMINI_URL) {
         request.signal.throwIfAborted()
         return response
       }
@@ -146,6 +175,7 @@ async function setup({
                 {
                   id: "333-r1",
                   format: "a",
+                  timeLimit: { centiseconds: 60000, cumulativeRoundIds: [] },
                   cutoff: { numberOfAttempts: 2, resultValue: 4500 },
                   linkedRounds: ["333-r1", "333-r2"],
                   participationRuleset: stableRounds
@@ -163,7 +193,7 @@ async function setup({
         case base + "/schedule":
           return Response.json({
             startDate: details.start_date,
-            numberOfDays: 2,
+            numberOfDays: 1,
             venues: [
               {
                 name: "Hall",
@@ -177,15 +207,15 @@ async function setup({
                     activities: [
                       {
                         name: "First round",
-                        startTime: "2026-03-01T10:00:00Z",
-                        endTime: "2026-03-01T11:00:00Z",
+                        startTime: "2027-03-01T10:00:00Z",
+                        endTime: "2027-03-01T11:00:00Z",
                         activityCode: "333-r1",
                         extensions: [{ data: "private-extension" }],
                         childActivities: [
                           {
                             name: "Group 1",
-                            startTime: "2026-03-01T10:00:00Z",
-                            endTime: "2026-03-01T10:15:00Z",
+                            startTime: "2027-03-01T10:00:00Z",
+                            endTime: "2027-03-01T10:15:00Z",
                             activityCode: "333-r1-g1",
                             childActivities: [],
                           },
@@ -198,7 +228,7 @@ async function setup({
             ],
           })
         default:
-          throw new Error("Unexpected request")
+          throw new Error(`Unexpected request: ${request.url}`)
       }
     }
   )
@@ -237,11 +267,12 @@ async function setup({
   }
 }
 
-describe("WCA preflight task", () => {
+describe("WCA preflight task (Gemini Helium)", () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-20T12:00:00Z"))
     vi.stubEnv("DEPLOYMENT_CONTEXT", "staging")
-    vi.stubEnv("OPENROUTER_API_KEY", "ai-secret")
+    vi.stubEnv("GEMINI_API_KEY", "ai-secret")
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -250,28 +281,57 @@ describe("WCA preflight task", () => {
     vi.unstubAllGlobals()
   })
 
-  test("reviews all four page responses, keeps credentials separate and saves only the report and metadata", async () => {
+  test("reviews all four page responses via Gemini Interactions API with deterministic checks", async () => {
     const { run, requests, status } = await setup()
     expect(await status()).toEqual({
       competitionId: details.id,
+      competitionUrl: details.url,
       configured: true,
     })
     const row = await run()
     expect(row.lastMessage).toBeNull()
     expect(row.status).toBe("completed")
-    expect(row.output).toEqual({
+    expect(row.output).toMatchObject({
       kind: "wca_preflight",
       competitionId: details.id,
       reviewedAt: Date.now(),
       policyVersion: "5.5",
-      model: "test-model",
-      report,
+      model: "gemini-helium",
+      report: {
+        summary: aiReport.summary,
+      },
+    })
+    expect(
+      row.output?.kind === "wca_preflight" ? row.output.report.passedChecks : []
+    ).toContain("Name, short name, ID & whitespace")
+    expect(
+      row.output?.kind === "wca_preflight" ? row.output.report.passedChecks : []
+    ).toContain("Venue pin matches schedule (0 m)")
+    expect(
+      row.output?.kind === "wca_preflight" ? row.output.report.findings : []
+    ).toContainEqual({
+      ...aiReport.findings[0],
+      source: "ai",
     })
     expect(requests).toHaveLength(7)
     for (const request of requests) {
-      if (request.url.startsWith("https://openrouter.ai/")) {
-        expect(request.headers.get("authorization")).toBe("Bearer ai-secret")
+      if (request.url === GEMINI_URL) {
+        expect(request.headers.get("x-goog-api-key")).toBe("ai-secret")
+        expect(request.headers.get("authorization")).toBeNull()
         const body = await request.text()
+        const payload = JSON.parse(body) as Record<string, unknown>
+        expect(payload.model).toBe("gemini-helium")
+        expect(payload.store).toBe(false)
+        expect(payload.generation_config).toEqual({ thinking_level: "high" })
+        expect(payload.response_format).toMatchObject({
+          type: "text",
+          mime_type: "application/json",
+        })
+        const responseSchemaText = JSON.stringify(payload.response_format)
+        expect(responseSchemaText).not.toContain('"maxItems"')
+        expect(responseSchemaText).not.toContain('"$schema"')
+        expect(responseSchemaText).not.toContain('"maxLength"')
+        expect(responseSchemaText).not.toContain('"minLength"')
         for (const value of [
           "Announcement Criteria",
           "Compare venue pins.",
@@ -282,17 +342,20 @@ describe("WCA preflight task", () => {
           "guests_per_registration_limit",
           "Article 1: Officials",
           "9p1) At least 25% of competitors must be eliminated",
+          "H1a) Submit number of puzzles",
+          "A1a) Time limit per attempt",
           "April 1, 2026",
           "Listed Delegate",
           "Listed Organiser",
           "new_public_setting",
-          "json_schema",
-          "openrouter/free",
+          "computedFacts",
+          "alreadyFlaggedByAutoChecks",
+          "Competitors solve concurrently",
         ]) {
           expect(body).toContain(value)
         }
         expect(body).not.toMatch(
-          /wca-secret|ai-secret|data_collection|private-|personId|scrambleSets|Article 2:|Article 10:|Excluded article/i
+          /wca-secret|ai-secret|private-|personId|scrambleSets|Article 2:|Article 10:|Excluded article|Excluded subsection|openrouter/i
         )
       } else {
         expect(request.method).toBe("GET")
@@ -342,17 +405,17 @@ describe("WCA preflight task", () => {
     expect(requests).toHaveLength(0)
   })
 
-  test("rechecks the link before sending the draft to OpenRouter", async () => {
+  test("rechecks the link before sending the draft to Gemini", async () => {
     const { run, requests } = await setup({ relinkDuringFetch: true })
     expect((await run()).lastMessage).toContain("link changed")
-    expect(requests.some((r) => r.url.includes("openrouter.ai"))).toBe(false)
+    expect(requests.some((r) => r.url === GEMINI_URL)).toBe(false)
   })
 
   test("failed retries keep the previous report and its original timestamp", async () => {
     const { run, start, read, finish, link } = await setup()
     const first = await run()
     vi.advanceTimersByTime(60_000)
-    vi.stubEnv("OPENROUTER_API_KEY", undefined)
+    vi.stubEnv("GEMINI_API_KEY", undefined)
     await start()
     expect(await read()).toMatchObject({
       status: "running",
@@ -414,7 +477,7 @@ describe("WCA preflight task", () => {
 
   test("does not echo a malformed credential in a task error", async () => {
     const { run, requests } = await setup()
-    vi.stubEnv("OPENROUTER_API_KEY", "ai-secret\ninvalid")
+    vi.stubEnv("GEMINI_API_KEY", "ai-secret\ninvalid")
     const row = await run()
     expect(row.status).toBe("error")
     expect(row.lastMessage).not.toContain("ai-secret")
@@ -429,10 +492,10 @@ describe("WCA preflight task", () => {
   })
 
   test("requires a server-side key before any network calls", async () => {
-    vi.stubEnv("OPENROUTER_API_KEY", undefined)
+    vi.stubEnv("GEMINI_API_KEY", undefined)
     const { run, requests, status } = await setup()
     expect((await status()).configured).toBe(false)
-    expect((await run()).lastMessage).toContain("OPENROUTER_API_KEY")
+    expect((await run()).lastMessage).toContain("GEMINI_API_KEY")
     expect(requests).toHaveLength(0)
   })
 
@@ -443,27 +506,32 @@ describe("WCA preflight task", () => {
     { page: { ...details, tabs: [{ id: 2, name: "Venue" }] } },
     { requirements: "<html>Unavailable</html>" },
     { regulations: "<html>Unavailable</html>" },
-  ])("stops before OpenRouter when a source fails %j", async (options) => {
+  ])("stops before Gemini when a source fails %j", async (options) => {
     const { run, requests } = await setup(options)
     expect(await run()).toMatchObject({ status: "error", output: null })
-    expect(
-      requests.some((request) => request.url.includes("openrouter.ai"))
-    ).toBe(false)
+    expect(requests.some((request) => request.url === GEMINI_URL)).toBe(false)
   })
 
   test.each([
-    ["truncated", () => completion(JSON.stringify(report), "length")],
-    ["malformed", () => completion("secret-record")],
+    [
+      "incomplete",
+      () =>
+        geminiInteraction(JSON.stringify(aiReport), { status: "incomplete" }),
+    ],
+    ["malformed", () => geminiInteraction("secret-record")],
     [
       "invalid finding",
-      () => completion(JSON.stringify({ summary: "ok", findings: [{}] })),
+      () =>
+        geminiInteraction(JSON.stringify({ summary: "ok", findings: [{}] })),
     ],
     ["rate limited", () => new Response("secret-record", { status: 429 })],
+    ["temporarily busy", () => new Response("secret-record", { status: 503 })],
+    ["unauthorized", () => new Response("secret-record", { status: 403 })],
   ] as const)("rejects a %s provider response", async (_, makeResponse) => {
     const { run } = await setup({ response: makeResponse() })
     const row = await run()
     expect(row).toMatchObject({ status: "error", output: null })
-    expect(row.lastMessage).toContain("OpenRouter")
+    expect(row.lastMessage).toContain("Gemini")
     expect(row.lastMessage).not.toContain("secret-record")
   })
 })

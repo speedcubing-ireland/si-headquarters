@@ -37,9 +37,9 @@ type Env = {
   readonly DISCORD_BOT_TOKEN: string;
   readonly DISCORD_GUILD_ID: string;
   readonly DISCORD_PUBLIC_KEY: string;
+  readonly GEMINI_API_KEY: string | undefined;
   readonly JWKS: string;
   readonly JWT_PRIVATE_KEY: string;
-  readonly OPENROUTER_API_KEY: string | undefined;
   readonly RESEND_API_KEY: string;
   readonly RESEND_TEST_MODE: "true" | "false";
   readonly SERVICE_CANVA_ID: string;

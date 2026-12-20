@@ -151,10 +151,10 @@ const WCA_AUTH_ENV_SETUP = [
 
 const PREFLIGHT_ENV_SETUP = [
   {
-    key: "OPENROUTER_API_KEY",
+    key: "GEMINI_API_KEY",
     group: "WCA",
     kind: "prompt",
-    description: "OpenRouter API key for competition preflight checks.",
+    description: "Google Gemini API key for competition preflight checks.",
     sensitive: true,
     optional: true,
   },

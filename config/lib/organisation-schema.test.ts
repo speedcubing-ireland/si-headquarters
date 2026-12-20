@@ -44,12 +44,32 @@ describe("organisation configuration", () => {
     }
     config.features.wcaIntegration = true
     expect(createOrganisationAccessors(config).preflightConfig).toBeUndefined()
-    config.wca.preflight = { model: "openrouter/free", additionalChecks: [] }
+    config.wca.preflight = {
+      model: "gemini-helium",
+      thinkingLevel: "high",
+      additionalChecks: [],
+    }
     expect(createOrganisationAccessors(config).preflightConfig).toEqual(
       config.wca.preflight
     )
     config.features.wcaIntegration = false
     expect(createOrganisationAccessors(config).preflightConfig).toBeUndefined()
+  })
+
+  test("rejects invalid preflight thinking levels", () => {
+    const config = cloneConfig()
+    const result = organisationConfigSchema.safeParse({
+      ...config,
+      wca: {
+        ...config.wca,
+        preflight: {
+          model: "gemini-helium",
+          thinkingLevel: "ultra",
+          additionalChecks: [],
+        },
+      },
+    })
+    expect(result.success).toBe(false)
   })
 
   test("accepts a minimal feature set", () => {

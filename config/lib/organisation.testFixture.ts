@@ -36,7 +36,8 @@ const config = defineOrganisationConfig({
     scheduleTemplateCompetitionId: "TestTemplate2100",
     countryIso2: "IE",
     preflight: {
-      model: "openrouter/free",
+      model: "gemini-helium",
+      thinkingLevel: "high",
       additionalChecks: ["Compare venue pins."],
     },
   },
