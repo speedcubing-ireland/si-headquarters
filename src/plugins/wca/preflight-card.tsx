@@ -153,7 +153,7 @@ function FindingRow({
 
   return (
     <AccordionItem value={itemKey}>
-      <AccordionTrigger className="items-start gap-3 rounded-none px-3.5 py-2.5 transition-colors hover:bg-muted/40 hover:no-underline **:data-[slot=accordion-trigger-icon]:mt-0.5">
+      <AccordionTrigger className="items-start gap-3 rounded-none py-3 transition-colors hover:no-underline **:data-[slot=accordion-trigger-icon]:mt-0.5">
         <Icon className={cn("mt-0.5 size-4 shrink-0", meta.iconClass)} />
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="text-sm leading-snug font-medium text-foreground">
@@ -166,32 +166,31 @@ function FindingRow({
           ) : null}
         </div>
       </AccordionTrigger>
-      <AccordionContent className="space-y-3 pr-4 pb-3.5 pl-10.5 text-sm [&_a]:no-underline [&_p:not(:last-child)]:mb-0">
-        <p className="leading-relaxed text-muted-foreground">{item.evidence}</p>
-        <div className="flex flex-col gap-2 border-l-2 border-border pl-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-          <div className="min-w-0 space-y-0.5">
-            <p className="text-xs font-medium text-muted-foreground">
-              {meta.actionLabel}
-            </p>
-            <p className="leading-snug text-foreground">
-              {item.recommendation}
-            </p>
-          </div>
-          {directLink !== undefined ? (
-            <Button
-              asChild
-              variant="outline"
-              size="xs"
-              className="shrink-0 self-start"
-            >
-              <a href={directLink.href} target="_blank" rel="noreferrer">
+      <AccordionContent className="pt-0 pb-4 pl-7 [&_a]:no-underline [&_p:not(:last-child)]:mb-0">
+        <div className="flex flex-col gap-2.5 text-sm">
+          <p className="leading-relaxed text-muted-foreground">
+            {item.evidence}
+          </p>
+          <p className="leading-relaxed text-foreground">
+            {item.recommendation}
+          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-xs text-muted-foreground/80">
+              {item.reference}
+            </span>
+            {directLink !== undefined ? (
+              <a
+                href={directLink.href}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline!"
+              >
                 Edit {directLink.label}
-                <ExternalLinkIcon />
+                <ExternalLinkIcon className="size-3" />
               </a>
-            </Button>
-          ) : null}
+            ) : null}
+          </div>
         </div>
-        <p className="text-xs text-muted-foreground/80">{item.reference}</p>
       </AccordionContent>
     </AccordionItem>
   )
@@ -200,10 +199,12 @@ function FindingRow({
 function PreflightReportBody({
   output,
   editLinks,
+  reviewedAt,
   dimmed,
 }: {
   output: StoredPreflightOutput
   editLinks: readonly WcaEditLink[]
+  reviewedAt: number | null
   dimmed: boolean
 }) {
   const findings = output.report.findings
@@ -268,11 +269,11 @@ function PreflightReportBody({
 
   return (
     <div className={cn("space-y-4 transition-opacity", dimmed && "opacity-60")}>
-      <p className="leading-relaxed text-foreground/90">
+      <p className="leading-relaxed text-foreground/85">
         {output.report.summary}
       </p>
 
-      <div className="space-y-2.5">
+      <div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b">
           {findings.length > 0 ? (
             <Tabs
@@ -284,11 +285,11 @@ function PreflightReportBody({
             >
               <TabsList
                 variant="line"
-                className="h-8 gap-2 p-0 group-data-horizontal/tabs:h-8"
+                className="h-9 gap-4 p-0 group-data-horizontal/tabs:h-9"
               >
                 <TabsTrigger
                   value="all"
-                  className="flex-none px-2 text-xs tabular-nums group-data-horizontal/tabs:after:bottom-[-1px]"
+                  className="flex-none px-0 text-xs tabular-nums group-data-horizontal/tabs:after:bottom-[-1px]"
                 >
                   All ({findings.length})
                 </TabsTrigger>
@@ -300,7 +301,7 @@ function PreflightReportBody({
                     <TabsTrigger
                       key={severity}
                       value={severity}
-                      className="flex-none gap-1.5 px-2 text-xs tabular-nums group-data-horizontal/tabs:after:bottom-[-1px]"
+                      className="flex-none gap-1.5 px-0 text-xs tabular-nums group-data-horizontal/tabs:after:bottom-[-1px]"
                     >
                       <span
                         className={cn("size-1.5 rounded-full", meta.dotClass)}
@@ -312,7 +313,7 @@ function PreflightReportBody({
               </TabsList>
             </Tabs>
           ) : (
-            <span className="inline-flex h-8 items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            <span className="inline-flex h-9 items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
               <CheckCircle2Icon className="size-4" />
               No issues flagged
             </span>
@@ -358,7 +359,6 @@ function PreflightReportBody({
             type="multiple"
             value={openItems}
             onValueChange={setOpenItems}
-            className="divide-y overflow-hidden rounded-lg border"
           >
             {visibleFindings.map(({ key, item }) => (
               <FindingRow
@@ -373,17 +373,17 @@ function PreflightReportBody({
       </div>
 
       {passedChecks.length > 0 ? (
-        <Collapsible className="rounded-lg border px-3.5 py-2.5">
-          <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
-            <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <Collapsible className="border-t pt-3">
+          <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+            <CheckCircle2Icon className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <span className="flex-1 text-left tabular-nums">
               {passedChecks.length} automated{" "}
               {passedChecks.length === 1 ? "check" : "checks"} passed
             </span>
-            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform group-data-[state=open]:rotate-180" />
+            <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground/70 transition-transform group-data-[state=open]:rotate-180" />
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <ul className="mt-2.5 grid gap-1.5 border-t pt-2.5 text-xs text-muted-foreground sm:grid-cols-2">
+            <ul className="mt-2.5 grid gap-1.5 pl-7 text-xs text-muted-foreground sm:grid-cols-2">
               {passedChecks.map((check) => (
                 <li key={check} className="flex items-start gap-1.5">
                   <CheckIcon className="mt-0.5 size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -395,7 +395,8 @@ function PreflightReportBody({
         </Collapsible>
       ) : null}
 
-      <p className="text-xs text-muted-foreground">
+      <p className="border-t pt-3 text-xs text-muted-foreground">
+        {reviewedAt !== null ? `${formatDateTime(reviewedAt)} · ` : null}
         {displayModelName(output.model)} ·{" "}
         <a
           className="underline hover:text-foreground"
@@ -511,14 +512,6 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
                         {setup.competitionId}
                       </span>
                     )}
-                    {!outdated && output !== null && reviewedAt !== null ? (
-                      <>
-                        <span className="text-muted-foreground/50">·</span>
-                        <span className="text-xs text-muted-foreground">
-                          {formatDateTime(reviewedAt)}
-                        </span>
-                      </>
-                    ) : null}
                   </div>
                   {editLinks.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -582,6 +575,7 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
                   key={`${output.competitionId}:${String(reviewedAt ?? "")}`}
                   output={output}
                   editLinks={editLinks}
+                  reviewedAt={reviewedAt}
                   dimmed={isRunning}
                 />
               </>
