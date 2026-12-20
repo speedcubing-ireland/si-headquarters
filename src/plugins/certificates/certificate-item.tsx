@@ -18,7 +18,7 @@ export function CertificateItem({
   selected: boolean
   selectionFull: boolean
   onSelect?: (selected: boolean) => void
-  openDetails: () => void
+  openDetails?: () => void
 }) {
   const name = (
     <span className="min-w-0 wrap-anywhere">
@@ -44,6 +44,8 @@ export function CertificateItem({
           />
           {name}
         </Label>
+      ) : !openDetails ? (
+        <span className="min-w-0 flex-1 py-3">{name}</span>
       ) : row.details ? (
         <button
           className="min-w-0 flex-1 cursor-pointer py-3 text-left font-medium hover:underline"
@@ -63,7 +65,7 @@ export function CertificateItem({
       <span className="text-right text-xs text-muted-foreground">
         {certificateStatus(row.details)}
       </span>
-      {row.details ? (
+      {row.details && openDetails ? (
         <Button
           size="icon-sm"
           variant="ghost"

@@ -19,7 +19,8 @@ import { CERTIFICATE_TASK_KEYS as keys } from "@/convex/templates/registry"
 installFakeConvexTimers()
 const { getBatch, list } = api.plugins.certificates.queries
 const name = "Order podium certificates · January print run"
-const { planBatch, recordOrder, generate } = api.plugins.certificates.mutations
+const { planBatch, editBatch, recordOrder, generate } =
+  api.plugins.certificates.mutations
 const { setAttached } = api.workbenches.mutations
 const purchase = { supplier: "  Printer  ", reference: " A42 " }
 
@@ -227,6 +228,117 @@ describe("certificate workbench", () => {
       orderRecorded: false,
       purchase: null,
       previousPurchase: { supplier: "Printer", reference: "A42" },
+    })
+  })
+
+  test("completing and reopening the task restores the batch without inventing a purchase", async () => {
+    const { t, client, batch, projectId, phaseId, rows } = await setup()
+    const id = await client.mutation(planBatch, { ...batch, phaseId, name })
+    const task = await t.run((ctx) => ctx.db.get("tasks", id))
+    expect(task?.description).toContain(
+      `/projects/${projectId}?workbenchTask=${id}`
+    )
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id,
+      status: "done",
+    })
+    expect(
+      (await rows()).every(
+        (row) => row.details?.batch === null && !row.details.orderRecorded
+      )
+    ).toBe(true)
+    await client.mutation(api.tasks.mutations.reopenTask, { id })
+    expect(
+      (await rows()).every(
+        (row) => row.details?.batch?.id === id && !row.details.canPlan
+      )
+    ).toBe(true)
+    expect(
+      await client.query(getBatch, { projectId, batchTaskId: id })
+    ).toMatchObject({ active: true })
+  })
+
+  test("reopening a task never takes a competition from its replacement batch", async () => {
+    const { client, batch, phaseId, a, b, rows } = await setup()
+    const id = await client.mutation(planBatch, { ...batch, phaseId, name })
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id,
+      status: "done",
+    })
+    const replacement = await client.mutation(planBatch, {
+      ...batch,
+      items: [a],
+      phaseId,
+      name,
+    })
+    await client.mutation(api.tasks.mutations.reopenTask, { id })
+    const data = await rows()
+    expect(
+      data.find((row) => row.flowId === a.flowId)?.details?.batch?.id
+    ).toBe(replacement)
+    expect(
+      data.find((row) => row.flowId === b.flowId)?.details?.batch?.id
+    ).toBe(id)
+  })
+
+  test("membership edits keep the original task and artwork, reject stale edits and protect receipts", async () => {
+    const { t, client, batch, projectId, phaseId, lead, a, b, ready, rows } =
+      await setup()
+    const batchTaskId = await client.mutation(planBatch, {
+      ...batch,
+      phaseId,
+      name,
+      assigneeId: lead,
+    })
+    const original = await t.run((ctx) => ctx.db.get("tasks", batchTaskId))
+    await client.mutation(api.plugins.certificates.mutations.setPdfPage, {
+      projectId,
+      item: b,
+      pageNumber: 2,
+      pageId: "second",
+    })
+    const removeB = {
+      projectId,
+      batchTaskId,
+      previousOrderIds: [a.orderId, b.orderId],
+      items: [a],
+    }
+    await client.mutation(editBatch, removeB)
+    const details = async () =>
+      (await rows()).find((row) => row.flowId === b.flowId)?.details
+    expect(await details()).toMatchObject({
+      batch: null,
+      canPlan: true,
+      pdfPageId: "second",
+    })
+    await expect(client.mutation(editBatch, removeB)).rejects.toThrow(
+      "batch changed"
+    )
+    await client.mutation(editBatch, {
+      ...batch,
+      batchTaskId,
+      previousOrderIds: [a.orderId],
+    })
+    expect(await details()).toMatchObject({
+      batch: { id: batchTaskId },
+      pdfPageId: "second",
+    })
+    expect(await t.run((ctx) => ctx.db.get("tasks", batchTaskId))).toEqual(
+      original
+    )
+    await ready(b)
+    await client.mutation(recordOrder, {
+      ...purchase,
+      projectId,
+      batchTaskId,
+      items: [b],
+    })
+    await expect(client.mutation(editBatch, removeB)).rejects.toThrow(
+      "Completed orders"
+    )
+    expect(await details()).toMatchObject({
+      batch: { id: batchTaskId },
+      purchase: { reference: "A42" },
     })
   })
 

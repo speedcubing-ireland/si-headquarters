@@ -21,8 +21,7 @@ export async function retireWorkbenchCompletionEvidence(
   })
 }
 
-// Finishing or cancelling the ordinary task releases its reservation. Membership
-// remains readable, but reopening the task does not reinstate the old plan.
+// Cancellation abandons the plan. Completing a task only hides it until reopened.
 export async function releaseWorkbenchTaskReservations(
   ctx: MutationCtx,
   taskId: Id<"tasks">
@@ -33,10 +32,16 @@ export async function releaseWorkbenchTaskReservations(
     .query("taskWorkbenchData")
     .withIndex("by_batchTaskId", (q) => q.eq("batchTaskId", taskId))
     .take(100)
+  if (
+    !entries.length ||
+    (await ctx.db.get("tasks", taskId))?.status !== "cancelled"
+  )
+    return
   for (const entry of entries) {
-    if (entry.batchReleased !== true)
-      await ctx.db.patch("taskWorkbenchData", entry._id, {
-        batchReleased: true,
-      })
+    await ctx.db.patch("taskWorkbenchData", entry._id, {
+      batchTaskId: null,
+      batchProjectId: null,
+      batchAttachmentId: undefined,
+    })
   }
 }

@@ -123,7 +123,6 @@ export const getBatch = query({
       records.some(
         (record) =>
           record.batchProjectId === projectId &&
-          record.batchReleased !== true &&
           record.batchAttachmentId ===
             project.workbenchAttachmentIds?.certificates
       )

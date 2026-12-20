@@ -18,7 +18,7 @@ Use stable keys scoped to the competition and verify the parent relationship. Re
 
 ## Choosing competitions
 
-Each row shows the competition, date and current certificate status. Tick the competitions to print together and choose **Review batch** to see their saved artwork. The arrow opens a single certificate. Active print batches show their artwork above the picker. Select a thumbnail to open the certificate, or the batch name to open its task.
+Each row shows the competition, date and current certificate status. Tick the competitions to print together and choose **Review batch** to see their saved artwork. The arrow opens a single certificate. Once a batch is active, it replaces the picker. Choose **Edit batch** to add or remove competitions without changing the linked task or losing artwork. Recorded orders stay in their batch. Select a thumbnail to open the certificate, or the batch name to open its task.
 
 Competition details hold the artwork, approval and order actions. Use the
 existing task integration to generate or link a design, confirm sharing, and
@@ -39,10 +39,9 @@ the exact members, task name, project phase, assignee and due date before
 saving. The current phase and earliest known member order deadline are useful
 defaults. Projects without a phase can still record orders directly.
 
-The batch appears directly on the workbench after creation and leaves it when the linked task closes. Its task appears at the end of the chosen phase. Use **Create certificate blanks** to make a copy of the Canva template for each missing design. Check approvals and download ready artwork from the batch. Open the batch or its project
-task to see where work went and what remains. Resolve member names and purchase details using each
-viewer's access rather than copying that information onto a more widely visible
-task. Do not represent a permission-limited view as the whole batch.
+The task appears at the end of the chosen phase. Its description links to the batch on the workbench, where each viewer sees the competitions they can access. **Create certificate blanks** copies the Canva template for competitions that still need artwork. **Download PDFs** includes existing designs even before approval. Only approved, eligible competitions can be included in an order.
+
+Marking the project task done hides the batch. Returning the task to To do restores its competitions unless they were moved into another batch or the workbench was detached. Cancelling a batch releases the competitions permanently.
 
 **Record order** records a purchase already placed externally. Keep each confirmation within one batch or select only unbatched competitions. Confirm the exact competition set, supplier and optional
 reference. An order for a subset keeps the other members outstanding. If the

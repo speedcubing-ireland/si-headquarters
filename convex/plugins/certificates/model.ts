@@ -18,12 +18,7 @@ async function activePlan(
   record: Doc<"taskWorkbenchData"> | null,
   project: Doc<"projects">
 ) {
-  if (
-    !record?.batchTaskId ||
-    !record.batchProjectId ||
-    record.batchReleased === true
-  )
-    return null
+  if (!record?.batchTaskId || !record.batchProjectId) return null
   const [task, owner] = await Promise.all([
     ctx.db.get("tasks", record.batchTaskId),
     record.batchProjectId === project._id

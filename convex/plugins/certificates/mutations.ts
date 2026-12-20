@@ -14,6 +14,7 @@ import {
   canReadProject,
   requireProjectForUpdate,
 } from "@/convex/projects/access"
+import { requireTaskManageAccess } from "@/convex/tasks/access"
 import { getNextTaskOrder } from "@/convex/tasks/hierarchy"
 import { insertTask } from "@/convex/tasks/model"
 import { requestTaskStatusChange } from "@/convex/tasks/status/recompute"
@@ -109,7 +110,6 @@ async function saveData(
     batchTaskId: record?.batchTaskId ?? null,
     batchProjectId: record?.batchProjectId ?? null,
     batchAttachmentId: record?.batchAttachmentId,
-    batchReleased: plan ? undefined : record?.batchReleased,
     ...plan,
     data: { kind: "certificates", purchase: null, ...record?.data, ...changes },
   }
@@ -172,8 +172,7 @@ export const planBatch = mutation({
       ctx,
       {
         name: taskName,
-        description:
-          "Check the approved artwork, download the print PDFs and place the order with the supplier. Record the supplier and order reference in the linked print batch.",
+        description: null,
         kind: "standard",
         parent,
         root: phase.owner,
@@ -187,21 +186,95 @@ export const planBatch = mutation({
       },
       actor
     )
-    await Promise.all(
-      rows.map((row) =>
-        saveData(
-          ctx,
-          row,
-          {},
-          {
-            batchTaskId,
-            batchProjectId: projectId,
-            batchAttachmentId: project.workbenchAttachmentIds?.certificates,
-          }
-        )
+    await ctx.db.patch("tasks", batchTaskId, {
+      description: `[View the print batch](/projects/${projectId}?workbenchTask=${batchTaskId}) to check the competitions and download their certificate PDFs. After approval, place the order with the printer and record the supplier and reference in the workbench.`,
+    })
+    await attachOrders(ctx, project, batchTaskId, rows)
+    return batchTaskId
+  },
+})
+
+async function attachOrders(
+  ctx: MutationCtx,
+  project: Doc<"projects">,
+  batchTaskId: Id<"tasks">,
+  rows: SelectedCertificate[]
+) {
+  await Promise.all(
+    rows.map((row) =>
+      saveData(
+        ctx,
+        row,
+        {},
+        {
+          batchTaskId,
+          batchProjectId: project._id,
+          batchAttachmentId: project.workbenchAttachmentIds?.certificates,
+        }
       )
     )
-    return batchTaskId
+  )
+}
+
+export const editBatch = mutation({
+  args: {
+    ...selection,
+    batchTaskId: v.id("tasks"),
+    previousOrderIds: v.array(v.id("tasks")),
+  },
+  returns: v.null(),
+  handler: async (ctx, { projectId, batchTaskId, items, previousOrderIds }) => {
+    const { task } = await requireTaskManageAccess(ctx, batchTaskId)
+    if (
+      task.root.type !== "projects" ||
+      task.root.id !== projectId ||
+      isTerminalComplete(task.status)
+    )
+      conflict("This batch is no longer active.")
+    const { rows, project } = await loadSelection(ctx, projectId, items)
+    const members = await loadBatchMembership(ctx, batchTaskId)
+    const expected = new Set(previousOrderIds)
+    if (
+      !members.length ||
+      members.length > MAX_BATCH_SIZE ||
+      members.length !== expected.size ||
+      members.some(
+        (member) =>
+          !expected.has(member.taskId) ||
+          member.batchProjectId !== projectId ||
+          member.batchAttachmentId !==
+            project.workbenchAttachmentIds?.certificates
+      )
+    )
+      conflict(
+        "The batch changed or some competitions are unavailable. Reopen the batch editor."
+      )
+    const additions = rows.filter((row) => !expected.has(row.orderId))
+    if (
+      rows.some((row) =>
+        expected.has(row.orderId) ? row.batch?.id !== batchTaskId : !row.canPlan
+      )
+    )
+      conflict("Some competitions are no longer available for this batch.")
+    const selected = new Set(rows.map((row) => row.orderId))
+    const removed = members.filter((member) => !selected.has(member.taskId))
+    for (const member of removed) {
+      const order = await ctx.db.get("tasks", member.taskId)
+      if (
+        !order ||
+        isTerminalComplete(order.status) ||
+        member.data.purchase !== null
+      )
+        conflict("Completed orders must stay in the batch.")
+      await requireTaskManageAccess(ctx, member.taskId)
+      await ctx.db.patch("taskWorkbenchData", member._id, {
+        batchTaskId: null,
+        batchProjectId: null,
+        batchAttachmentId: undefined,
+      })
+    }
+    await attachOrders(ctx, project, batchTaskId, additions)
+    return null
   },
 })
 

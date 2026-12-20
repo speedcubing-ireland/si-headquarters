@@ -16,13 +16,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-} from "@/components/ui/item"
+import { EditBatch } from "./edit-batch"
 import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -30,6 +24,7 @@ import type { ProjectPageData } from "@/features/shared/page-data"
 import { formatDate } from "@/lib/format/dates"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
 import {
+  byDeadline,
   hasCanvaDesign,
   hasSteps,
   type CompleteRow,
@@ -48,6 +43,10 @@ export function PlannedBatches({
   rows,
   ...props
 }: BatchProps & { rows: Row[] }) {
+  const available = rows
+    .filter(hasSteps)
+    .filter((row) => row.details.canPlan && row.details.canEdit)
+    .sort(byDeadline)
   const groups = groupBy(
     rows.filter(hasSteps).filter((row) => row.details.batch !== null),
     (row) => row.details.batch?.id
@@ -55,7 +54,13 @@ export function PlannedBatches({
   return [...groups.values()].map((members) => {
     const batch = members[0].details.batch
     return batch ? (
-      <PrintBatch key={batch.id} batch={batch} members={members} {...props} />
+      <PrintBatch
+        key={batch.id}
+        batch={batch}
+        members={members}
+        available={available}
+        {...props}
+      />
     ) : null
   })
 }
@@ -67,10 +72,13 @@ function PrintBatch({
   run,
   batch,
   members,
+  available,
 }: BatchProps & {
   batch: NonNullable<CompleteRow["details"]["batch"]>
   members: CompleteRow[]
+  available: CompleteRow[]
 }) {
+  const [editing, setEditing] = useState(false)
   const section = useRef<HTMLElement>(null)
   useEffect(() => {
     if (focusedId === batch.id)
@@ -87,7 +95,9 @@ function PrintBatch({
   )
   const blanks = editable.filter((row) => row.details.canGenerate)
   const ready = editable.filter((row) => row.details.canOrder)
-  const pdfs = ready.filter(hasCanvaDesign)
+  const pdfs = members
+    .filter(hasCanvaDesign)
+    .filter((row) => row.details.canEdit)
   return (
     <section
       ref={section}
@@ -106,14 +116,38 @@ function PrintBatch({
             <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </Link>
         </h3>
-        {batch.dueDate !== null ? (
-          <span className="text-xs text-muted-foreground">
-            Due {formatDate(batch.dueDate)}
-          </span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {batch.dueDate !== null ? (
+            <span className="text-xs text-muted-foreground">
+              Due {formatDate(batch.dueDate)}
+            </span>
+          ) : null}
+          {project.canUpdate && members.every((row) => row.details.canEdit) ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setEditing(true)
+              }}
+            >
+              Edit batch
+            </Button>
+          ) : null}
+        </div>
       </div>
+      {editing ? (
+        <EditBatch
+          projectId={project._id}
+          batchTaskId={batch.id}
+          members={members}
+          available={available}
+          close={() => {
+            setEditing(false)
+          }}
+        />
+      ) : null}
       <BatchMembers rows={members} openCompetition={openCompetition} />
-      {project.canUpdate && outstanding.length > 0 ? (
+      {project.canUpdate ? (
         <div className="flex flex-wrap items-center gap-2">
           {blanks.length ? (
             <Button
@@ -243,44 +277,5 @@ function CancelPrintBatch({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  )
-}
-
-export function TaskWorkbenchLink({
-  projectId,
-  taskId,
-}: {
-  projectId: Id<"projects">
-  taskId: Id<"tasks">
-}) {
-  const batch = useQuery(api.plugins.certificates.queries.getBatch, {
-    projectId,
-    batchTaskId: taskId,
-  })
-  if (!batch) return null
-  return (
-    <Item variant="muted" size="sm">
-      <ItemContent>
-        <ItemTitle>
-          {batch.completeMembership ? "Print batch" : "Visible competitions"}
-        </ItemTitle>
-        <ItemDescription>
-          {batch.members.map((row) => row.name).join(", ")}
-        </ItemDescription>
-      </ItemContent>
-      {batch.active ? (
-        <ItemActions>
-          <Button asChild size="sm" variant="outline">
-            <Link
-              to="/projects/$id"
-              params={{ id: projectId }}
-              search={{ workbenchTask: taskId }}
-            >
-              View on workbench
-            </Link>
-          </Button>
-        </ItemActions>
-      ) : null}
-    </Item>
   )
 }

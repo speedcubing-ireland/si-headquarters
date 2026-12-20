@@ -23,6 +23,7 @@ export const taskWorkbenchData = defineTable({
   batchProjectId: v.nullable(v.id("projects")),
   batchTaskId: v.nullable(v.id("tasks")),
   batchAttachmentId: v.optional(v.string()),
+  // Older rows can carry this flag. The linked task status now determines visibility.
   batchReleased: v.optional(v.boolean()),
   data: v.object({
     kind: v.literal("certificates"),

@@ -2,7 +2,9 @@ import type { Id } from "@/convex/_generated/dataModel"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CertificateItem, BatchMembers } from "./certificate-item"
 import { describe, expect, test, vi } from "vitest"
-import { PlannedBatches } from "./planned-batches"
+import CertificateWorkbench from "./workbench"
+import type { ProjectPageData } from "@/features/shared/page-data"
+import { usePaginatedQuery } from "convex/react"
 import {
   requireProjectId,
   requireCompetitionId,
@@ -20,8 +22,16 @@ import {
   type Details,
 } from "./board"
 
-vi.mock("@tanstack/react-router", () => ({ Link: "a" }))
-vi.mock("convex/react", () => ({ useMutation: vi.fn(), useQuery: vi.fn() }))
+vi.mock("@tanstack/react-router", () => ({
+  Link: "a",
+  useNavigate: vi.fn(),
+  useSearch: () => ({}),
+}))
+vi.mock("convex/react", () => ({
+  useMutation: vi.fn(),
+  useQuery: vi.fn(),
+  usePaginatedQuery: vi.fn(),
+}))
 
 const details: Details = {
   canEdit: true,
@@ -183,37 +193,47 @@ test("review and active batches show the saved artwork without opening a batch",
     name: "Spring print run",
     dueDate: null,
   }
+  vi.mocked(usePaginatedQuery).mockReturnValue({
+    status: "Exhausted",
+    isLoading: false,
+    loadMore: vi.fn(),
+    results: [
+      {
+        ...designed,
+        details: { ...designed.details, batch, canPlan: false },
+      },
+      {
+        ...row({
+          batch,
+          canPlan: false,
+          canGenerate: true,
+          designStatus: "to-do",
+        }),
+        flowId: requireTaskId("second"),
+      },
+      {
+        ...row({ orderRecorded: true, orderStatus: "done" }),
+        flowId: requireTaskId("closed"),
+        name: "Finished competition",
+      },
+    ],
+  })
   const active = renderToStaticMarkup(
-    <PlannedBatches
-      project={{ _id: requireProjectId("project"), canUpdate: true }}
-      focusedId={null}
-      openCompetition={vi.fn()}
-      run={vi.fn()}
-      rows={[
-        {
-          ...designed,
-          details: { ...designed.details, batch, canPlan: false },
-        },
-        {
-          ...row({
-            batch,
-            canPlan: false,
-            canGenerate: true,
-            designStatus: "to-do",
-          }),
-          flowId: requireTaskId("second"),
-        },
-        {
-          ...row({ orderRecorded: true, orderStatus: "done" }),
-          flowId: requireTaskId("closed"),
-          name: "Finished competition",
-        },
-      ]}
+    <CertificateWorkbench
+      project={
+        { _id: requireProjectId("project"), canUpdate: true } as ProjectPageData
+      }
+      actions={null}
     />
   )
+  expect(active).not.toContain("Select competitions for printing")
+  expect(active).not.toContain("Review batch")
   expect(active).toContain("Spring print run")
   expect(active).toContain("Loading certificate preview")
   expect(active).toContain("Create certificate blank")
+  expect(active).toContain("Download PDF")
+  expect(active).toContain("Edit batch")
+  expect(active).not.toContain("Record order")
   expect(active).not.toContain("Open batch")
   expect(active).not.toContain("Finished competition")
 })

@@ -107,6 +107,7 @@ export default function CertificateWorkbench({
     )
   }
 
+  const hasActiveBatch = results.some((row) => row.details?.batch != null)
   const competitions = results
     .filter((row) => row.details?.batch == null)
     .sort(byDeadline)
@@ -270,7 +271,7 @@ export default function CertificateWorkbench({
           }}
           run={run}
         />
-        {competitions.length ? (
+        {!hasActiveBatch && status === "Exhausted" && competitions.length ? (
           <>
             {eligible.length ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
