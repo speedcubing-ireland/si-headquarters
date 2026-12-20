@@ -14,6 +14,9 @@ import {
 import { modules } from "@/convex/test.setup"
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 describe("competition mutations", () => {
   test("setCompLead requires the selected user to be on the Competitions Team", async () => {

@@ -6,6 +6,9 @@ import {
   createSponsorAuctionTestHarness,
   type SponsorAuctionTestHarness,
 } from "@/convex/plugins/sponsor/testing/auctionTestHarness.testSupport"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 async function seedProxyAuction(t: SponsorAuctionTestHarness): Promise<{
   competitionId: Id<"competitions">

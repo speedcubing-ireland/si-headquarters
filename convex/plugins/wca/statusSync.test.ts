@@ -17,6 +17,9 @@ import {
 import { defaultMappings } from "@/convex/phases/wcaMappingModel"
 import { unlinkCompetitionIfWcaLinkMatches } from "@/convex/plugins/wca/competitionLink"
 import type { WcaCompetitionObservation } from "@/convex/plugins/wca/validators"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 const WCA_ID = "SpringOpen2026"
 const NOW = Date.UTC(2026, 5, 15)

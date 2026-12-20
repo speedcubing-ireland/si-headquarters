@@ -20,6 +20,9 @@ import {
   withVolunteerTestClient,
 } from "@/convex/testHelpers"
 import { modules } from "@/convex/test.setup"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 async function insertTeam(
   ctx: MutationCtx,

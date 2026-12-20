@@ -13,6 +13,9 @@ import type {
   WcaCompetitionObservation,
   WcaRenameOption,
 } from "@/convex/plugins/wca/validators"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 afterEach(() => {
   vi.restoreAllMocks()

@@ -29,6 +29,9 @@ import {
   getScheduledNotificationEvents,
   runDueScanToCompletion,
 } from "@/convex/notifications/dueScan.testSupport"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 async function insertLinkedUser(
   ctx: MutationCtx,

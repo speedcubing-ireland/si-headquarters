@@ -14,6 +14,9 @@ import {
 } from "@/convex/testHelpers"
 import { modules } from "@/convex/test.setup"
 import type { FunctionReturnType } from "convex/server"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 function collectCreationPhaseIds(
   targets: FunctionReturnType<typeof api.tasks.queries.listCreationTargets>

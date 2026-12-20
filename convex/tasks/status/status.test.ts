@@ -25,6 +25,9 @@ import {
   type TaskStatus,
   type TaskStatusIntent,
 } from "./resolver"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 function intentCommand(intent: TaskStatusIntent): TaskStatus | "auto" {
   return intent.type === "manual" ? intent.status : "auto"

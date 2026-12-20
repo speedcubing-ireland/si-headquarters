@@ -13,6 +13,9 @@ import { modules } from "@/convex/test.setup"
 import commentsSchema from "../../node_modules/@hamzasaleemorg/convex-comments/src/component/schema"
 import { convexTest } from "convex-test"
 import { describe, expect, test, vi } from "vitest"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 const commentsModules = import.meta.glob(
   "../../node_modules/@hamzasaleemorg/convex-comments/src/component/**/*.ts"
@@ -108,13 +111,8 @@ describe("task deletion", () => {
       body: "Delete this comment with the task.",
     })
 
-    vi.useFakeTimers()
-    try {
-      await client.mutation(api.tasks.mutations.deleteTask, { id: seed.taskId })
-      await t.finishAllScheduledFunctions(() => vi.runAllTimers())
-    } finally {
-      vi.useRealTimers()
-    }
+    await client.mutation(api.tasks.mutations.deleteTask, { id: seed.taskId })
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers())
 
     const result = await t.run(async (ctx) => {
       const [

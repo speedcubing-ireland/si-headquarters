@@ -12,6 +12,9 @@ import {
   linkOwnerDiscordChannel,
   withVolunteerTestClient,
 } from "@/convex/testHelpers"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 const today = "2026-12-19"
 

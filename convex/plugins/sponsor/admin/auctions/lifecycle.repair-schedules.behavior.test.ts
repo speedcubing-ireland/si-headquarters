@@ -9,6 +9,9 @@ import {
 } from "@/convex/plugins/sponsor/testing/auctionTestHarness.testSupport"
 import { syncAuctionActiveReminders } from "./reminders"
 import { scheduleAuctionClosure } from "./lifecycle"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 async function seedActiveAuction(t: SponsorAuctionTestHarness): Promise<{
   sponsorIds: Id<"sponsors">[]

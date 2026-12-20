@@ -18,6 +18,9 @@ import reactionsComponent from "@convex/reactions/test"
 import commentsSchema from "../../node_modules/@hamzasaleemorg/convex-comments/src/component/schema"
 import { convexTest } from "convex-test"
 import { describe, expect, test, vi } from "vitest"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 const commentsModules = import.meta.glob(
   "../../node_modules/@hamzasaleemorg/convex-comments/src/component/**/*.ts"
@@ -173,15 +176,10 @@ describe("competition deletion", () => {
       body: "Delete this task comment.",
     })
 
-    vi.useFakeTimers()
-    try {
-      await actor.mutation(api.competitions.mutations.deleteCompetition, {
-        id: seed.competitionId,
-      })
-      await t.finishAllScheduledFunctions(() => vi.runAllTimers())
-    } finally {
-      vi.useRealTimers()
-    }
+    await actor.mutation(api.competitions.mutations.deleteCompetition, {
+      id: seed.competitionId,
+    })
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers())
 
     const result = await t.run(async (ctx) => ({
       competition: await ctx.db.get("competitions", seed.competitionId),

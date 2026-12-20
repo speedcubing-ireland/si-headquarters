@@ -10,6 +10,9 @@ import {
   insertSeedTask,
 } from "@/convex/testHelpers"
 import { TASK_LABEL_CODES } from "@/convex/tasks/labels/constants"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 async function insertLinkedUser(
   ctx: MutationCtx,

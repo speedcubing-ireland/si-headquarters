@@ -16,6 +16,9 @@ import {
   insertSeedTask,
   insertSeedBlocker,
 } from "@/convex/testHelpers"
+import { installFakeConvexTimers } from "@/convex/testing/fakeConvexTimers.testSupport"
+
+installFakeConvexTimers()
 
 const TEST_TODAY = "2026-06-08"
 
