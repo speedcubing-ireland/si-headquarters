@@ -193,7 +193,7 @@ export function CertificatePreviewFrame({
       className={cn(
         "relative overflow-hidden bg-muted/35",
         compact
-          ? "h-9 w-13 shrink-0 rounded-[5px] border"
+          ? "h-9 w-13 shrink-0 rounded-md border"
           : "aspect-[1.414/1] w-full border-b",
         className
       )}

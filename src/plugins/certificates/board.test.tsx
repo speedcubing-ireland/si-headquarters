@@ -8,7 +8,6 @@ import {
   countdown,
   matchesFilter,
   nextUnorderedCompetition,
-  pdfPresetLabel,
   statusSummary,
   type Details,
   type Row,
@@ -114,7 +113,7 @@ describe("certificate board", () => {
     ).toEqual(["Today", "Tomorrow", "In 3 days", "Date TBC"])
   })
 
-  test("identifies the next unordered competition and print preset label", () => {
+  test("identifies the next unordered competition", () => {
     const ordered: Row = {
       competitionId: requireCompetitionId("c1"),
       flowId: requireTaskId("f1"),
@@ -140,9 +139,6 @@ describe("certificate board", () => {
       "Jan Comp"
     )
     expect(nextUnorderedCompetition([ordered])).toBeNull()
-    expect(pdfPresetLabel(2)).toBe(
-      "PDF Print · CMYK · Crop marks & bleed · p.2"
-    )
     expect(statusSummary(null).label).toBe("Setup issue")
   })
 })

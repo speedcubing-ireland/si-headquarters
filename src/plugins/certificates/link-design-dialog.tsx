@@ -1,18 +1,16 @@
 import { useAction } from "convex/react"
-import { Link2Icon } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { ResponsiveModal } from "@/components/ui/responsive-modal"
+import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
@@ -71,95 +69,107 @@ export function LinkDesignDialog({
   }
 
   return (
-    <Dialog
+    <ResponsiveModal.Root
       open
       onOpenChange={(open) => {
         if (!open && pending === null) close()
       }}
     >
-      <DialogContent
-        className="gap-0 p-0 sm:max-w-md"
+      <ResponsiveModal.Content
+        desktopClassName="sm:max-w-md"
         showCloseButton={pending === null}
       >
-        <DialogHeader className="gap-1 border-b px-5 py-4 pr-12">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <Link2Icon className="size-4 text-primary" />
-            Link Canva design
-          </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed">
-            Paste an existing Canva design URL for{" "}
-            <span className="font-medium text-foreground">
-              {competitionName}
-            </span>
-            .
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-3 p-5">
-          <Input
-            placeholder="https://www.canva.com/design/..."
-            value={url}
-            disabled={pending !== null}
-            onChange={(event) => {
-              setUrl(event.target.value)
-              setCandidate(null)
-              setError(null)
-            }}
-          />
-          {candidate ? (
-            <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
-              <div className="grid gap-0.5">
-                <p className="text-sm font-medium">{candidate.title}</p>
-                <p className="truncate font-mono text-[11px] text-muted-foreground">
-                  {candidate.designId}
-                </p>
-              </div>
-              {candidate.thumbnailUrl !== undefined ? (
-                <div className="flex justify-center rounded-md border bg-background p-2">
-                  <img
-                    className="max-h-44 w-auto object-contain"
-                    src={candidate.thumbnailUrl}
-                    alt={candidate.title}
-                  />
+        <ResponsiveModal.Form
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (candidate) {
+              void onLink()
+            } else if (url.trim() !== "") {
+              void onValidate()
+            }
+          }}
+        >
+          <ResponsiveModal.Header>
+            <ResponsiveModal.Title>Link Canva design</ResponsiveModal.Title>
+            <ResponsiveModal.Description>
+              Paste an existing Canva design URL for{" "}
+              <span className="font-medium text-foreground">
+                {competitionName}
+              </span>
+              .
+            </ResponsiveModal.Description>
+          </ResponsiveModal.Header>
+
+          <ResponsiveModal.Body>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="canva-design-url">
+                  Canva design URL
+                </FieldLabel>
+                <Input
+                  id="canva-design-url"
+                  placeholder="https://www.canva.com/design/..."
+                  value={url}
+                  disabled={pending !== null}
+                  onChange={(event) => {
+                    setUrl(event.target.value)
+                    setCandidate(null)
+                    setError(null)
+                  }}
+                />
+              </Field>
+
+              {candidate ? (
+                <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
+                  <div className="grid gap-0.5">
+                    <p className="text-sm font-medium">{candidate.title}</p>
+                    <p className="truncate font-mono text-xs text-muted-foreground">
+                      {candidate.designId}
+                    </p>
+                  </div>
+                  {candidate.thumbnailUrl !== undefined ? (
+                    <div className="flex justify-center rounded-md border bg-background p-2">
+                      <img
+                        className="max-h-44 w-auto object-contain"
+                        src={candidate.thumbnailUrl}
+                        alt={candidate.title}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
-            </div>
-          ) : null}
-          {error !== null ? (
-            <p
-              role="alert"
-              className="rounded-md border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-xs text-destructive"
-            >
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <DialogFooter className="gap-2 border-t bg-muted/20 px-5 py-3">
-          <DialogClose asChild>
-            <Button variant="outline" disabled={pending !== null}>
-              Cancel
-            </Button>
-          </DialogClose>
-          {candidate ? (
-            <Button
-              disabled={pending !== null}
-              onClick={() => {
-                void onLink()
-              }}
-            >
-              {pending === "link" ? "Linking…" : "Link design"}
-            </Button>
-          ) : (
-            <Button
-              disabled={url.trim() === "" || pending !== null}
-              onClick={() => {
-                void onValidate()
-              }}
-            >
-              {pending === "validate" ? "Checking…" : "Check link"}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+
+              <FieldError>{error}</FieldError>
+            </FieldGroup>
+          </ResponsiveModal.Body>
+
+          <ResponsiveModal.Footer>
+            <ResponsiveModal.Close asChild>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending !== null}
+              >
+                Cancel
+              </Button>
+            </ResponsiveModal.Close>
+            {candidate ? (
+              <Button type="submit" disabled={pending !== null}>
+                {pending === "link" ? <Spinner /> : null}
+                {pending === "link" ? "Linking…" : "Link design"}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                disabled={url.trim() === "" || pending !== null}
+              >
+                {pending === "validate" ? <Spinner /> : null}
+                {pending === "validate" ? "Checking…" : "Check link"}
+              </Button>
+            )}
+          </ResponsiveModal.Footer>
+        </ResponsiveModal.Form>
+      </ResponsiveModal.Content>
+    </ResponsiveModal.Root>
   )
 }

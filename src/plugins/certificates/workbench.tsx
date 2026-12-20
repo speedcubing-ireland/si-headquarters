@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router"
 import { useMutation, usePaginatedQuery } from "convex/react"
 import {
+  ArrowUpRightIcon,
   AwardIcon,
   CalendarClockIcon,
   CheckIcon,
@@ -16,11 +17,31 @@ import {
 } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
@@ -96,17 +117,19 @@ function OrderDeadlineBadge({
   if (state === "missing" || details.dueDate === null) {
     if (onSetDate) {
       return (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           onClick={(event) => {
             event.stopPropagation()
             onSetDate()
           }}
-          className="-ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="-ml-2 text-muted-foreground"
         >
-          <CalendarClockIcon className="size-3.5 shrink-0" />
+          <CalendarClockIcon />
           Set order date
-        </button>
+        </Button>
       )
     }
     return (
@@ -159,9 +182,7 @@ function SelectionBar({
         className="mr-auto flex items-center gap-2 text-xs font-semibold tabular-nums"
         aria-live="polite"
       >
-        <span className="grid size-5 place-items-center rounded-full bg-primary text-[11px] text-primary-foreground">
-          {rows.length}
-        </span>
+        <Badge className="tabular-nums">{rows.length}</Badge>
         selected for batch
       </span>
       {canGenerate ? (
@@ -481,53 +502,46 @@ export default function CertificateWorkbench({
   }
 
   return (
-    <Card className="@container/wb col-span-full gap-0 overflow-visible pb-0">
-      {/* Header */}
-      <div className="flex flex-wrap items-center gap-3 px-4 pb-3 @md/wb:px-5 @md/wb:pb-4">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15">
-            <AwardIcon className="size-4.5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="font-heading text-base leading-tight font-semibold">
-              Certificates
-            </h2>
-            <p className="truncate text-xs text-muted-foreground">
-              {project.canUpdate
-                ? "Artwork, print PDFs & batch orders"
-                : "Read-only certificate queue"}
-            </p>
-          </div>
+    <Card className="@container/wb col-span-full gap-0 overflow-clip pb-0">
+      <CardHeader className="flex flex-wrap items-center gap-3 pb-3 @md/wb:px-5 @md/wb:pb-4">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <CardTitle className="flex items-center gap-2">
+            <AwardIcon className="size-4.5 shrink-0" />
+            <span className="truncate">Certificates</span>
+          </CardTitle>
+          <CardDescription className="truncate text-xs">
+            {project.canUpdate
+              ? "Artwork, print PDFs & batch orders"
+              : "Read-only certificate queue"}
+          </CardDescription>
         </div>
         <div className="flex items-center gap-2 @sm/wb:order-last">
-          <div
-            role="group"
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            spacing={0}
+            value={view}
             aria-label="View mode"
-            className="flex shrink-0 items-center rounded-lg border bg-muted/40 p-0.5"
+            onValueChange={(next) => {
+              if (next === "grid" || next === "table") changeView(next)
+            }}
           >
-            <Button
-              size="icon-xs"
-              variant={view === "grid" ? "secondary" : "ghost"}
+            <ToggleGroupItem
+              value="grid"
               aria-label="Gallery view"
-              aria-pressed={view === "grid"}
-              onClick={() => {
-                changeView("grid")
-              }}
+              className="px-2"
             >
               <LayoutGridIcon />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant={view === "table" ? "secondary" : "ghost"}
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="table"
               aria-label="Table view"
-              aria-pressed={view === "table"}
-              onClick={() => {
-                changeView("table")
-              }}
+              className="px-2"
             >
               <ListIcon />
-            </Button>
-          </div>
+            </ToggleGroupItem>
+          </ToggleGroup>
           {actions !== null ? (
             <>
               <span aria-hidden className="h-4 w-px bg-border" />
@@ -535,21 +549,23 @@ export default function CertificateWorkbench({
             </>
           ) : null}
         </div>
-        <div className="relative w-full @sm/wb:w-48">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
+        <InputGroup className="w-full @sm/wb:w-48">
+          <InputGroupAddon align="inline-start">
+            <SearchIcon aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
             type="search"
             aria-label="Search competitions and suppliers"
             placeholder="Search competitions…"
-            className="h-8 pl-8 text-xs"
+            className="text-xs"
             value={search}
             onChange={(event) => {
               setSearch(event.target.value)
               setChecked([])
             }}
           />
-        </div>
-      </div>
+        </InputGroup>
+      </CardHeader>
 
       {/* Next Order Horizon banner */}
       {results.length > 0 ? (
@@ -573,7 +589,7 @@ export default function CertificateWorkbench({
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <button
                     type="button"
-                    className="truncate text-left text-sm font-semibold hover:text-primary hover:underline"
+                    className="truncate rounded-sm text-left text-sm font-semibold hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                     onClick={() => {
                       if (hasSteps(nextUp))
                         setOpenState({ flowId: nextUp.flowId })
@@ -617,9 +633,9 @@ export default function CertificateWorkbench({
               }}
             >
               Prepare batch
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] leading-none font-semibold text-muted-foreground tabular-nums">
+              <Badge variant="secondary" className="tabular-nums">
                 {nextBatch.length}
-              </span>
+              </Badge>
             </Button>
           ) : unorderedCount > 0 ? (
             <span className="text-xs text-muted-foreground tabular-nums">
@@ -643,16 +659,15 @@ export default function CertificateWorkbench({
           return (
             <Button
               key={label}
-              size="sm"
-              variant="ghost"
+              size="xs"
+              variant={active ? "secondary" : "ghost"}
               aria-pressed={active}
               className={cn(
-                "h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-xs whitespace-nowrap transition-colors",
-                active
-                  ? "bg-secondary text-foreground hover:bg-secondary/90"
-                  : count === 0
-                    ? "text-muted-foreground/55 hover:text-muted-foreground"
-                    : "text-muted-foreground hover:text-foreground"
+                "h-7 shrink-0 rounded-full px-2.5",
+                !active &&
+                  (count === 0
+                    ? "text-muted-foreground/60 hover:text-muted-foreground"
+                    : "text-muted-foreground hover:text-foreground")
               )}
               onClick={() => {
                 setFilter(label)
@@ -660,18 +675,15 @@ export default function CertificateWorkbench({
               }}
             >
               {label}
-              <span
+              <Badge
+                variant={active ? "outline" : "secondary"}
                 className={cn(
-                  "min-w-4 rounded-full px-1 py-px text-center text-[11px] leading-tight tabular-nums",
-                  active
-                    ? "bg-background/75 text-foreground"
-                    : count === 0
-                      ? "bg-transparent opacity-60"
-                      : "bg-muted/70 text-foreground/75"
+                  "h-4 min-w-4 px-1 text-[11px] tabular-nums",
+                  active && "bg-background/75"
                 )}
               >
                 {count}
-              </span>
+              </Badge>
             </Button>
           )
         })}
@@ -706,21 +718,23 @@ export default function CertificateWorkbench({
           ))}
         </div>
       ) : visible.length === 0 ? (
-        <div className="grid justify-items-center gap-2 px-5 py-12 text-center">
-          <div className="grid size-11 place-items-center rounded-full border border-dashed text-muted-foreground">
-            <AwardIcon className="size-5" />
-          </div>
-          <p className="font-medium">
-            {results.length
-              ? "No matching competitions"
-              : "No active certificate tasks"}
-          </p>
-          <p className="max-w-sm text-xs text-muted-foreground">
-            {results.length
-              ? "Try a different search term or switch back to All."
-              : "Competitions using the Podium Certificates flow appear here automatically."}
-          </p>
-        </div>
+        <Empty className="py-12">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <AwardIcon />
+            </EmptyMedia>
+            <EmptyTitle>
+              {results.length
+                ? "No matching competitions"
+                : "No active certificate tasks"}
+            </EmptyTitle>
+            <EmptyDescription>
+              {results.length
+                ? "Try a different search term or switch back to All."
+                : "Competitions using the Podium Certificates flow appear here automatically."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : view === "grid" ? (
         <div className="grid grid-cols-1 gap-4 p-4 @sm/wb:grid-cols-2 @md/wb:p-5">
           {visible.map((row) => {
@@ -736,32 +750,39 @@ export default function CertificateWorkbench({
                   key={row.flowId}
                   to="/tasks/$id"
                   params={{ id: row.flowId }}
-                  className="group/cert flex flex-col overflow-hidden rounded-xl border border-destructive/30 bg-card transition hover:border-destructive/60"
+                  className="group/cert block rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
-                  <CertificatePreviewFrame name={row.name} details={null}>
-                    <StatusPill
-                      state={statusState}
-                      className="absolute top-2.5 right-2.5"
-                    />
-                  </CertificatePreviewFrame>
-                  <div className="grid gap-1 p-3.5">
-                    <span className="truncate font-semibold">{row.name}</span>
-                    <span className="text-xs text-destructive">
-                      Check missing certificate steps ↗
-                    </span>
-                  </div>
+                  <Card
+                    size="sm"
+                    className="h-full gap-0 pt-0 ring-destructive/30 transition hover:ring-destructive/60"
+                  >
+                    <CertificatePreviewFrame name={row.name} details={null}>
+                      <StatusPill
+                        state={statusState}
+                        className="absolute top-2.5 right-2.5"
+                      />
+                    </CertificatePreviewFrame>
+                    <CardContent className="grid gap-1 p-3.5">
+                      <span className="truncate font-semibold">{row.name}</span>
+                      <span className="inline-flex items-center gap-1 text-xs text-destructive">
+                        Check missing certificate steps
+                        <ArrowUpRightIcon className="size-3.5 shrink-0" />
+                      </span>
+                    </CardContent>
+                  </Card>
                 </Link>
               )
             }
 
             return (
-              <article
+              <Card
                 key={row.flowId}
+                size="sm"
                 className={cn(
-                  "group/cert flex flex-col overflow-hidden rounded-xl border bg-card transition-all",
+                  "group/cert gap-0 pt-0 transition-all",
                   isChecked
-                    ? "border-primary ring-2 ring-primary/25"
-                    : "hover:border-foreground/25 hover:shadow-sm"
+                    ? "ring-2 ring-primary"
+                    : "hover:shadow-sm hover:ring-foreground/20"
                 )}
               >
                 <div className="relative">
@@ -776,7 +797,6 @@ export default function CertificateWorkbench({
                       name={row.name}
                       details={d}
                       overlaySpace
-                      className="rounded-t-[11px]"
                     />
                   </button>
                   {isSelectable ? (
@@ -790,37 +810,41 @@ export default function CertificateWorkbench({
                       onCheckedChange={(next) => {
                         toggleRow(row, next === true)
                       }}
-                      className="absolute top-2.5 left-2.5 z-10 size-4.5 rounded-[5px] bg-background/90 shadow-xs backdrop-blur-sm"
+                      className="absolute top-2.5 left-2.5 z-10 bg-background/90 shadow-xs backdrop-blur-sm"
                     />
                   ) : null}
                   <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1.5">
                     {isNext ? (
-                      <span
+                      <Badge
+                        variant="outline"
                         className={cn(
-                          "inline-flex h-5 items-center rounded-full border px-2 text-[11px] leading-none font-medium whitespace-nowrap backdrop-blur-sm",
+                          "backdrop-blur-sm",
                           nextUpUrgency === "overdue"
                             ? "border-destructive/40 bg-destructive/15 text-destructive"
                             : nextUpUrgency === "soon"
                               ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                              : "border-foreground/20 bg-background/85 text-foreground"
+                              : "bg-background/85 text-foreground"
                         )}
                       >
                         Next up
-                      </span>
+                      </Badge>
                     ) : null}
                     <StatusPill state={statusState} />
                   </div>
                   {d.canva?.url != null ? (
-                    <span className="pointer-events-none absolute bottom-2 left-2.5 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-foreground/85 ring-1 ring-border/70 backdrop-blur-sm">
+                    <Badge
+                      variant="outline"
+                      className="pointer-events-none absolute bottom-2 left-2.5 bg-background/85 font-mono text-[11px] tabular-nums backdrop-blur-sm"
+                    >
                       p.{String(d.pdfPage)}
-                    </span>
+                    </Badge>
                   ) : null}
                 </div>
 
-                <div className="flex flex-1 flex-col gap-3.5 px-3.5 pt-3.5 pb-3">
+                <CardContent className="flex flex-1 flex-col gap-3.5 px-3.5 pt-3.5 pb-3">
                   <button
                     type="button"
-                    className="grid gap-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    className="grid gap-1 rounded-sm text-left focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                     onClick={() => {
                       setOpenState({ flowId: row.flowId })
                     }}
@@ -863,9 +887,9 @@ export default function CertificateWorkbench({
                   </button>
 
                   <ProgressRail details={d} />
-                </div>
+                </CardContent>
 
-                <div className="mt-auto flex items-center justify-between gap-2 rounded-b-[11px] border-t bg-muted/20 px-3.5 py-2.5">
+                <CardFooter className="mt-auto items-center justify-between gap-2 px-3.5 py-2.5">
                   <OrderDeadlineBadge
                     details={d}
                     today={today}
@@ -899,8 +923,8 @@ export default function CertificateWorkbench({
                       setBatch({ action: "order", rows: [row] })
                     }}
                   />
-                </div>
-              </article>
+                </CardFooter>
+              </Card>
             )
           })}
         </div>
@@ -933,8 +957,9 @@ export default function CertificateWorkbench({
                     className="flex flex-1 flex-wrap items-center justify-between gap-2 hover:underline"
                   >
                     <span className="font-medium">{row.name}</span>
-                    <span className="text-xs text-destructive">
-                      Check missing certificate steps ↗
+                    <span className="inline-flex items-center gap-1 text-xs text-destructive">
+                      Check missing certificate steps
+                      <ArrowUpRightIcon className="size-3.5 shrink-0" />
                     </span>
                   </Link>
                 </div>

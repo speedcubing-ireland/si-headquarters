@@ -1,33 +1,24 @@
 import { useAction, useMutation } from "convex/react"
 import {
-  AlertTriangleIcon,
+  AlertCircleIcon,
+  ArrowRightIcon,
   CheckCircle2Icon,
   DownloadIcon,
   ExternalLinkIcon,
-  FileDownIcon,
-  MinusIcon,
-  PlusIcon,
-  PrinterIcon,
 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { Item, ItemActions, ItemContent, ItemMedia } from "@/components/ui/item"
+import { ResponsiveModal } from "@/components/ui/responsive-modal"
 import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
 import type { ProjectPageData } from "@/features/shared/page-data"
-import { PDF_PRINT_PRESET, target, type CompleteRow } from "./board"
+import { target, type CompleteRow } from "./board"
+import { PageStepper } from "./page-stepper"
 import { CertificatePreviewFrame } from "./preview-frame"
 
 type ExportState =
@@ -36,15 +27,25 @@ type ExportState =
   | { kind: "ready"; urls: string[]; filename: string; pageNumber: number }
   | { kind: "error"; message: string; missingScope: boolean }
 
-function triggerBrowserDownload(url: string, filename: string) {
-  const anchor = document.createElement("a")
-  anchor.href = url
-  anchor.download = filename
-  anchor.target = "_blank"
-  anchor.rel = "noreferrer"
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
+async function triggerBrowserDownload(url: string, filename: string) {
+  const response = await fetch(url)
+  if (!response.ok) {
+    throw new Error(`Download failed (HTTP ${String(response.status)}).`)
+  }
+  const blob = await response.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    const anchor = document.createElement("a")
+    anchor.href = objectUrl
+    anchor.download = filename
+    document.body.append(anchor)
+    anchor.click()
+    anchor.remove()
+  } finally {
+    window.setTimeout(() => {
+      URL.revokeObjectURL(objectUrl)
+    }, 5_000)
+  }
 }
 
 function ExportRow({
@@ -91,17 +92,13 @@ function ExportRow({
   }, [canvaId, canvaUrl, getPages])
 
   function commitPage(next: number) {
-    const clamped = Math.max(
-      1,
-      Math.min(pageCount ?? 200, Math.round(next) || 1)
-    )
-    onPageChange(clamped)
-    if (row.details.canEdit && clamped !== row.details.pdfPage) {
+    onPageChange(next)
+    if (row.details.canEdit && next !== row.details.pdfPage) {
       setSavingPage(true)
       void setPdfPage({
         projectId,
         item: target(row),
-        pageNumber: clamped,
+        pageNumber: next,
       })
         .catch(() => undefined)
         .finally(() => {
@@ -111,75 +108,34 @@ function ExportRow({
   }
 
   return (
-    <li className="grid gap-2.5 p-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <CertificatePreviewFrame
-          name={row.name}
-          details={row.details}
-          pageNumber={pageNumber}
-          overrideThumbnailUrl={activeThumb}
-          compact
-        />
-        <div className="grid min-w-36 flex-1 gap-0.5">
+    <li className="grid gap-2.5">
+      <Item size="sm" className="rounded-none">
+        <ItemMedia>
+          <CertificatePreviewFrame
+            name={row.name}
+            details={row.details}
+            pageNumber={pageNumber}
+            overrideThumbnailUrl={activeThumb}
+            compact
+          />
+        </ItemMedia>
+        <ItemContent className="min-w-36 gap-0.5">
           <span className="truncate text-sm font-medium">{row.name}</span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {pageCount !== null
               ? `Page ${String(pageNumber)} of ${String(pageCount)}`
               : `Page ${String(pageNumber)}`}
             {savingPage ? " · Saving…" : ""}
           </span>
-        </div>
-        <div
-          className="flex items-center gap-1"
-          aria-label={`Page for ${row.name}`}
-        >
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            aria-label="Previous page"
-            disabled={pageNumber <= 1 || state.kind === "exporting"}
-            onClick={() => {
-              commitPage(pageNumber - 1)
-            }}
-          >
-            <MinusIcon />
-          </Button>
-          <Input
-            type="number"
-            min={1}
-            max={pageCount ?? 200}
+        </ItemContent>
+        <ItemActions className="flex-wrap">
+          <PageStepper
             value={pageNumber}
+            max={pageCount}
             disabled={state.kind === "exporting"}
-            aria-label={`Page number for ${row.name}`}
-            className="h-7 w-14 text-center text-xs tabular-nums"
-            onChange={(event) => {
-              const parsed = Number.parseInt(event.target.value, 10)
-              if (Number.isFinite(parsed) && parsed >= 1) {
-                onPageChange(Math.min(pageCount ?? 200, parsed))
-              }
-            }}
-            onBlur={() => {
-              commitPage(pageNumber)
-            }}
+            ariaLabel={`Page for ${row.name}`}
+            onCommit={commitPage}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            aria-label="Next page"
-            disabled={
-              (pageCount !== null && pageNumber >= pageCount) ||
-              state.kind === "exporting"
-            }
-            onClick={() => {
-              commitPage(pageNumber + 1)
-            }}
-          >
-            <PlusIcon />
-          </Button>
-        </div>
-        <div className="flex items-center gap-1.5">
           {canva?.url != null ? (
             <Button variant="ghost" size="sm" asChild>
               <a href={canva.url} target="_blank" rel="noreferrer">
@@ -197,12 +153,12 @@ function ExportRow({
           >
             {state.kind === "exporting" ? (
               <>
-                <Spinner className="size-3.5" />
+                <Spinner />
                 Exporting…
               </>
             ) : state.kind === "ready" ? (
               <>
-                <CheckCircle2Icon className="text-emerald-600 dark:text-emerald-400" />
+                <CheckCircle2Icon />
                 Download again
               </>
             ) : (
@@ -212,31 +168,45 @@ function ExportRow({
               </>
             )}
           </Button>
-        </div>
-      </div>
+        </ItemActions>
+      </Item>
       {state.kind === "error" ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-xs text-destructive"
-        >
-          <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
-          <span className="wrap-anywhere">{state.message}</span>
+        <div className="px-3 pb-3">
+          <Alert variant="destructive">
+            <AlertCircleIcon />
+            <AlertDescription className="wrap-anywhere">
+              {state.message}
+            </AlertDescription>
+          </Alert>
         </div>
       ) : null}
       {state.kind === "ready" && state.urls.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-1.5 text-xs">
-          <span className="text-emerald-700 dark:text-emerald-300">
-            Page {String(state.pageNumber)} exported as {state.filename}
-          </span>
-          <a
-            href={state.urls[0]}
-            download={state.filename}
-            target="_blank"
-            rel="noreferrer"
-            className="font-medium text-primary hover:underline"
-          >
-            Open file ↗
-          </a>
+        <div className="px-3 pb-3">
+          <Alert>
+            <CheckCircle2Icon />
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Page {String(state.pageNumber)} exported as {state.filename}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  const fileUrl = state.urls[0]
+                  if (fileUrl === undefined) return
+                  void triggerBrowserDownload(fileUrl, state.filename).catch(
+                    (caught: unknown) => {
+                      toast.error(unknownErrorMessage(caught))
+                    }
+                  )
+                }}
+              >
+                <DownloadIcon />
+                Download
+              </Button>
+            </AlertDescription>
+          </Alert>
         </div>
       ) : null}
     </li>
@@ -298,8 +268,13 @@ export function PdfExportDialog({
           pageNumber,
         },
       }))
-      if (result.urls[0]) {
-        triggerBrowserDownload(result.urls[0], result.filename)
+      const fileUrl = result.urls[0]
+      if (fileUrl !== undefined) {
+        await triggerBrowserDownload(fileUrl, result.filename).catch(
+          (caught: unknown) => {
+            toast.error(unknownErrorMessage(caught))
+          }
+        )
       }
     } catch (caught) {
       setStates((prev) => ({
@@ -331,57 +306,28 @@ export function PdfExportDialog({
   ).length
 
   return (
-    <Dialog
+    <ResponsiveModal.Root
       open
       onOpenChange={(open) => {
         if (!open && !batchRunning) close()
       }}
     >
-      <DialogContent
-        className="max-h-[90dvh] gap-0 overflow-y-auto p-0 sm:max-w-2xl"
+      <ResponsiveModal.Content
+        desktopClassName="sm:max-w-2xl"
         showCloseButton={!batchRunning}
       >
-        <DialogHeader className="gap-1 border-b px-5 py-4 pr-12">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <FileDownIcon className="size-4 text-primary" />
+        <ResponsiveModal.Header>
+          <ResponsiveModal.Title>
             Export certificate PDF{rows.length === 1 ? "" : "s"}
-          </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed">
+          </ResponsiveModal.Title>
+          <ResponsiveModal.Description>
             Choose the page to export for each certificate (defaults to page 1
             and saves your choice).
-          </DialogDescription>
-        </DialogHeader>
+          </ResponsiveModal.Description>
+        </ResponsiveModal.Header>
 
-        <div className="grid gap-4 p-5">
-          <div className="grid gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
-              <PrinterIcon className="size-3.5 shrink-0" />
-              <span>Target print preset:</span>
-              <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[11px] ring-1 ring-amber-500/25">
-                {PDF_PRINT_PRESET.format}
-              </span>
-              <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[11px] ring-1 ring-amber-500/25">
-                {PDF_PRINT_PRESET.colorSpace}
-              </span>
-              <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[11px] ring-1 ring-amber-500/25">
-                {PDF_PRINT_PRESET.marks}
-              </span>
-            </div>
-            <p className="text-muted-foreground">
-              Direct downloads use Canva&apos;s Connect API (high-quality PDF,
-              selected page only). Canva&apos;s public API does not expose{" "}
-              <strong className="font-medium text-foreground">CMYK</strong>,{" "}
-              <strong className="font-medium text-foreground">
-                crop marks
-              </strong>
-              , or{" "}
-              <strong className="font-medium text-foreground">bleed</strong>{" "}
-              flags — for press-ready files with those settings, open the design
-              in Canva and choose Share → Download → PDF Print.
-            </p>
-          </div>
-
-          <ul className="max-h-80 divide-y overflow-y-auto rounded-lg border">
+        <ResponsiveModal.Body className="grid content-start gap-4">
+          <ul className="divide-y overflow-hidden rounded-lg border">
             {rows.map((row) => (
               <ExportRow
                 key={row.flowId}
@@ -398,20 +344,20 @@ export function PdfExportDialog({
               />
             ))}
           </ul>
-        </div>
+        </ResponsiveModal.Body>
 
-        <DialogFooter className="flex-wrap gap-2 border-t bg-muted/20 px-5 py-3 sm:justify-between">
-          <div className="text-xs text-muted-foreground">
+        <ResponsiveModal.Footer className="flex flex-wrap items-center justify-between gap-2 sm:justify-between">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {readyCount > 0
               ? `${String(readyCount)} of ${String(rows.length)} exported`
               : `${String(rows.length)} certificate${rows.length === 1 ? "" : "s"}`}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <DialogClose asChild>
+          </span>
+          <div className="flex flex-wrap justify-end gap-2">
+            <ResponsiveModal.Close asChild>
               <Button type="button" variant="outline" disabled={batchRunning}>
                 Close
               </Button>
-            </DialogClose>
+            </ResponsiveModal.Close>
             {rows.length > 1 ? (
               <Button
                 type="button"
@@ -423,7 +369,7 @@ export function PdfExportDialog({
               >
                 {batchRunning ? (
                   <>
-                    <Spinner className="size-3.5" />
+                    <Spinner />
                     Exporting…
                   </>
                 ) : (
@@ -441,12 +387,13 @@ export function PdfExportDialog({
                 disabled={batchRunning}
                 onClick={onProceedToOrder}
               >
-                Record order →
+                Record order
+                <ArrowRightIcon />
               </Button>
             ) : null}
           </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </ResponsiveModal.Footer>
+      </ResponsiveModal.Content>
+    </ResponsiveModal.Root>
   )
 }

@@ -159,11 +159,13 @@ function Content({
   className,
   desktopClassName,
   mobileClassName,
+  showCloseButton,
 }: {
   children: ReactNode
   className?: string
   desktopClassName?: string
   mobileClassName?: string
+  showCloseButton?: boolean
 }) {
   const { isMobile } = useResponsiveModal()
   // Radix mounts the dialog element only while open. Track the node itself so
@@ -174,6 +176,7 @@ function Content({
   return (
     <DialogContent
       ref={setContent}
+      showCloseButton={showCloseButton}
       style={visualViewportStyle}
       tabIndex={-1}
       onOpenAutoFocus={(event) => {

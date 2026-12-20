@@ -29,16 +29,6 @@ export interface StageState {
   tone: StageTone
 }
 
-export const PDF_PRINT_PRESET = {
-  format: "PDF Print",
-  colorSpace: "CMYK",
-  marks: "Crop marks & bleed",
-} as const
-
-export function pdfPresetLabel(pageNumber: number) {
-  return `${PDF_PRINT_PRESET.format} · ${PDF_PRINT_PRESET.colorSpace} · ${PDF_PRINT_PRESET.marks} · p.${String(pageNumber)}`
-}
-
 export function daysUntil(start: string | null, today: string): number | null {
   if (start === null || !isValid(parseISO(start))) return null
   return differenceInCalendarDays(parseISO(start), parseISO(today))

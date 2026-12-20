@@ -325,4 +325,40 @@ describe("certificate workbench", () => {
         ?.workbenches
     ).toEqual([])
   })
+
+  test("backfills missing certificate template keys idempotently", async () => {
+    const { t, a } = await setup()
+    await t.run(async (ctx) => {
+      await ctx.db.patch("tasks", a.flowId, {
+        name: "Podium Certificates",
+        templateKey: undefined,
+      })
+      await ctx.db.patch("tasks", a.designId, {
+        name: "Design Certificate",
+        templateKey: undefined,
+      })
+      await ctx.db.patch("tasks", a.orderId, {
+        name: "Certificates Ordered",
+        templateKey: undefined,
+      })
+    })
+    const backfill =
+      internal.plugins.certificates.mutations.backfillTemplateKeys
+    const args = { competitionIds: [a.competitionId] }
+    expect(await t.mutation(backfill, { ...args, dryRun: true })).toBe(3)
+    expect(await t.mutation(backfill, { ...args, dryRun: false })).toBe(3)
+    expect(await t.mutation(backfill, { ...args, dryRun: false })).toBe(0)
+    const tasks = await t.run((ctx) =>
+      Promise.all([
+        ctx.db.get("tasks", a.flowId),
+        ctx.db.get("tasks", a.designId),
+        ctx.db.get("tasks", a.orderId),
+      ])
+    )
+    expect(tasks.map((task) => task?.templateKey)).toEqual([
+      keys.flow,
+      keys.design,
+      keys.order,
+    ])
+  })
 })

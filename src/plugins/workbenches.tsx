@@ -66,11 +66,12 @@ export function AddWorkbench({ project }: { project: ProjectPageData }) {
         {available.map((id) => {
           const { icon: Icon, title, description } = registry[id]
           return (
-            <button
+            <Button
               key={id}
               type="button"
+              variant="ghost"
               disabled={pending}
-              className="flex items-start gap-3 rounded-lg p-3 text-left hover:bg-muted focus-visible:bg-muted"
+              className="h-auto w-full items-start justify-start gap-3 p-3 text-left whitespace-normal"
               onClick={() => {
                 setPending(true)
                 void setAttached({ projectId: project._id, id, attached: true })
@@ -82,14 +83,14 @@ export function AddWorkbench({ project }: { project: ProjectPageData }) {
                   })
               }}
             >
-              <Icon className="mt-0.5 size-5 shrink-0 text-primary" />
+              <Icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
               <span className="grid gap-1 text-sm font-medium">
                 {title}
                 <span className="text-xs font-normal text-muted-foreground">
                   {description}
                 </span>
               </span>
-            </button>
+            </Button>
           )
         })}
       </PopoverContent>

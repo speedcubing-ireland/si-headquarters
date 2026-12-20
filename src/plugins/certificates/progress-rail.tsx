@@ -1,5 +1,6 @@
 import { AlertCircleIcon, CheckIcon, Clock3Icon, MinusIcon } from "lucide-react"
 import { Fragment } from "react"
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import {
   approvalStage,
@@ -28,11 +29,11 @@ const textStyles: Record<StageTone, string> = {
 }
 
 const pillToneStyles: Record<StageTone, string> = {
-  done: "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  done: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   active:
-    "border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300",
+    "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
   idle: "border-border/80 bg-background/85 text-muted-foreground",
-  alert: "border-destructive/30 bg-destructive/12 text-destructive",
+  alert: "border-destructive/30 bg-destructive/10 text-destructive",
   muted: "border-border/70 bg-muted/80 text-muted-foreground",
 }
 
@@ -61,13 +62,13 @@ function NodeGlyph({
 function PillIcon({ tone }: { tone: StageTone }) {
   switch (tone) {
     case "done":
-      return <CheckIcon className="size-2.5 stroke-[3]" />
+      return <CheckIcon className="stroke-[2.5]" />
     case "active":
-      return <Clock3Icon className="size-2.5 stroke-[2.5]" />
+      return <Clock3Icon />
     case "alert":
-      return <AlertCircleIcon className="size-2.5 stroke-[2.5]" />
+      return <AlertCircleIcon />
     case "muted":
-      return <MinusIcon className="size-2.5 stroke-[2.5]" />
+      return <MinusIcon />
     case "idle":
       return <span className="size-1.5 rounded-full bg-muted-foreground/50" />
   }
@@ -81,16 +82,13 @@ export function StatusPill({
   className?: string
 }) {
   return (
-    <span
-      className={cn(
-        "inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] leading-none font-medium whitespace-nowrap backdrop-blur-sm",
-        pillToneStyles[state.tone],
-        className
-      )}
+    <Badge
+      variant="outline"
+      className={cn("backdrop-blur-sm", pillToneStyles[state.tone], className)}
     >
       <PillIcon tone={state.tone} />
       {state.label}
-    </span>
+    </Badge>
   )
 }
 

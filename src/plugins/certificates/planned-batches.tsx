@@ -1,6 +1,15 @@
 import { Link } from "@tanstack/react-router"
-import { FileDownIcon, LayersIcon } from "lucide-react"
+import { ArrowUpRightIcon, FileDownIcon, LayersIcon } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from "@/components/ui/item"
 import { groupBy } from "@/convex/utils"
 import { hasCanvaDesign, type CompleteRow } from "./board"
 
@@ -26,12 +35,12 @@ export function PlannedBatches({
   )
   if (plans.size === 0) return null
   return (
-    <div className="grid gap-2 border-b bg-muted/20 px-4 py-3">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+    <div className="grid gap-2 border-b bg-muted/20 px-4 py-3 @md/wb:px-5">
+      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         <LayersIcon className="size-3.5" />
         Planned print batches
       </div>
-      <ul aria-label="Planned print batches" className="grid gap-2">
+      <ItemGroup aria-label="Planned print batches" className="gap-2">
         {[...plans.values()].map((members) => {
           const batch = members[0].details.batch
           if (!batch) return null
@@ -40,27 +49,32 @@ export function PlannedBatches({
           )
           const exportable = members.filter(hasCanvaDesign)
           return (
-            <li
+            <Item
               key={batch.id}
-              className="flex flex-wrap items-center gap-3 rounded-lg border bg-card px-3 py-2.5"
+              variant="outline"
+              size="sm"
+              className="bg-card"
             >
-              <div className="grid min-w-44 flex-1 gap-0.5">
-                <Link
-                  className="truncate text-sm font-medium hover:underline"
-                  to="/tasks/$id"
-                  params={{ id: batch.id }}
-                >
-                  {batch.name} ↗
-                </Link>
-                <span className="text-xs wrap-anywhere text-muted-foreground">
+              <ItemContent className="min-w-44 gap-0.5">
+                <ItemTitle>
+                  <Link
+                    className="inline-flex items-center gap-1 hover:underline"
+                    to="/tasks/$id"
+                    params={{ id: batch.id }}
+                  >
+                    <span className="truncate">{batch.name}</span>
+                    <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  </Link>
+                </ItemTitle>
+                <ItemDescription className="line-clamp-none text-xs wrap-anywhere">
                   {members.map((row) => row.name).join(" · ")}
-                </span>
-              </div>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {members.filter((row) => row.details.canOrder).length}/
-                {members.length} ready
-              </span>
-              <div className="flex items-center gap-1.5">
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions className="flex-wrap">
+                <Badge variant="outline" className="tabular-nums">
+                  {members.filter((row) => row.details.canOrder).length}/
+                  {members.length} ready
+                </Badge>
                 {exportable.length > 0 && canUpdate ? (
                   <Button
                     size="sm"
@@ -83,11 +97,11 @@ export function PlannedBatches({
                     Record order
                   </Button>
                 ) : null}
-              </div>
-            </li>
+              </ItemActions>
+            </Item>
           )
         })}
-      </ul>
+      </ItemGroup>
     </div>
   )
 }

@@ -1,6 +1,10 @@
 import { ConvexError, v, type Infer } from "convex/values"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
-import { mutation, type MutationCtx } from "@/convex/_generated/server"
+import {
+  internalMutation,
+  mutation,
+  type MutationCtx,
+} from "@/convex/_generated/server"
 import { throwForbidden } from "@/convex/errors"
 import { queueTaskIntegration } from "@/convex/integrations/taskIntegrations/mutations"
 import { scheduleTaskStatusNotifications } from "@/convex/notifications/events"
@@ -9,6 +13,7 @@ import { getNextTaskOrder } from "@/convex/tasks/hierarchy"
 import { insertTask } from "@/convex/tasks/model"
 import { requestTaskStatusChange } from "@/convex/tasks/status/recompute"
 import { normalizeNullableText } from "@/convex/utils"
+import { CERTIFICATE_TASK_KEYS } from "@/convex/templates/registry"
 import { MAX_BATCH_SIZE } from "./constants"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import {
@@ -275,5 +280,77 @@ export const setPdfPage = mutation({
       },
     })
     return null
+  },
+})
+
+// One-off backfill for competitions created before certificate templateKey values were recorded.
+export const backfillTemplateKeys = internalMutation({
+  args: {
+    competitionIds: v.array(v.id("competitions")),
+    dryRun: v.boolean(),
+  },
+  returns: v.number(),
+  handler: async (ctx, { competitionIds, dryRun }) => {
+    if (competitionIds.length > 50) {
+      conflict("Backfill up to 50 competitions at a time.")
+    }
+    const targets = [
+      { name: "Design Certificate", key: CERTIFICATE_TASK_KEYS.design },
+      { name: "Certificates Ordered", key: CERTIFICATE_TASK_KEYS.order },
+    ] as const
+    let updated = 0
+    for (const competitionId of new Set(competitionIds)) {
+      const flows: Doc<"tasks">[] = []
+      for await (const task of ctx.db
+        .query("tasks")
+        .withIndex("by_root_type_and_root_id", (q) =>
+          q.eq("root.type", "competitions").eq("root.id", competitionId)
+        )) {
+        if (task.kind === "flow" && task.name === "Podium Certificates") {
+          flows.push(task)
+        }
+      }
+      if (flows.length !== 1) {
+        conflict(
+          `Expected 1 Podium Certificates flow for ${competitionId}, found ${String(flows.length)}.`
+        )
+      }
+      const flow = flows[0]
+      const children = await ctx.db
+        .query("tasks")
+        .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
+          q.eq("parent.type", "tasks").eq("parent.id", flow._id)
+        )
+        .take(50)
+      const patches: { task: Doc<"tasks">; key: string }[] = [
+        { task: flow, key: CERTIFICATE_TASK_KEYS.flow },
+      ]
+      for (const spec of targets) {
+        const matches = children.filter(
+          (task) => task.kind === "standard" && task.name === spec.name
+        )
+        if (matches.length !== 1) {
+          conflict(
+            `Expected 1 ${spec.name} task under ${flow._id}, found ${String(matches.length)}.`
+          )
+        }
+        patches.push({ task: matches[0], key: spec.key })
+      }
+      for (const { task, key } of patches) {
+        if (task.templateKey !== undefined) {
+          if (task.templateKey !== key) {
+            conflict(
+              `Task ${task._id} already has unexpected templateKey ${task.templateKey}.`
+            )
+          }
+          continue
+        }
+        updated += 1
+        if (!dryRun) {
+          await ctx.db.patch("tasks", task._id, { templateKey: key })
+        }
+      }
+    }
+    return updated
   },
 })
