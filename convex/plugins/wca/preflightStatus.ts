@@ -2,7 +2,7 @@ import { v } from "convex/values"
 import { preflightConfig } from "@/config/lib/organisation"
 import { env, query } from "@/convex/_generated/server"
 import { requireTaskIntegrationAccess } from "@/convex/access/authorize"
-import { getCompetitionForTask } from "@/convex/tasks/hierarchy"
+import { getLinkedWcaCompetitionId } from "@/convex/integrations/objectResourcesModel"
 
 export const forTask = query({
   args: { taskId: v.id("tasks") },
@@ -11,10 +11,9 @@ export const forTask = query({
     configured: v.boolean(),
   }),
   handler: async (ctx, { taskId }) => {
-    const { task } = await requireTaskIntegrationAccess(ctx, taskId)
-    const competition = await getCompetitionForTask(ctx, task)
+    const { competitionId } = await requireTaskIntegrationAccess(ctx, taskId)
     return {
-      competitionId: competition?.wcaCompetitionId ?? null,
+      competitionId: await getLinkedWcaCompetitionId(ctx, competitionId),
       configured:
         preflightConfig !== undefined &&
         Boolean(env.OPENROUTER_API_KEY?.trim()),

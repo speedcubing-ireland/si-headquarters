@@ -13,7 +13,7 @@ const row: TaskIntegrationCardRow = {
   taskId: "task" as Id<"tasks">,
   definition: {
     id: "wca.preflight",
-    label: "WCA preflight checks",
+    label: "Preflight Checks",
     kind: "run",
     pluginId: "wca",
   },
@@ -65,5 +65,38 @@ test("hides stale findings when the linked competition changes", () => {
   })
   const html = renderToStaticMarkup(<PreflightCard row={row} />)
   expect(html).toContain("Link changed")
+  expect(html).not.toContain("Check scoring software")
+})
+
+test.each(["running", "error"] as const)(
+  "labels the previous report during a %s retry",
+  (status) => {
+    vi.mocked(useQuery).mockReturnValue({
+      competitionId: "Test2027",
+      configured: true,
+    })
+    const html = renderToStaticMarkup(
+      <PreflightCard
+        row={{
+          ...row,
+          status,
+          lastMessage: status === "error" ? "Rate limited" : null,
+        }}
+      />
+    )
+    expect(html).toContain("Showing the previous successful review")
+    expect(html).toContain("Check scoring software")
+    expect(html).not.toContain("Report ready")
+    expect(html).toContain(
+      status === "error" ? "Rate limited" : "Checking competition"
+    )
+  }
+)
+
+test("disables checks and hides findings without a competition link", () => {
+  vi.mocked(useQuery).mockReturnValue({ competitionId: null, configured: true })
+  const html = renderToStaticMarkup(<PreflightCard row={row} />)
+  expect(html).toContain("Link a WCA competition")
+  expect(html).toContain("disabled")
   expect(html).not.toContain("Check scoring software")
 })

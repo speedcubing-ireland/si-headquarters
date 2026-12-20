@@ -46,9 +46,3 @@ export const WCA_DEFINITION = {
 } as const satisfies EnvServiceManifest
 
 export const WCA_ENV_KEYS = WCA_DEFINITION.env
-
-export const wcaPlugin = {
-  id: "wca",
-  service: "wca",
-  env: WCA_ENV_KEYS,
-} as const

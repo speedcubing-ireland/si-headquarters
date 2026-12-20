@@ -83,6 +83,10 @@ export const detach = mutation({
   },
 })
 
+// Convex Node actions have a ten-minute execution limit and are not retried
+// after a crash. Allow an extra minute for scheduling and result delivery.
+const RUN_TIMEOUT_MS = 11 * 60_000
+
 export const run = mutation({
   args: {
     id: v.id("taskIntegrations"),
@@ -109,7 +113,14 @@ export const run = mutation({
 
     const runId = crypto.randomUUID()
 
+    // Older reports only recorded the review time on the task integration.
+    const previous = row.output
     await ctx.db.patch("taskIntegrations", args.id, {
+      ...(previous?.kind === "wca_preflight" &&
+      previous.reviewedAt === undefined &&
+      row.lastRunAt !== null
+        ? { output: { ...previous, reviewedAt: row.lastRunAt } }
+        : {}),
       status: "running",
       lastMessage: null,
       lastRunAt: Date.now(),
@@ -123,6 +134,20 @@ export const run = mutation({
         integrationRowId: args.id,
         runId,
         input: args.input ?? {},
+      }
+    )
+    // Scheduled atomically with the action. The runId guard makes this a
+    // no-op if the action finished, was detached, or has since been retried.
+    await ctx.scheduler.runAfter(
+      RUN_TIMEOUT_MS,
+      internal.integrations.taskIntegrations.mutations.applyRunResult,
+      {
+        integrationRowId: args.id,
+        runId,
+        status: "error",
+        lastMessage:
+          "The integration timed out. Check the result before trying again.",
+        output: null,
       }
     )
     return null
@@ -181,7 +206,11 @@ export const applyRunResult = internalMutation({
       status: args.status,
       lastMessage: args.lastMessage,
       lastRunAt: Date.now(),
-      output: args.output,
+      // A failed review has no replacement for the last successful report.
+      output:
+        args.status === "error" && row.output?.kind === "wca_preflight"
+          ? row.output
+          : args.output,
       runId: null,
     })
     return null

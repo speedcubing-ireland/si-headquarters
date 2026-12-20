@@ -20,22 +20,22 @@ type DiscordChannelLinkedResource = Extract<
 >
 
 export function requireRunResource(
-  run: TaskIntegrationRunContext,
+  run: Pick<TaskIntegrationRunContext, "resources">,
   resourceType: "googleSheet",
   resourceKey?: string
 ): GoogleSheetLinkedResource
 export function requireRunResource(
-  run: TaskIntegrationRunContext,
+  run: Pick<TaskIntegrationRunContext, "resources">,
   resourceType: "wcaCompetition",
   resourceKey?: string
 ): WcaCompetitionLinkedResource
 export function requireRunResource(
-  run: TaskIntegrationRunContext,
+  run: Pick<TaskIntegrationRunContext, "resources">,
   resourceType: "discordChannel",
   resourceKey?: string
 ): DiscordChannelLinkedResource
 export function requireRunResource(
-  run: TaskIntegrationRunContext,
+  run: Pick<TaskIntegrationRunContext, "resources">,
   resourceType: LinkedResourceType,
   resourceKey?: string
 ): LinkedResourceData {

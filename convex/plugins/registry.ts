@@ -6,6 +6,7 @@ import {
 import type { BackendProjectWorkflowPlugin } from "@/convex/projectWorkflows/types"
 import type { BackendIntegrationPlugin } from "@/convex/integrations/taskIntegrations/pluginContract"
 import type { CompetitionDeletionPlugin } from "@/convex/competitions/deletionPlugin"
+import type { ObjectResourceRemovalPlugin } from "@/convex/integrations/objectResourcePlugin"
 import { certificatesPlugin } from "@/convex/plugins/certificates/plugin"
 import { eventsTables } from "@/convex/plugins/events/validators"
 import { refundsTables } from "@/convex/plugins/refunds/validators"
@@ -14,11 +15,11 @@ import { sponsorTables } from "@/convex/plugins/sponsor/validators"
 import { canvaPlugin } from "@/convex/plugins/canva/backendPlugin"
 import { discordPlugin } from "@/convex/plugins/discord/definition"
 import { sheetsPlugin } from "@/convex/plugins/sheets/definition"
-import { wcaPlugin } from "@/convex/plugins/wca/definition"
+import { wcaPlugin } from "@/convex/plugins/wca/backendPlugin"
 import { wcaTables } from "@/convex/plugins/wca/validators"
-import { runPreflight } from "@/convex/plugins/wca/preflight"
-import { isFeatureEnabled, preflightConfig } from "@/config/lib/organisation"
+import { isFeatureEnabled } from "@/config/lib/organisation"
 import { sponsorCompetitionDeletionPlugin } from "@/convex/plugins/sponsor/admin/auctions/deletion"
+import { wcaObjectResourceRemovalPlugin } from "@/convex/plugins/wca/competitionLink"
 import { wcaCompetitionDeletionPlugin } from "@/convex/plugins/wca/linkIssues"
 
 type BackendPlugin = BackendIntegrationPlugin & BackendProjectWorkflowPlugin
@@ -29,17 +30,7 @@ export const INTEGRATION_PLUGINS = [
   ...(isFeatureEnabled("google") && isFeatureEnabled("wcaIntegration")
     ? [sheetsPlugin]
     : []),
-  ...(isFeatureEnabled("wcaIntegration")
-    ? [
-        {
-          ...wcaPlugin,
-          taskIntegrationRunners:
-            preflightConfig === undefined
-              ? {}
-              : { "wca.preflight": runPreflight },
-        },
-      ]
-    : []),
+  ...(isFeatureEnabled("wcaIntegration") ? [wcaPlugin] : []),
   ...(isFeatureEnabled("canva") ? [canvaPlugin] : []),
   ...(isFeatureEnabled("discord") ? [discordPlugin] : []),
 ] as const satisfies readonly BackendIntegrationPlugin[]
@@ -55,6 +46,12 @@ export const COMPETITION_DELETION_PLUGINS = [
   // a competition is deleted after it has been turned off.
   wcaCompetitionDeletionPlugin,
 ] as const satisfies readonly CompetitionDeletionPlugin[]
+
+export const OBJECT_RESOURCE_REMOVAL_PLUGINS = [
+  // Not gated on the feature: removing a WCA link saved while it was on must
+  // still clear the competition's WCA fields and link issues.
+  wcaObjectResourceRemovalPlugin,
+] as const satisfies readonly ObjectResourceRemovalPlugin[]
 
 export const pluginTables = {
   ...oauthPluginTables,

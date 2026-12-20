@@ -98,21 +98,30 @@ competition, and set `OPENROUTER_API_KEY` in the Convex deployment. Create a
 key in [OpenRouter](https://openrouter.ai/settings/keys). Keep it server-side.
 
 In `config/organisation-config.ts`, `wca.preflight.model` selects an OpenRouter
-model with JSON Schema support. The default uses a free model. Availability and
-rate limits vary. Edit `wca.preflight.additionalChecks` to incorporate new WCAT
-feedback. Omit the `preflight` block to disable the integration.
+model with JSON Schema support. The default uses OpenRouter's free
+`~z-ai/glm-latest:free` alias. Availability and rate limits vary. Edit
+`wca.preflight.additionalChecks` to incorporate new WCAT feedback. Omit the
+`preflight` block to disable the integration.
 
 New competition templates attach the integration to **Preflight checks**.
-For existing competitions, attach **WCA preflight checks** to a task. Link the
+For existing competitions, attach **Preflight Checks** to a task. Link the
 competition and select **Run checks**. Each run reads the current
 [WCA requirements](https://raw.githubusercontent.com/thewca/wca-documents/refs/heads/master/documents/policies/external/Competition%20Requirements.md)
-and sends the full competition page, tabs, schedule and events API responses
-to OpenRouter and its model provider. These can include draft information,
-listed organisers and delegates, and contact details. The integration does
-not request the registration list or the full authenticated WCIF.
+and Articles 1 and 9 of the official
+[WCA Regulations](https://raw.githubusercontent.com/thewca/wca-regulations/official/wca-regulations.md)
+and sends them with the competition settings, page text, tabs, schedule and
+event rules to OpenRouter and its model provider. This includes draft
+information, listed organiser and delegate names, and any contact details in
+the page text. The review excludes other profile fields, individual results,
+scramble sets and WCIF extensions. It never requests the registration list or
+full authenticated WCIF.
 
-Review the findings before submitting. The integration stores the latest report
-on the task and never edits or submits the WCA competition. Rerun after changes.
+Checks run in the background, so you can close the page. OpenRouter has five
+minutes to respond. If the run fails, the task keeps the last successful
+report for the same WCA ID, with its original review time. A run interrupted
+before saving its result times out after eleven minutes. Select **Run again**
+to retry or review changes. Check the findings before submitting. HQ never
+edits or submits the WCA competition as part of this review.
 
 ### Discord
 

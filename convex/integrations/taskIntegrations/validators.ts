@@ -9,6 +9,7 @@ import { linkedResourceData } from "@/convex/integrations/validators"
 import { literalUnion } from "@/convex/utils"
 
 export const taskIntegrationRunInput = v.object({
+  expectedWcaCompetitionId: v.optional(v.string()),
   overwriteEvents: v.optional(v.boolean()),
 })
 
@@ -28,6 +29,8 @@ export const taskIntegrationOutput = v.union(
     competitionId: v.string(),
     policyVersion: v.string(),
     model: v.string(),
+    // Reports saved before retry support use lastRunAt.
+    reviewedAt: v.optional(v.number()),
     report: v.object({
       summary: v.string(),
       findings: v.array(

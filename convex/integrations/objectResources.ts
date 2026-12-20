@@ -6,6 +6,9 @@ import {
   requireScopedObjectForRead,
   requireScopedObjectForUpdate,
 } from "@/convex/access/scopedObject"
+import { findObjectResource } from "@/convex/integrations/objectResourcesModel"
+import { DEFAULT_RESOURCE_KEYS } from "@/convex/integrations/constants"
+import { OBJECT_RESOURCE_REMOVAL_PLUGINS } from "@/convex/plugins/registry"
 import { objectLinkedResourceRow } from "@/convex/integrations/validators"
 import type { LinkedResourceType } from "@/convex/integrations/validators"
 import {
@@ -45,6 +48,11 @@ export const removeResource = mutation({
       })
     }
     await requireScopedObjectForUpdate(ctx, resource.object)
+    for (const plugin of OBJECT_RESOURCE_REMOVAL_PLUGINS) {
+      if (await plugin.removeObjectResource(ctx, resource)) {
+        return null
+      }
+    }
     await ctx.db.delete("objectLinkedResources", args.id)
     return null
   },
@@ -56,18 +64,12 @@ export async function getRequiredObjectResource(
   resourceType: LinkedResourceType,
   resourceKey: string
 ): Promise<Doc<"objectLinkedResources">> {
-  const resource = await ctx.db
-    .query("objectLinkedResources")
-    .withIndex(
-      "by_object_type_and_object_id_and_resourceType_and_resourceKey",
-      (q) =>
-        q
-          .eq("object.type", object.type)
-          .eq("object.id", object.id)
-          .eq("resourceType", resourceType)
-          .eq("resourceKey", resourceKey)
-    )
-    .unique()
+  const resource = await findObjectResource(
+    ctx,
+    object,
+    resourceType,
+    resourceKey
+  )
 
   if (resource === null) {
     const label = RESOURCE_LABELS[resourceType]
@@ -83,18 +85,12 @@ export async function getLinkedDiscordChannelTarget(
   ctx: { db: QueryCtx["db"] },
   object: CompetitionOrProjectRef
 ): Promise<{ kind: "discordChannel"; channelId: string } | null> {
-  const resource = await ctx.db
-    .query("objectLinkedResources")
-    .withIndex(
-      "by_object_type_and_object_id_and_resourceType_and_resourceKey",
-      (q) =>
-        q
-          .eq("object.type", object.type)
-          .eq("object.id", object.id)
-          .eq("resourceType", "discordChannel")
-          .eq("resourceKey", "default")
-    )
-    .unique()
+  const resource = await findObjectResource(
+    ctx,
+    object,
+    "discordChannel",
+    DEFAULT_RESOURCE_KEYS.discordChannel
+  )
   return resource?.data.resourceType === "discordChannel"
     ? { kind: "discordChannel", channelId: resource.data.channelId }
     : null

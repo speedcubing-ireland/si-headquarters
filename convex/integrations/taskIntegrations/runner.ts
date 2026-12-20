@@ -30,6 +30,7 @@ export const runIntegration = internalAction({
         runContext.integrationId
       )
       result = await definition.run(ctx, {
+        runId: args.runId,
         competitionId: runContext.competitionId,
         competitionName: runContext.competitionName,
         integrationRowId: args.integrationRowId,

@@ -36,7 +36,7 @@ const organisationConfig = {
     scheduleTemplateCompetitionId: "IrelandTemplate2100",
     countryIso2: "IE",
     preflight: {
-      model: "z-ai/glm-5.3:free",
+      model: "~z-ai/glm-latest:free",
       additionalChecks: [
         "Check the name, short name and ID together, including sponsor changes, year, articles and prepositions (by, the, with). Flag ambiguous, distant, abbreviated or generic location references for review. A nickname or past approval alone is inconclusive.",
         "Check city whitespace, address, venue details and pin placement. Compare the main pin in degrees to the schedule in microdegrees. For multiple locations, check separate venues and schedules, neutral pins where appropriate, and how capacity is applied.",

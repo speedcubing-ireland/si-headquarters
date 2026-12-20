@@ -62,6 +62,7 @@ import type * as integrations_constants from "../integrations/constants.js";
 import type * as integrations_errorPayload from "../integrations/errorPayload.js";
 import type * as integrations_jsonBoundary from "../integrations/jsonBoundary.js";
 import type * as integrations_linkObjectResource from "../integrations/linkObjectResource.js";
+import type * as integrations_objectResourcePlugin from "../integrations/objectResourcePlugin.js";
 import type * as integrations_objectResources from "../integrations/objectResources.js";
 import type * as integrations_objectResourcesModel from "../integrations/objectResourcesModel.js";
 import type * as integrations_serviceAccountAttempts from "../integrations/serviceAccountAttempts.js";
@@ -252,6 +253,7 @@ import type * as plugins_sponsor_validators from "../plugins/sponsor/validators.
 import type * as plugins_validators from "../plugins/validators.js";
 import type * as plugins_wca_achievements from "../plugins/wca/achievements.js";
 import type * as plugins_wca_api from "../plugins/wca/api.js";
+import type * as plugins_wca_backendPlugin from "../plugins/wca/backendPlugin.js";
 import type * as plugins_wca_client from "../plugins/wca/client.js";
 import type * as plugins_wca_competitionLink from "../plugins/wca/competitionLink.js";
 import type * as plugins_wca_competitionOptions from "../plugins/wca/competitionOptions.js";
@@ -435,6 +437,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/errorPayload": typeof integrations_errorPayload;
   "integrations/jsonBoundary": typeof integrations_jsonBoundary;
   "integrations/linkObjectResource": typeof integrations_linkObjectResource;
+  "integrations/objectResourcePlugin": typeof integrations_objectResourcePlugin;
   "integrations/objectResources": typeof integrations_objectResources;
   "integrations/objectResourcesModel": typeof integrations_objectResourcesModel;
   "integrations/serviceAccountAttempts": typeof integrations_serviceAccountAttempts;
@@ -625,6 +628,7 @@ declare const fullApi: ApiFromModules<{
   "plugins/validators": typeof plugins_validators;
   "plugins/wca/achievements": typeof plugins_wca_achievements;
   "plugins/wca/api": typeof plugins_wca_api;
+  "plugins/wca/backendPlugin": typeof plugins_wca_backendPlugin;
   "plugins/wca/client": typeof plugins_wca_client;
   "plugins/wca/competitionLink": typeof plugins_wca_competitionLink;
   "plugins/wca/competitionOptions": typeof plugins_wca_competitionOptions;

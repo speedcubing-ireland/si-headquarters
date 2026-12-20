@@ -1,6 +1,10 @@
 import { v } from "convex/values"
 import { DEFAULT_RESOURCE_KEYS } from "@/convex/integrations/constants"
-import { upsertObjectLinkedResource } from "@/convex/integrations/objectResourcesModel"
+import type { ObjectResourceRemovalPlugin } from "@/convex/integrations/objectResourcePlugin"
+import {
+  findObjectResource,
+  upsertObjectLinkedResource,
+} from "@/convex/integrations/objectResourcesModel"
 import { internalMutation, type MutationCtx } from "@/convex/_generated/server"
 import { clearLinkIssues } from "@/convex/plugins/wca/linkIssues"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
@@ -35,6 +39,37 @@ export const saveCompetitionLink = internalMutation({
   },
 })
 
+function findWcaLink(
+  ctx: Pick<MutationCtx, "db">,
+  competitionId: Id<"competitions">
+) {
+  return findObjectResource(
+    ctx,
+    { type: "competitions", id: competitionId },
+    "wcaCompetition",
+    DEFAULT_RESOURCE_KEYS.wcaCompetition
+  )
+}
+
+export const wcaObjectResourceRemovalPlugin: ObjectResourceRemovalPlugin = {
+  id: "wca",
+  removeObjectResource: async (ctx, resource) => {
+    if (
+      resource.object.type !== "competitions" ||
+      resource.resourceKey !== DEFAULT_RESOURCE_KEYS.wcaCompetition ||
+      resource.data.resourceType !== "wcaCompetition"
+    ) {
+      return false
+    }
+    const unlinked = await unlinkCompetitionIfWcaLinkMatches(
+      ctx,
+      resource.object.id,
+      resource.data.wcaCompetitionId
+    )
+    return unlinked !== null
+  },
+}
+
 export async function unlinkCompetitionIfWcaLinkMatches(
   ctx: MutationCtx,
   competitionId: Id<"competitions">,
@@ -48,18 +83,7 @@ export async function unlinkCompetitionIfWcaLinkMatches(
     return null
   }
 
-  const linkedResource = await ctx.db
-    .query("objectLinkedResources")
-    .withIndex(
-      "by_object_type_and_object_id_and_resourceType_and_resourceKey",
-      (q) =>
-        q
-          .eq("object.type", "competitions")
-          .eq("object.id", competitionId)
-          .eq("resourceType", "wcaCompetition")
-          .eq("resourceKey", DEFAULT_RESOURCE_KEYS.wcaCompetition)
-    )
-    .unique()
+  const linkedResource = await findWcaLink(ctx, competitionId)
 
   if (
     linkedResource !== null &&

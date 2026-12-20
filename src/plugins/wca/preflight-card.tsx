@@ -20,10 +20,8 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
   const setup = useQuery(api.plugins.wca.preflightStatus.forTask, {
     taskId: row.taskId,
   })
-  const output =
-    row.status === "completed" && row.output?.kind === "wca_preflight"
-      ? row.output
-      : null
+  const output = row.output?.kind === "wca_preflight" ? row.output : null
+  const reviewedAt = output?.reviewedAt ?? row.lastRunAt
   const outdated =
     setup !== undefined &&
     output !== null &&
@@ -34,7 +32,11 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
       icon={<ClipboardCheckIcon className="size-4 text-blue-600" />}
       row={row}
       statusLabel={
-        outdated ? "Link changed" : output ? "Report ready" : undefined
+        row.status === "completed" && output
+          ? outdated
+            ? "Link changed"
+            : "Report ready"
+          : undefined
       }
       actions={({ actions, status }) => (
         <Button
@@ -47,7 +49,11 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
             actions.pending === "run"
           }
           onClick={() => {
-            void actions.run()
+            if (setup?.competitionId != null) {
+              void actions.run({
+                expectedWcaCompetitionId: setup.competitionId,
+              })
+            }
           }}
         >
           {status === "running"
@@ -63,14 +69,19 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
           <p>Link a WCA competition before running checks.</p>
         ) : setup !== undefined ? (
           <p className="text-muted-foreground">
-            Running checks sends the page, tabs, schedule and events for{" "}
-            {setup.competitionId} to OpenRouter for AI review. Verify findings
-            before submitting to WCAT.
+            Check through the WCA page with AI for common issues Competition:{" "}
+            {setup.competitionId}
           </p>
         ) : null}
         {setup?.configured === false ? (
           <p>
             Ask an administrator to configure the OpenRouter API key in Convex.
+          </p>
+        ) : null}
+        {row.status === "running" ? (
+          <p role="status">
+            Checks can take a few minutes. You can close this page and return
+            later.
           </p>
         ) : null}
         {outdated ? (
@@ -80,6 +91,11 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
           </p>
         ) : output !== null && setup !== undefined ? (
           <>
+            {row.status !== "completed" ? (
+              <p className="font-medium">
+                Showing the previous successful review.
+              </p>
+            ) : null}
             <p>{output.report.summary}</p>
             {output.report.findings.length === 0 ? (
               <p>No issues flagged.</p>
@@ -118,7 +134,7 @@ export function PreflightCard({ row }: { row: TaskIntegrationCardRow }) {
               )
             })}
             <p className="text-xs text-muted-foreground">
-              {row.lastRunAt !== null ? formatDateTime(row.lastRunAt) : null} ·{" "}
+              {reviewedAt !== null ? formatDateTime(reviewedAt) : null} ·{" "}
               {output.model} ·{" "}
               <a
                 className="underline"

@@ -90,7 +90,7 @@ export const TASK_INTEGRATION_DEFINITIONS = {
     },
   },
   "wca.preflight": {
-    label: "WCA preflight checks",
+    label: "Preflight Checks",
     pluginId: "wca",
     kind: "run",
     requiredResources: [

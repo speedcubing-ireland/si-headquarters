@@ -32,6 +32,7 @@ export interface TaskIntegrationRunContext {
   competitionId: Id<"competitions">
   competitionName: string
   integrationRowId: Id<"taskIntegrations">
+  runId: string
   integrationId: TaskIntegrationId
   resources: Partial<Record<string, LinkedResourceData>>
   input: TaskIntegrationRunInput

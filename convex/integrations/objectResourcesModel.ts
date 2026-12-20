@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values"
 import type { Id } from "@/convex/_generated/dataModel"
 import { internalMutation } from "@/convex/_generated/server"
-import type { MutationCtx } from "@/convex/_generated/server"
+import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
+import { DEFAULT_RESOURCE_KEYS } from "@/convex/integrations/constants"
 import {
   linkedResourceData,
   linkedResourceType,
@@ -13,6 +14,42 @@ import {
   type CompetitionOrProjectRef,
 } from "@/convex/utils"
 
+export function findObjectResource(
+  ctx: Pick<QueryCtx, "db">,
+  object: CompetitionOrProjectRef,
+  resourceType: LinkedResourceType,
+  resourceKey: string
+) {
+  return ctx.db
+    .query("objectLinkedResources")
+    .withIndex(
+      "by_object_type_and_object_id_and_resourceType_and_resourceKey",
+      (q) =>
+        q
+          .eq("object.type", object.type)
+          .eq("object.id", object.id)
+          .eq("resourceType", resourceType)
+          .eq("resourceKey", resourceKey)
+    )
+    .unique()
+}
+
+export async function getLinkedWcaCompetitionId(
+  ctx: Pick<QueryCtx, "db">,
+  competitionId: Id<"competitions"> | null
+): Promise<string | null> {
+  if (competitionId === null) return null
+  const link = await findObjectResource(
+    ctx,
+    { type: "competitions", id: competitionId },
+    "wcaCompetition",
+    DEFAULT_RESOURCE_KEYS.wcaCompetition
+  )
+  return link?.data.resourceType === "wcaCompetition"
+    ? link.data.wcaCompetitionId
+    : null
+}
+
 export async function upsertObjectLinkedResource(
   ctx: Pick<MutationCtx, "db">,
   args: {
@@ -22,18 +59,12 @@ export async function upsertObjectLinkedResource(
     data: LinkedResourceData
   }
 ): Promise<Id<"objectLinkedResources">> {
-  const existing = await ctx.db
-    .query("objectLinkedResources")
-    .withIndex(
-      "by_object_type_and_object_id_and_resourceType_and_resourceKey",
-      (q) =>
-        q
-          .eq("object.type", args.object.type)
-          .eq("object.id", args.object.id)
-          .eq("resourceType", args.resourceType)
-          .eq("resourceKey", args.resourceKey)
-    )
-    .unique()
+  const existing = await findObjectResource(
+    ctx,
+    args.object,
+    args.resourceType,
+    args.resourceKey
+  )
 
   const row = {
     object: args.object,
