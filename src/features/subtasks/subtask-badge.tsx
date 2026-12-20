@@ -12,6 +12,7 @@ import type {
 } from "@/convex/tasks/view"
 import type { TaskKind } from "@/convex/tasks/status/resolver"
 import type { ComponentProps } from "react"
+import { subtaskProgressText } from "./task-inline-indicator-props"
 import { SubtaskSummaryTooltipContent } from "./subtask-summary-tooltip"
 
 const CIRCLE_CIRCUMFERENCE = 2 * Math.PI * 6
@@ -92,7 +93,7 @@ export function SubtaskBadge({
         />
       )}
       {kind === "flow" && <CassetteTapeIcon data-icon="inline-start" />}
-      {`${String(progress.done)}/${String(progress.total)}`}
+      {subtaskProgressText(progress)}
     </Badge>
   )
 

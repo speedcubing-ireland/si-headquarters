@@ -1,3 +1,4 @@
+import { tasksByRoot } from "@/convex/tasks/readIndex"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { scheduleCommentsDeletion } from "@/convex/comments/deletion"
@@ -60,12 +61,9 @@ async function prepareCompetitionDeletion(
     updates,
     sponsorOverrides,
   ] = await Promise.all([
-    ctx.db
-      .query("tasks")
-      .withIndex("by_root_type_and_root_id", (q) =>
-        q.eq("root.type", "competitions").eq("root.id", competition._id)
-      )
-      .take(MAX_TASK_DELETE_COUNT + 1),
+    tasksByRoot(ctx, { type: "competitions", id: competition._id }).take(
+      MAX_TASK_DELETE_COUNT + 1
+    ),
     ctx.db
       .query("phases")
       .withIndex("by_owner_type_and_owner_id_and_sortKey", (q) =>

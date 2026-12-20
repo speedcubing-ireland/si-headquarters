@@ -4,19 +4,19 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import type { BlockerCounts } from "@/convex/tasks/blockers/counts"
-import { formatBlockedByTooltip } from "@/features/subtasks/block-indicator-tooltip"
 import { cn } from "@/lib/utils"
 import { ConstructionIcon } from "lucide-react"
 
 export function BlockIndicator({
-  openCount,
-  blockedBy,
+  openBlockers,
   className,
-}: BlockerCounts & { className?: string }) {
-  if (openCount === 0) return null
+}: {
+  openBlockers: string[]
+  className?: string
+}) {
+  if (openBlockers.length === 0) return null
 
-  const tooltip = formatBlockedByTooltip(blockedBy)
+  const tooltip = `Blocked by ${openBlockers.join(", ")}`
 
   return (
     <Tooltip>

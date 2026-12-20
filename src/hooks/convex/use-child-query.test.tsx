@@ -6,7 +6,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import { useChildQuery } from "@/hooks/convex/use-child-query"
 
 vi.mock("convex/react", () => ({ useQuery_experimental: vi.fn() }))
-const query = api.competitions.queries.getProperties
+const query = api.competitions.queries.getPageRoot
 const args = { id: "competition" as Id<"competitions"> }
 
 function Content({ parent }: { parent: object | null | undefined }) {

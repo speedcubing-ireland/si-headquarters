@@ -1,3 +1,4 @@
+import { tasksByRoot } from "@/convex/tasks/readIndex"
 import { internal } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import { internalMutation } from "@/convex/_generated/server"
@@ -9,7 +10,6 @@ import {
   isConfiguredLocalTimeInWindow,
 } from "@/convex/notifications/localTime"
 import { scheduleNotificationEvent } from "@/convex/notifications/events"
-import { hasUpcomingDueDate } from "@/convex/tasks/overdue"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { competitionOrProjectRef } from "@/convex/utils"
 import { v, type Infer } from "convex/values"
@@ -21,11 +21,6 @@ const SUMMARY_TASK_PREVIEW_LIMIT = 5
 const SCAN_WINDOW_START_HOUR = 8
 const SCAN_WINDOW_END_HOUR = 10
 
-// Convex allows a single paginated query per function invocation. The overdue
-// scan is therefore split into discrete scheduled steps that each paginate at
-// most once. This guard turns an accidental second paginate into a loud error
-// inside `convex-test` too (the test runtime does not enforce the rule itself),
-// so a regression surfaces in CI instead of only in production.
 const paginatedInInvocation = new WeakSet<MutationCtx>()
 function markPaginate(ctx: MutationCtx, label: string) {
   if (paginatedInInvocation.has(ctx)) {
@@ -97,14 +92,8 @@ async function taskIsOverdue(
   currentPhaseSortKey: string | null,
   phaseSortKeyCache: Map<Id<"phases">, string | null>
 ) {
-  if (task.dueDate !== null && task.dueDate < today) {
-    return true
-  }
-  if (
-    hasUpcomingDueDate(task.dueDate, today) ||
-    currentPhaseSortKey === null ||
-    task.parent.type !== "phases"
-  ) {
+  if (task.dueDate !== null) return task.dueDate < today
+  if (currentPhaseSortKey === null || task.parent.type !== "phases") {
     return false
   }
 
@@ -158,10 +147,6 @@ async function scanDueSoonPage(
   )
 }
 
-// Owner-selection step: paginates the owner table (competitions, then projects)
-// one row at a time, then hands the populated state to the task-scan step. When
-// a table is exhausted it moves to the next table via a fresh scheduled step
-// rather than a second paginate in this invocation.
 async function selectOverdueOwner(ctx: MutationCtx, state: OverdueScanState) {
   let owner: NonNullable<OverdueScanState["owner"]>
   let phaseId: Id<"phases"> | null
@@ -182,8 +167,6 @@ async function selectOverdueOwner(ctx: MutationCtx, state: OverdueScanState) {
     }
     const competition = page.page[0]
     if (isCompetitionCancelled(competition)) {
-      // A cancelled competition is not live work, so its tasks must not raise
-      // overdue notifications. Skip to the next owner.
       await scheduleSelectOverdueOwner(ctx, {
         ...state,
         ownerCursor: page.continueCursor,
@@ -222,9 +205,6 @@ async function selectOverdueOwner(ctx: MutationCtx, state: OverdueScanState) {
   })
 }
 
-// Task-scan step: paginates the selected owner's tasks. Reschedules itself for
-// further task pages, then advances to the next owner once the owner is fully
-// scanned.
 async function scanOverdueOwnerTasks(
   ctx: MutationCtx,
   state: OverdueScanState
@@ -236,15 +216,10 @@ async function scanOverdueOwnerTasks(
 
   const today = localToday(state.nowMs)
   markPaginate(ctx, "scan owner tasks")
-  const page = await ctx.db
-    .query("tasks")
-    .withIndex("by_root_type_and_root_id", (q) =>
-      q.eq("root.type", owner.type).eq("root.id", owner.id)
-    )
-    .paginate({
-      numItems: OVERDUE_TASK_PAGE_SIZE,
-      cursor: state.taskCursor,
-    })
+  const page = await tasksByRoot(ctx, owner).paginate({
+    numItems: OVERDUE_TASK_PAGE_SIZE,
+    cursor: state.taskCursor,
+  })
   const phaseSortKeyCache = new Map<Id<"phases">, string | null>()
   const summaryTaskIds = [...state.summaryTaskIds]
   let overdueCount = state.overdueCount
@@ -293,9 +268,6 @@ async function scanOverdueOwnerTasks(
     })
   }
 
-  // Resume owner selection from the cursor just past this owner. When the
-  // current table is exhausted `selectOverdueOwner` advances to the next table
-  // (or finishes), so table transitions live in exactly one place.
   await scheduleSelectOverdueOwner(
     ctx,
     ownerScanState(state.nowMs, state.ownerTable, state.ownerCursor)

@@ -13,12 +13,12 @@ function InsetListRows<TItem>({
   getRowKey,
 }: {
   items: TItem[]
-  renderRow: (item: TItem) => ReactNode
+  renderRow: (item: TItem, index: number) => ReactNode
   getRowKey: (item: TItem) => string
 }) {
   return (
     <>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <div
           key={getRowKey(item)}
           style={{
@@ -27,7 +27,7 @@ function InsetListRows<TItem>({
           }}
           className="border-b border-border last:border-b-0"
         >
-          {renderRow(item)}
+          {renderRow(item, index)}
         </div>
       ))}
     </>
@@ -40,7 +40,7 @@ function GroupBody<TItem>({
   getRowKey,
 }: {
   group: ItemGroup<TItem>
-  renderRow: (item: TItem) => ReactNode
+  renderRow: (item: TItem, index: number) => ReactNode
   getRowKey: (item: TItem) => string
 }) {
   if (group.items.length === 0) {
@@ -73,7 +73,7 @@ function GroupSection<TItem>({
   itemLabel,
 }: {
   group: ItemGroup<TItem>
-  renderRow: (item: TItem) => ReactNode
+  renderRow: (item: TItem, index: number) => ReactNode
   getRowKey: (item: TItem) => string
   itemLabel: (count: number) => string
 }) {
@@ -116,7 +116,7 @@ export function GroupedListBoard<TItem>({
   itemLabel,
 }: {
   groups: ItemGroup<TItem>[]
-  renderRow: (item: TItem) => ReactNode
+  renderRow: (item: TItem, index: number) => ReactNode
   getRowKey: (item: TItem) => string
   itemLabel: (count: number) => string
 }) {

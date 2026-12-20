@@ -10,6 +10,7 @@
 
 import type * as access_authorize from "../access/authorize.js";
 import type * as access_scopedObject from "../access/scopedObject.js";
+import type * as access_target from "../access/target.js";
 import type * as admin_discord from "../admin/discord.js";
 import type * as admin_sponsorImpersonation from "../admin/sponsorImpersonation.js";
 import type * as auth from "../auth.js";
@@ -298,12 +299,10 @@ import type * as subscriptions_index from "../subscriptions/index.js";
 import type * as subscriptions_validators from "../subscriptions/validators.js";
 import type * as tasks_access from "../tasks/access.js";
 import type * as tasks_assignees from "../tasks/assignees.js";
-import type * as tasks_blockers_counts from "../tasks/blockers/counts.js";
 import type * as tasks_blockers_dependency from "../tasks/blockers/dependency.js";
 import type * as tasks_blockers_loader from "../tasks/blockers/loader.js";
 import type * as tasks_blockers_mutations from "../tasks/blockers/mutations.js";
 import type * as tasks_blockers_queries from "../tasks/blockers/queries.js";
-import type * as tasks_blockers_root from "../tasks/blockers/root.js";
 import type * as tasks_blockers_validators from "../tasks/blockers/validators.js";
 import type * as tasks_board from "../tasks/board.js";
 import type * as tasks_boardData from "../tasks/boardData.js";
@@ -319,9 +318,12 @@ import type * as tasks_labels_model from "../tasks/labels/model.js";
 import type * as tasks_labels_mutations from "../tasks/labels/mutations.js";
 import type * as tasks_labels_queries from "../tasks/labels/queries.js";
 import type * as tasks_labels_validators from "../tasks/labels/validators.js";
+import type * as tasks_migrations from "../tasks/migrations.js";
+import type * as tasks_model from "../tasks/model.js";
 import type * as tasks_mutations from "../tasks/mutations.js";
 import type * as tasks_overdue from "../tasks/overdue.js";
 import type * as tasks_queries from "../tasks/queries.js";
+import type * as tasks_readIndex from "../tasks/readIndex.js";
 import type * as tasks_reviews_mutations from "../tasks/reviews/mutations.js";
 import type * as tasks_reviews_preview from "../tasks/reviews/preview.js";
 import type * as tasks_reviews_queries from "../tasks/reviews/queries.js";
@@ -378,6 +380,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   "access/authorize": typeof access_authorize;
   "access/scopedObject": typeof access_scopedObject;
+  "access/target": typeof access_target;
   "admin/discord": typeof admin_discord;
   "admin/sponsorImpersonation": typeof admin_sponsorImpersonation;
   auth: typeof auth;
@@ -666,12 +669,10 @@ declare const fullApi: ApiFromModules<{
   "subscriptions/validators": typeof subscriptions_validators;
   "tasks/access": typeof tasks_access;
   "tasks/assignees": typeof tasks_assignees;
-  "tasks/blockers/counts": typeof tasks_blockers_counts;
   "tasks/blockers/dependency": typeof tasks_blockers_dependency;
   "tasks/blockers/loader": typeof tasks_blockers_loader;
   "tasks/blockers/mutations": typeof tasks_blockers_mutations;
   "tasks/blockers/queries": typeof tasks_blockers_queries;
-  "tasks/blockers/root": typeof tasks_blockers_root;
   "tasks/blockers/validators": typeof tasks_blockers_validators;
   "tasks/board": typeof tasks_board;
   "tasks/boardData": typeof tasks_boardData;
@@ -687,9 +688,12 @@ declare const fullApi: ApiFromModules<{
   "tasks/labels/mutations": typeof tasks_labels_mutations;
   "tasks/labels/queries": typeof tasks_labels_queries;
   "tasks/labels/validators": typeof tasks_labels_validators;
+  "tasks/migrations": typeof tasks_migrations;
+  "tasks/model": typeof tasks_model;
   "tasks/mutations": typeof tasks_mutations;
   "tasks/overdue": typeof tasks_overdue;
   "tasks/queries": typeof tasks_queries;
+  "tasks/readIndex": typeof tasks_readIndex;
   "tasks/reviews/mutations": typeof tasks_reviews_mutations;
   "tasks/reviews/preview": typeof tasks_reviews_preview;
   "tasks/reviews/queries": typeof tasks_reviews_queries;
@@ -765,6 +769,7 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
+  migrations: import("@convex-dev/migrations/_generated/component.js").ComponentApi<"migrations">;
   reactions: import("@convex/reactions/_generated/component.js").ComponentApi<"reactions">;
   comments: import("@hamzasaleemorg/convex-comments/_generated/component.js").ComponentApi<"comments">;
   resend: import("@convex-dev/resend/_generated/component.js").ComponentApi<"resend">;

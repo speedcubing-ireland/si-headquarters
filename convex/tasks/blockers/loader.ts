@@ -1,167 +1,104 @@
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
-import type { BlockerCounts } from "@/convex/tasks/blockers/counts"
-import { buildTaskStatusView } from "@/convex/tasks/status/resolver"
-import type { TaskStatusLoader } from "@/convex/tasks/status/resolver"
+import {
+  buildTaskStatusView,
+  type TaskStatusLoader,
+} from "@/convex/tasks/status/resolver"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
-type BlockerReadCtx = QueryCtx | MutationCtx
+import { cachedReader, groupBy } from "@/convex/utils"
+import { ConvexError } from "convex/values"
 
-export const MAX_TASK_BLOCKERS = 50
+const MAX_TASK_BLOCKERS = 50
+type BlockerReadCtx = Pick<QueryCtx, "db">
 
-export class TaskBlockersLoader {
-  private readonly ctx: BlockerReadCtx
-  private readonly blockersOfCache = new Map<
-    Id<"tasks">,
-    Promise<Doc<"taskBlockers">[]>
-  >()
-  private readonly blockedByCache = new Map<
-    Id<"tasks">,
-    Promise<Doc<"taskBlockers">[]>
-  >()
-  private readonly countsCache = new Map<Id<"tasks">, Promise<BlockerCounts>>()
-
-  constructor(ctx: BlockerReadCtx) {
-    this.ctx = ctx
-  }
-
-  /**
-   * Seed both edge caches for `taskIds` from already-loaded blocker rows, so
-   * bulk readers do not issue two indexed reads per task. Every listed task is
-   * primed, including those with no edges.
-   */
-  primeEdges(taskIds: Iterable<Id<"tasks">>, edges: Doc<"taskBlockers">[]) {
-    const blockersOf = new Map<Id<"tasks">, Doc<"taskBlockers">[]>()
-    const blockedBy = new Map<Id<"tasks">, Doc<"taskBlockers">[]>()
-    for (const edge of edges) {
-      const incoming = blockersOf.get(edge.blockedTaskId) ?? []
-      incoming.push(edge)
-      blockersOf.set(edge.blockedTaskId, incoming)
-
-      const outgoing = blockedBy.get(edge.blockingTaskId) ?? []
-      outgoing.push(edge)
-      blockedBy.set(edge.blockingTaskId, outgoing)
-    }
-
-    for (const taskId of taskIds) {
-      this.blockersOfCache.set(
-        taskId,
-        Promise.resolve(blockersOf.get(taskId) ?? [])
-      )
-      this.blockedByCache.set(
-        taskId,
-        Promise.resolve(blockedBy.get(taskId) ?? [])
-      )
-    }
-  }
-
-  async getBlockersOf(taskId: Id<"tasks">): Promise<Doc<"taskBlockers">[]> {
-    const existing = this.blockersOfCache.get(taskId)
-    if (existing) return await existing
-
-    const promise = this.ctx.db
-      .query("taskBlockers")
-      .withIndex("by_blockedTaskId_and_blockingTaskId", (q) =>
-        q.eq("blockedTaskId", taskId)
-      )
-      .take(MAX_TASK_BLOCKERS + 1)
-      .then((edges) => {
-        if (edges.length > MAX_TASK_BLOCKERS) {
-          throw new Error(
-            `Task has more than ${String(MAX_TASK_BLOCKERS)} blockers`
-          )
-        }
-        return edges
-      })
-
-    this.blockersOfCache.set(taskId, promise)
-    return await promise
-  }
-
-  async getBlockedBy(taskId: Id<"tasks">): Promise<Doc<"taskBlockers">[]> {
-    const existing = this.blockedByCache.get(taskId)
-    if (existing) return await existing
-
-    const promise = this.ctx.db
-      .query("taskBlockers")
-      .withIndex("by_blockingTaskId_and_blockedTaskId", (q) =>
-        q.eq("blockingTaskId", taskId)
-      )
-      .take(MAX_TASK_BLOCKERS + 1)
-      .then((edges) => {
-        if (edges.length > MAX_TASK_BLOCKERS) {
-          throw new Error(
-            `Task is blocking more than ${String(MAX_TASK_BLOCKERS)} tasks`
-          )
-        }
-        return edges
-      })
-
-    this.blockedByCache.set(taskId, promise)
-    return await promise
-  }
-
-  async getCounts(
-    taskId: Id<"tasks">,
-    statusLoader: TaskStatusLoader
-  ): Promise<BlockerCounts> {
-    const existing = this.countsCache.get(taskId)
-    if (existing) return await existing
-
-    const promise = this.computeCounts(taskId, statusLoader)
-    this.countsCache.set(taskId, promise)
-    return await promise
-  }
-
-  private async computeCounts(
-    taskId: Id<"tasks">,
-    statusLoader: TaskStatusLoader
-  ): Promise<BlockerCounts> {
-    const [incomingEdges, outgoingEdges] = await Promise.all([
-      this.getBlockersOf(taskId),
-      this.getBlockedBy(taskId),
-    ])
-
-    const blockingCount = outgoingEdges.length
-
-    if (incomingEdges.length === 0) {
-      return { count: 0, openCount: 0, blockingCount, blockedBy: [] }
-    }
-
-    const blockingTasks = (
-      await Promise.all(
-        incomingEdges.map((edge) => statusLoader.getTask(edge.blockingTaskId))
-      )
-    ).filter((task): task is Doc<"tasks"> => task !== null)
-
-    const statusViews = await Promise.all(
-      blockingTasks.map((task) => buildTaskStatusView(statusLoader, task))
-    )
-
-    const blockedBy = blockingTasks.map((task, index) => ({
-      name: task.name,
-      isOpen: !isTerminalComplete(statusViews[index].effectiveStatus),
-    }))
-
-    const openCount = blockedBy.filter((entry) => entry.isOpen).length
-
-    return {
-      count: incomingEdges.length,
-      openCount,
-      blockingCount,
-      blockedBy,
-    }
-  }
-}
-
-export async function getTaskBlockerEdge(
-  ctx: BlockerReadCtx,
-  blockedTaskId: Id<"tasks">,
-  blockingTaskId: Id<"tasks">
-): Promise<Doc<"taskBlockers"> | null> {
-  return await ctx.db
+export function incomingBlockers(ctx: BlockerReadCtx, taskId: Id<"tasks">) {
+  return ctx.db
     .query("taskBlockers")
     .withIndex("by_blockedTaskId_and_blockingTaskId", (q) =>
-      q.eq("blockedTaskId", blockedTaskId).eq("blockingTaskId", blockingTaskId)
+      q.eq("blockedTaskId", taskId)
     )
-    .unique()
+}
+
+export function outgoingBlockers(ctx: BlockerReadCtx, taskId: Id<"tasks">) {
+  return ctx.db
+    .query("taskBlockers")
+    .withIndex("by_blockingTaskId_and_blockedTaskId", (q) =>
+      q.eq("blockingTaskId", taskId)
+    )
+}
+
+function checkBlockerLimit(count: number) {
+  if (count > MAX_TASK_BLOCKERS)
+    throw new ConvexError({
+      message: `A task can have at most ${String(MAX_TASK_BLOCKERS)} blockers or blocked tasks`,
+    })
+}
+
+export async function listBlockerEdges(
+  ctx: BlockerReadCtx,
+  blockedTaskId: Id<"tasks">,
+  blockingTaskId = blockedTaskId
+) {
+  const [incoming, outgoing] = await Promise.all([
+    incomingBlockers(ctx, blockedTaskId).take(MAX_TASK_BLOCKERS + 1),
+    outgoingBlockers(ctx, blockingTaskId).take(MAX_TASK_BLOCKERS + 1),
+  ])
+  checkBlockerLimit(Math.max(incoming.length, outgoing.length))
+  return { incoming, outgoing }
+}
+
+interface BlockerEndpoint {
+  taskId: Id<"tasks">
+  phaseId: Id<"phases">
+}
+
+export async function insertBlocker(
+  ctx: MutationCtx,
+  blocked: BlockerEndpoint,
+  blocking: BlockerEndpoint
+) {
+  if (blocked.taskId === blocking.taskId)
+    throw new Error("A task cannot block itself")
+  const { incoming, outgoing } = await listBlockerEdges(
+    ctx,
+    blocked.taskId,
+    blocking.taskId
+  )
+  const existing = incoming.find(
+    (edge) => edge.blockingTaskId === blocking.taskId
+  )
+  if (existing) return existing._id
+  checkBlockerLimit(Math.max(incoming.length, outgoing.length) + 1)
+  return await ctx.db.insert("taskBlockers", {
+    blockedTaskId: blocked.taskId,
+    blockedPhaseId: blocked.phaseId,
+    blockingTaskId: blocking.taskId,
+    blockingPhaseId: blocking.phaseId,
+  })
+}
+
+export function createOpenBlockerReader(
+  ctx: QueryCtx,
+  loader: TaskStatusLoader,
+  edges?: Doc<"taskBlockers">[]
+) {
+  const byTask = edges && groupBy(edges, (edge) => edge.blockedTaskId)
+  const openName = cachedReader(async (taskId: Id<"tasks">) => {
+    const task = await loader.getTask(taskId)
+    if (!task) return null
+    const view = await buildTaskStatusView(loader, task)
+    return isTerminalComplete(view.effectiveStatus) ? null : task.name
+  })
+
+  return async (taskId: Id<"tasks">) => {
+    const incoming = byTask
+      ? (byTask.get(taskId) ?? [])
+      : await incomingBlockers(ctx, taskId).take(MAX_TASK_BLOCKERS + 1)
+    checkBlockerLimit(incoming.length)
+    if (!byTask) incoming.sort((a, b) => a._creationTime - b._creationTime)
+    const names = await Promise.all(
+      incoming.map((edge) => openName(edge.blockingTaskId))
+    )
+    return names.filter((name) => name !== null)
+  }
 }

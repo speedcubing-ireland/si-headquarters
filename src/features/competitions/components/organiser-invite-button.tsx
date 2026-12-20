@@ -27,13 +27,14 @@ export function OrganiserInviteButton({
 }: {
   competitionId: Id<"competitions">
 }) {
-  const invites = useQuery(api.competitions.invites.queries.list, {
-    id: competitionId,
-  })
+  const [open, setOpen] = useState(false)
+  const invites = useQuery(
+    api.competitions.invites.queries.list,
+    open ? { id: competitionId } : "skip"
+  )
   const createInvite = useMutation(api.competitions.invites.mutations.create)
   const revokeInvite = useMutation(api.competitions.invites.mutations.revoke)
 
-  const [open, setOpen] = useState(false)
   const [link, setLink] = useState<InviteLink | null>(null)
   const [busy, setBusy] = useState(false)
 

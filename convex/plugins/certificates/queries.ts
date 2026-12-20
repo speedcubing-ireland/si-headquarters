@@ -1,3 +1,4 @@
+import { tasksByRoot } from "@/convex/tasks/readIndex"
 import { v } from "convex/values"
 import { internalQuery } from "@/convex/_generated/server"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
@@ -33,12 +34,10 @@ export const scanOrderingTasks = internalQuery({
       }
     }
 
-    const tasks = await ctx.db
-      .query("tasks")
-      .withIndex("by_root_type_and_root_id", (q) =>
-        q.eq("root.type", "projects").eq("root.id", args.projectId)
-      )
-      .take(MAX_PROJECT_TASKS + 1)
+    const tasks = await tasksByRoot(ctx, {
+      type: "projects",
+      id: args.projectId,
+    }).take(MAX_PROJECT_TASKS + 1)
     if (tasks.length > MAX_PROJECT_TASKS) {
       throw new Error("Project has too many tasks for certificate scanning.")
     }

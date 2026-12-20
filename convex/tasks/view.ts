@@ -1,35 +1,30 @@
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { QueryCtx } from "@/convex/_generated/server"
-import type { TaskBlockersLoader } from "@/convex/tasks/blockers/loader"
-import {
-  blockerCounts,
-  EMPTY_BLOCKER_COUNTS,
-} from "@/convex/tasks/blockers/counts"
-import {
-  deriveDependencyStatuses,
-  taskDependencyStatusType,
-} from "@/convex/tasks/blockers/dependency"
-import {
-  getTaskReviewParts,
-  pendingReviewerTeamIds,
-} from "@/convex/tasks/reviews/reviewState"
+import { createOpenBlockerReader } from "@/convex/tasks/blockers/loader"
+import { pendingReviewerTeamIds } from "@/convex/tasks/reviews/reviewState"
 import { taskKindType } from "@/convex/tasks/kind"
 import {
-  buildSubtasksWithStatusViews,
-  type TaskStatusLoader,
+  TaskStatusLoader,
   type TaskWithStatusView,
 } from "@/convex/tasks/status/resolver"
-import { taskReviewStateSummary } from "@/convex/tasks/reviews/validators"
-import type { TaskStatusView } from "@/convex/tasks/status/resolver"
+import type { TaskReviewerDetailsForTask } from "@/convex/tasks/reviews/validators"
 import {
   taskStatusCommandType,
-  taskStatusIntentType,
   taskStatusType,
 } from "@/convex/tasks/status/validators"
-import { taskLabelColorType } from "@/convex/tasks/labels/validators"
-import { concreteAssigneeIds } from "@/convex/tasks/assignees"
-import { toPublicUser } from "@/convex/users/queries"
-import { publicUserValidator, type PublicUser } from "@/convex/users/validators"
+import { MAX_TASK_LABELS } from "@/convex/tasks/labels/constants"
+import { taskLabelsFields } from "@/convex/tasks/labels/validators"
+import {
+  concreteAssigneeIds,
+  toTaskViewAssignees,
+  taskViewAssignees,
+  type TaskViewAssignees,
+} from "@/convex/tasks/assignees"
+import { cachedReader, groupBy } from "@/convex/utils"
+import { createPublicUserReader } from "@/convex/users/queries"
+import { teamSummary } from "@/convex/teams/validators"
+import { toTeamSummary } from "@/convex/teams/model"
+import { publicUserValidator } from "@/convex/users/validators"
 import { v, type Infer } from "convex/values"
 
 export const taskViewProgress = v.object({
@@ -41,46 +36,23 @@ export const taskViewProgress = v.object({
   percent: v.number(),
 })
 
-export const taskViewStatusView = v.object({
-  taskId: v.id("tasks"),
-  kind: taskKindType,
-  statusIntent: taskStatusIntentType,
+const taskViewStatusView = v.object({
   effectiveStatus: taskStatusType,
   isManuallyEditable: v.boolean(),
   statusOptions: v.array(taskStatusCommandType),
-  availableActions: v.array(v.literal("reopen")),
   progress: taskViewProgress,
-  flow: v.union(
-    v.object({
-      currentStepId: v.union(v.id("tasks"), v.null()),
-      currentStepIndex: v.union(v.number(), v.null()),
-      totalSteps: v.number(),
-    }),
-    v.null()
-  ),
-  review: taskReviewStateSummary,
 })
 
-export const taskViewTask = v.object({
+const taskViewTask = v.object({
   _id: v.id("tasks"),
   name: v.string(),
-  order: v.string(),
   dueDate: v.nullable(v.string()),
   kind: taskKindType,
-  status: taskStatusType,
-  statusIntent: taskStatusIntentType,
 })
 
 export const taskViewLabel = v.object({
   _id: v.id("taskLabels"),
-  code: v.string(),
-  name: v.string(),
-  color: taskLabelColorType,
-})
-
-export const taskViewTeamRef = v.object({
-  _id: v.id("teams"),
-  name: v.string(),
+  ...taskLabelsFields,
 })
 
 export const taskViewOwner = v.union(
@@ -90,23 +62,10 @@ export const taskViewOwner = v.union(
   }),
   v.object({
     type: v.literal("teams"),
-    _id: v.id("teams"),
-    name: v.string(),
+    ...teamSummary.fields,
   }),
   v.null()
 )
-
-export const taskViewAssignees = v.object({
-  mode: v.union(
-    v.literal("none"),
-    v.literal("assignable"),
-    v.literal("assigned")
-  ),
-  count: v.number(),
-  userIds: v.array(v.id("users")),
-  primaryUser: v.union(publicUserValidator, v.null()),
-  users: v.array(publicUserValidator),
-})
 
 export const taskViewSubtaskSummaryItem = v.object({
   _id: v.id("tasks"),
@@ -120,29 +79,16 @@ export const taskViewTaskDetails = v.object({
   owner: taskViewOwner,
   assignees: taskViewAssignees,
   statusView: taskViewStatusView,
-  blockers: blockerCounts,
-  dependencyStatuses: v.array(taskDependencyStatusType),
-  pendingReviewerTeams: v.array(taskViewTeamRef),
+  openBlockers: v.array(v.string()),
   subtaskSummary: v.array(taskViewSubtaskSummaryItem),
 })
 
 export type TaskViewProgress = Infer<typeof taskViewProgress>
 export type TaskViewTaskDetails = Infer<typeof taskViewTaskDetails>
-export type TaskViewTaskSummary = Omit<
-  TaskViewTaskDetails,
-  "labels" | "subtaskSummary"
->
 export type TaskViewSubtaskSummary = Infer<typeof taskViewSubtaskSummaryItem>[]
 
-type TaskViewOwner = Infer<typeof taskViewOwner>
-export type TaskViewAssignees = Infer<typeof taskViewAssignees>
+export type TaskViewOwner = Infer<typeof taskViewOwner>
 type TaskViewLabel = Infer<typeof taskViewLabel>
-
-export interface HydratedTaskView {
-  task: Doc<"tasks">
-  statusView: TaskStatusView
-  directSubtaskViews?: TaskWithStatusView[]
-}
 
 export function toTaskViewSubtaskSummary(
   views: TaskWithStatusView[]
@@ -154,49 +100,7 @@ export function toTaskViewSubtaskSummary(
   }))
 }
 
-const MAX_TASK_LABELS_FOR_VIEW = 20
-
-function cached<Key, Value>(
-  cache: Map<Key, Promise<Value>>,
-  key: Key,
-  load: () => Promise<Value>
-): Promise<Value> {
-  const existing = cache.get(key)
-  if (existing) return existing
-
-  const promise = load()
-  cache.set(key, promise)
-  return promise
-}
-
-function emptyTaskViewAssignees(
-  mode: "assignable" | "none"
-): TaskViewAssignees {
-  return {
-    mode,
-    count: 0,
-    userIds: [],
-    primaryUser: null,
-    users: [],
-  }
-}
-
-export function toTaskViewStatusView(statusView: TaskStatusView) {
-  const { review } = statusView
-
-  return {
-    ...statusView,
-    review: {
-      status: review.status,
-      hasReviews: review.hasReviews,
-      hasPendingReviews: review.hasPendingReviews,
-      isApproved: review.isApproved,
-      isOverridden: review.isOverridden,
-    },
-  }
-}
-
-function toTaskViewLabel(label: Doc<"taskLabels">): TaskViewLabel {
+export function toTaskViewLabel(label: Doc<"taskLabels">): TaskViewLabel {
   return {
     _id: label._id,
     code: label.code,
@@ -205,70 +109,56 @@ function toTaskViewLabel(label: Doc<"taskLabels">): TaskViewLabel {
   }
 }
 
-export function getCurrentEditableStepIndex(steps: HydratedTaskView[]) {
-  const index = steps.findIndex((step) => step.statusView.isManuallyEditable)
-
-  return index === -1 ? null : index
-}
-
-function groupLabelAssignmentsByTaskId(
-  assignments: Doc<"taskLabelAssignments">[]
-) {
-  const byTaskId = new Map<Id<"tasks">, Doc<"taskLabelAssignments">[]>()
-  for (const assignment of assignments) {
-    const taskAssignments = byTaskId.get(assignment.taskId) ?? []
-    taskAssignments.push(assignment)
-    byTaskId.set(assignment.taskId, taskAssignments)
-  }
-  return byTaskId
-}
-
-export interface TaskViewDisplayReaderOptions {
-  blockersLoader?: TaskBlockersLoader
-  statusLoader?: TaskStatusLoader
-  /**
-   * Every label and label assignment, already loaded by a bulk reader. When
-   * given, labels are resolved in memory instead of with one read per task.
-   */
+export interface TaskRelations {
+  taskReviewers: Doc<"taskReviewers">[]
+  taskReviewOverrides: Doc<"taskReviewOverrides">[]
+  taskBlockers?: Doc<"taskBlockers">[]
   preloadedLabels?: {
     assignments: Doc<"taskLabelAssignments">[]
     labels: Doc<"taskLabels">[]
   }
 }
 
-export function createTaskViewDisplayReader(
+export type TaskReader = ReturnType<typeof createTaskReader>
+
+export function createTaskReader(
   ctx: QueryCtx,
-  options: TaskViewDisplayReaderOptions = {}
+  tasks: Doc<"tasks">[] = [],
+  relations?: TaskRelations,
+  phaseIds: Id<"phases">[] = []
 ) {
-  const { blockersLoader, statusLoader, preloadedLabels } = options
+  const loader = new TaskStatusLoader(ctx)
+  const getOpenBlockers = createOpenBlockerReader(
+    ctx,
+    loader,
+    relations?.taskBlockers
+  )
+  loader.primeTasks(tasks, phaseIds)
+  if (relations) {
+    const ids = tasks.map((task) => task._id)
+    loader.primeReviewParts(
+      ids,
+      relations.taskReviewers,
+      relations.taskReviewOverrides
+    )
+  }
+  const preloadedLabels = relations?.preloadedLabels
   const labelCache = new Map<
     Id<"taskLabels">,
     Promise<Doc<"taskLabels"> | null>
   >()
   const preloadedAssignmentsByTaskId = preloadedLabels
-    ? groupLabelAssignmentsByTaskId(preloadedLabels.assignments)
+    ? groupBy(preloadedLabels.assignments, (assignment) => assignment.taskId)
     : null
   for (const label of preloadedLabels?.labels ?? []) {
     labelCache.set(label._id, Promise.resolve(label))
   }
-  const userCache = new Map<Id<"users">, Promise<PublicUser | null>>()
-  const teamCache = new Map<Id<"teams">, Promise<Doc<"teams"> | null>>()
-  const subtaskSummaryCache = new Map<
-    Id<"tasks">,
-    Promise<TaskViewSubtaskSummary>
-  >()
-
-  const getLabel = (labelId: Id<"taskLabels">) =>
-    cached(labelCache, labelId, () => ctx.db.get("taskLabels", labelId))
-
-  const getPublicUser = (userId: Id<"users">) =>
-    cached(userCache, userId, async () => {
-      const user = await ctx.db.get("users", userId)
-      return user ? toPublicUser(user) : null
-    })
-
-  const getTeam = (teamId: Id<"teams">) =>
-    cached(teamCache, teamId, () => ctx.db.get("teams", teamId))
+  const getPublicUser = createPublicUserReader(ctx)
+  const getLabel = cachedReader(
+    (id: Id<"taskLabels">) => ctx.db.get("taskLabels", id),
+    labelCache
+  )
+  const getTeam = cachedReader((id: Id<"teams">) => ctx.db.get("teams", id))
 
   async function getLabels(taskId: Id<"tasks">): Promise<Doc<"taskLabels">[]> {
     const assignments = preloadedAssignmentsByTaskId
@@ -276,12 +166,10 @@ export function createTaskViewDisplayReader(
       : await ctx.db
           .query("taskLabelAssignments")
           .withIndex("by_taskId_and_labelId", (q) => q.eq("taskId", taskId))
-          .take(MAX_TASK_LABELS_FOR_VIEW + 1)
+          .take(MAX_TASK_LABELS + 1)
 
-    if (assignments.length > MAX_TASK_LABELS_FOR_VIEW) {
-      throw new Error(
-        `Task has more than ${String(MAX_TASK_LABELS_FOR_VIEW)} labels`
-      )
+    if (assignments.length > MAX_TASK_LABELS) {
+      throw new Error(`Task has more than ${String(MAX_TASK_LABELS)} labels`)
     }
 
     const labels = await Promise.all(
@@ -313,143 +201,110 @@ export function createTaskViewDisplayReader(
       : null
   }
 
-  async function getAssigneeUsers(
-    assigneeIds: Doc<"tasks">["assigneeIds"]
-  ): Promise<PublicUser[]> {
-    const userIds = concreteAssigneeIds(assigneeIds)
-    if (userIds.length === 0) return []
-
-    return (
-      await Promise.all(userIds.map((userId) => getPublicUser(userId)))
-    ).filter((user): user is PublicUser => user !== null)
-  }
-
   async function getAssignees(
     assigneeIds: Doc<"tasks">["assigneeIds"]
   ): Promise<TaskViewAssignees> {
-    if (assigneeIds === "assignable")
-      return emptyTaskViewAssignees("assignable")
-
-    const userIds = concreteAssigneeIds(assigneeIds)
-    if (userIds.length === 0) return emptyTaskViewAssignees("none")
-
-    const users = await getAssigneeUsers(assigneeIds)
-
-    return {
-      mode: "assigned",
-      count: userIds.length,
-      userIds,
-      primaryUser: users[0] ?? null,
-      users,
-    }
+    const users = await Promise.all(
+      concreteAssigneeIds(assigneeIds).map(getPublicUser)
+    )
+    return toTaskViewAssignees(
+      assigneeIds,
+      users.filter((user) => user !== null)
+    )
   }
 
-  async function getBlockerCounts(taskId: Id<"tasks">) {
-    if (!blockersLoader || !statusLoader) return EMPTY_BLOCKER_COUNTS
-    return await blockersLoader.getCounts(taskId, statusLoader)
+  async function getPrimaryAssignee(assigneeIds: Doc<"tasks">["assigneeIds"]) {
+    for (const id of concreteAssigneeIds(assigneeIds)) {
+      const user = await getPublicUser(id)
+      if (user) return user
+    }
+    return null
+  }
+
+  async function getReviewDetails(
+    taskId: Id<"tasks">
+  ): Promise<TaskReviewerDetailsForTask> {
+    const { reviewers, override } = await loader.getReviewParts(taskId)
+    const [details, overriddenBy] = await Promise.all([
+      Promise.all(
+        reviewers.map(async ({ _id, reviewer, approvedAt }) => ({
+          _id,
+          reviewer,
+          approvedAt,
+          approved: approvedAt !== null,
+          name: (await getOwner(reviewer))?.name ?? null,
+        }))
+      ),
+      override ? getPublicUser(override.overriddenBy) : null,
+    ])
+    return {
+      reviewers: details,
+      override: override && {
+        _id: override._id,
+        overriddenAt: override.overriddenAt,
+        overriddenBy,
+      },
+    }
   }
 
   async function getPendingReviewerTeams(
     taskId: Id<"tasks">
   ): Promise<{ _id: Id<"teams">; name: string }[]> {
-    const parts = statusLoader
-      ? await statusLoader.getReviewParts(taskId)
-      : await getTaskReviewParts(ctx, taskId)
+    const parts = await loader.getReviewParts(taskId)
     const teamIds = pendingReviewerTeamIds(parts)
     const teams = await Promise.all(teamIds.map((id) => getTeam(id)))
     return teams
       .filter((team): team is Doc<"teams"> => team !== null)
-      .map((team) => ({ _id: team._id, name: team.name }))
+      .map(toTeamSummary)
   }
 
-  async function getSubtaskSummary(
-    task: Doc<"tasks">,
-    directSubtaskViews?: TaskWithStatusView[]
-  ): Promise<TaskViewSubtaskSummary> {
-    if (directSubtaskViews !== undefined) {
-      return toTaskViewSubtaskSummary(directSubtaskViews)
-    }
-
-    if (!statusLoader) return []
-
-    return cached(subtaskSummaryCache, task._id, async () => {
-      const subtasks = await statusLoader.getDirectSubtasks(task._id)
-      const subtaskViews = await buildSubtasksWithStatusViews(
-        statusLoader,
-        task,
-        subtasks
-      )
-      return toTaskViewSubtaskSummary(subtaskViews)
-    })
-  }
-
-  async function hydrateTaskSummary({
-    task,
-    statusView,
-  }: Pick<
-    HydratedTaskView,
-    "task" | "statusView"
-  >): Promise<TaskViewTaskSummary> {
-    const [owner, assignees, blockers, pendingReviewerTeams] =
-      await Promise.all([
-        getOwner(task.owner),
-        getAssignees(task.assigneeIds),
-        getBlockerCounts(task._id),
-        getPendingReviewerTeams(task._id),
-      ])
-
+  async function getTaskFields(task: Doc<"tasks">) {
+    const [owner, assignees, labels] = await Promise.all([
+      getOwner(task.owner),
+      getAssignees(task.assigneeIds),
+      getLabels(task._id),
+    ])
     return {
       task: {
         _id: task._id,
         name: task.name,
-        order: task.order,
         dueDate: task.dueDate,
         kind: task.kind,
-        status: task.status,
-        statusIntent: task.statusIntent,
       },
       owner,
       assignees,
-      statusView: toTaskViewStatusView(statusView),
-      blockers,
-      dependencyStatuses: deriveDependencyStatuses(
-        blockers,
-        statusView.effectiveStatus
-      ),
-      pendingReviewerTeams,
+      labels: labels.map(toTaskViewLabel),
     }
   }
 
-  async function getTaskDisplayDetails({
-    task,
-    directSubtaskViews,
-  }: Pick<HydratedTaskView, "task" | "directSubtaskViews">): Promise<
-    Pick<TaskViewTaskDetails, "labels" | "subtaskSummary">
-  > {
-    const [labels, subtaskSummary] = await Promise.all([
-      getLabels(task._id),
-      getSubtaskSummary(task, directSubtaskViews),
-    ])
-    return { labels: labels.map(toTaskViewLabel), subtaskSummary }
-  }
-
   async function hydrateTaskDetails(
-    input: HydratedTaskView
+    { task, statusView }: TaskWithStatusView,
+    directSubtaskViews: TaskWithStatusView[]
   ): Promise<TaskViewTaskDetails> {
-    const [summary, display] = await Promise.all([
-      hydrateTaskSummary(input),
-      getTaskDisplayDetails(input),
+    const [fields, openBlockers] = await Promise.all([
+      getTaskFields(task),
+      getOpenBlockers(task._id),
     ])
-    return { ...summary, ...display }
+    return {
+      ...fields,
+      statusView: {
+        effectiveStatus: statusView.effectiveStatus,
+        isManuallyEditable: statusView.isManuallyEditable,
+        statusOptions: statusView.statusOptions,
+        progress: statusView.progress,
+      },
+      openBlockers,
+      subtaskSummary: toTaskViewSubtaskSummary(directSubtaskViews),
+    }
   }
 
   return {
-    getAssigneeUsers,
-    getAssignees,
-    getLabels,
-    getOwner,
+    loader,
+    getPendingReviewerTeams,
+    getReviewDetails,
+    getOpenBlockers,
+    getTaskFields,
+    getPrimaryAssignee,
     hydrateTaskDetails,
-    hydrateTaskSummary,
-    getTaskDisplayDetails,
   }
 }

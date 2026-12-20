@@ -26,6 +26,50 @@ async function insertLinkedUser(
 }
 
 describe("project workflows", () => {
+  test("project cards read only the newest run even beyond the history window", async () => {
+    const t = convexTest(schema, modules)
+    const { leadId, projectId } = await t.run(async (ctx) => {
+      const leadId = await insertLinkedUser(ctx, "Project Lead", "discord-lead")
+      const projectId = await insertBlankProject(ctx)
+      await ctx.db.patch("projects", projectId, { leadUserId: leadId })
+      return { leadId, projectId }
+    })
+    const lead = t.withIdentity({ subject: leadId })
+    const projectWorkflowId = await lead.mutation(
+      api.projectWorkflows.mutations.install,
+      { projectId, workflowId: "certificates.ordering" }
+    )
+    const query = api.projectWorkflows.queries.listForProject
+    expect((await lead.query(query, { projectId }))[0].latestRun).toBeNull()
+    await t.run(async (ctx) => {
+      for (let queuedAt = 0; queuedAt < 25; queuedAt++) {
+        await ctx.db.insert("workflowRuns", {
+          projectId,
+          projectWorkflowId,
+          workflowId: "certificates.ordering",
+          trigger: { type: "daily" },
+          status: "completed",
+          queuedAt,
+          startedAt: queuedAt,
+          completedAt: queuedAt,
+          summary: String(queuedAt),
+          error: null,
+        })
+      }
+    })
+    const { cards, reads } = await lead.run(async (ctx) => {
+      const cards = await ctx.runQuery(query, { projectId })
+      const metrics = await ctx.meta.getTransactionMetrics()
+      return { cards, reads: metrics.documentsRead.used }
+    })
+    expect(cards[0].latestRun).toEqual({
+      status: "completed",
+      summary: "24",
+      error: null,
+    })
+    expect(reads).toBeLessThan(10)
+  })
+
   test("removing a workflow deletes its installation and runs", async () => {
     const t = convexTest(schema, modules)
     const { projectId, leadId } = await t.run(async (ctx) => {

@@ -1,11 +1,11 @@
-import { mutation, query, internalQuery } from "../_generated/server"
+import { mutation } from "../_generated/server"
 import { getPrincipalOrNull } from "@/convex/permissions/principal"
 import type { Id, Doc } from "../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
 import { v } from "convex/values"
 import { subscribableObjectRef } from "@/convex/subscriptions/validators"
-import { requireScopedObjectForRead } from "@/convex/access/scopedObject"
-import { requireTaskReadAccess } from "@/convex/tasks/access"
+import { canReadTarget } from "@/convex/access/target"
+import { throwForbidden } from "@/convex/errors"
 
 async function getSubscriptionRecordId(
   ctx: QueryCtx | MutationCtx,
@@ -25,44 +25,13 @@ async function getSubscriptionRecordId(
   return sub?._id ?? null
 }
 
-async function requireSubscribableReadAccess(
-  ctx: QueryCtx | MutationCtx,
+export async function isWatchingObject(
+  ctx: QueryCtx,
+  userId: Id<"users">,
   object: Doc<"subscriptions">["object"]
 ) {
-  if (object.type === "competitions" || object.type === "projects") {
-    await requireScopedObjectForRead(ctx, object)
-    return
-  }
-  await requireTaskReadAccess(ctx, object.id)
+  return (await getSubscriptionRecordId(ctx, userId, object)) !== null
 }
-
-export const getSubscriptionRecord = internalQuery({
-  args: {
-    userId: v.id("users"),
-    object: subscribableObjectRef,
-  },
-  handler: async (ctx, args) => {
-    return await getSubscriptionRecordId(ctx, args.userId, args.object)
-  },
-})
-
-export const getSubscription = query({
-  args: {
-    object: subscribableObjectRef,
-  },
-  handler: async (ctx, args): Promise<boolean> => {
-    const principal = await getPrincipalOrNull(ctx)
-    if (principal === null) {
-      return false
-    }
-    await requireSubscribableReadAccess(ctx, args.object)
-    const userId = principal.userId
-
-    const subId = await getSubscriptionRecordId(ctx, userId, args.object)
-
-    return subId !== null
-  },
-})
 
 export const setSubscription = mutation({
   args: {
@@ -74,7 +43,7 @@ export const setSubscription = mutation({
     if (principal === null) {
       return
     }
-    await requireSubscribableReadAccess(ctx, args.object)
+    if (!(await canReadTarget(ctx, principal, args.object))) throwForbidden()
     const userId = principal.userId
 
     const subId = await getSubscriptionRecordId(ctx, userId, args.object)

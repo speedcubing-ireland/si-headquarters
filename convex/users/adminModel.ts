@@ -25,6 +25,6 @@ export function toAdminUserSummary(
     discordAvatarHash: user.discordAvatarHash,
     discordLinkedAt: user.discordLinkedAt,
     teams,
-    effectivePermissions: permissionsFor({ userId: user._id, teamNames }),
+    effectivePermissions: permissionsFor({ teamNames }),
   }
 }

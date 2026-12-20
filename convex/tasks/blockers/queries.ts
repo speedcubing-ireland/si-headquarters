@@ -1,40 +1,28 @@
 import { query } from "@/convex/_generated/server"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
-import { listRootTaskIds } from "@/convex/tasks/blockers/root"
-import { getTaskRootRef } from "@/convex/tasks/hierarchy"
-import {
-  requireTaskManageAccess,
-  requireTaskReadAccess,
-} from "@/convex/tasks/access"
-import { TaskBlockersLoader } from "@/convex/tasks/blockers/loader"
+import { tasksByRoot } from "@/convex/tasks/readIndex"
+import { requireTaskManageAccess } from "@/convex/tasks/access"
+import { listBlockerEdges } from "@/convex/tasks/blockers/loader"
 import {
   potentialBlockerTask,
-  taskBlockersForTask,
-  type taskBlockerView,
+  type TaskBlockerView,
 } from "@/convex/tasks/blockers/validators"
-import {
-  buildTaskStatusView,
-  TaskStatusLoader,
-} from "@/convex/tasks/status/resolver"
+import { buildTaskStatusView } from "@/convex/tasks/status/resolver"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
-import { createTaskViewDisplayReader } from "@/convex/tasks/view"
-import { v, type Infer } from "convex/values"
-
-type TaskBlockerView = Infer<typeof taskBlockerView>
-type TaskViewDisplayReader = ReturnType<typeof createTaskViewDisplayReader>
+import type { TaskReader } from "@/convex/tasks/view"
+import { v } from "convex/values"
 
 async function hydrateBlockerView(
-  displayReader: TaskViewDisplayReader,
+  reader: TaskReader,
   edge: Doc<"taskBlockers">,
-  taskId: Id<"tasks">,
-  statusLoader: TaskStatusLoader
+  taskId: Id<"tasks">
 ): Promise<TaskBlockerView | null> {
-  const task = await statusLoader.getTask(taskId)
+  const task = await reader.loader.getTask(taskId)
   if (!task) return null
 
-  const [assignees, statusView] = await Promise.all([
-    displayReader.getAssignees(task.assigneeIds),
-    buildTaskStatusView(statusLoader, task),
+  const [assignee, statusView] = await Promise.all([
+    reader.getPrimaryAssignee(task.assigneeIds),
+    buildTaskStatusView(reader.loader, task),
   ])
 
   return {
@@ -42,66 +30,39 @@ async function hydrateBlockerView(
     task: {
       _id: task._id,
       name: task.name,
-      kind: task.kind,
-      status: task.status,
-      statusIntent: task.statusIntent,
       effectiveStatus: statusView.effectiveStatus,
-      assignees,
+      assignee,
     },
   }
 }
 
-export const getForTask = query({
-  args: {
-    id: v.id("tasks"),
-  },
-  returns: taskBlockersForTask,
-  handler: async (ctx, args) => {
-    await requireTaskReadAccess(ctx, args.id)
+export async function loadTaskBlockers(
+  reader: TaskReader,
+  { incoming, outgoing }: Awaited<ReturnType<typeof listBlockerEdges>>
+) {
+  const [blockingMe, blockedByMe] = await Promise.all([
+    Promise.all(
+      incoming.map((edge) =>
+        hydrateBlockerView(reader, edge, edge.blockingTaskId)
+      )
+    ),
+    Promise.all(
+      outgoing.map((edge) =>
+        hydrateBlockerView(reader, edge, edge.blockedTaskId)
+      )
+    ),
+  ])
 
-    const blockersLoader = new TaskBlockersLoader(ctx)
-    const statusLoader = new TaskStatusLoader(ctx)
-    const displayReader = createTaskViewDisplayReader(ctx)
-
-    const [blockingMeEdges, blockedByMeEdges] = await Promise.all([
-      blockersLoader.getBlockersOf(args.id),
-      blockersLoader.getBlockedBy(args.id),
-    ])
-
-    const [blockingMe, blockedByMe] = await Promise.all([
-      Promise.all(
-        blockingMeEdges.map((edge) =>
-          hydrateBlockerView(
-            displayReader,
-            edge,
-            edge.blockingTaskId,
-            statusLoader
-          )
-        )
-      ),
-      Promise.all(
-        blockedByMeEdges.map((edge) =>
-          hydrateBlockerView(
-            displayReader,
-            edge,
-            edge.blockedTaskId,
-            statusLoader
-          )
-        )
-      ),
-    ])
-
-    return {
-      blockingMe: blockingMe.filter(
-        (view): view is TaskBlockerView =>
-          view !== null && !isTerminalComplete(view.task.effectiveStatus)
-      ),
-      blockedByMe: blockedByMe.filter(
-        (view): view is TaskBlockerView => view !== null
-      ),
-    }
-  },
-})
+  return {
+    blockingMe: blockingMe.filter(
+      (view): view is TaskBlockerView =>
+        view !== null && !isTerminalComplete(view.task.effectiveStatus)
+    ),
+    blockedByMe: blockedByMe.filter(
+      (view): view is TaskBlockerView => view !== null
+    ),
+  }
+}
 
 export const listPotentialBlockers = query({
   args: {
@@ -111,29 +72,20 @@ export const listPotentialBlockers = query({
   handler: async (ctx, args) => {
     const { task } = await requireTaskManageAccess(ctx, args.taskId)
 
-    const blockersLoader = new TaskBlockersLoader(ctx)
-    const [rootTaskIds, blockingMeEdges, blockedByMeEdges] = await Promise.all([
-      listRootTaskIds(ctx, getTaskRootRef(task)),
-      blockersLoader.getBlockersOf(args.taskId),
-      blockersLoader.getBlockedBy(args.taskId),
+    const [tasks, { incoming, outgoing }] = await Promise.all([
+      tasksByRoot(ctx, task.root).collect(),
+      listBlockerEdges(ctx, task._id),
     ])
-
     const excludedIds = new Set<Id<"tasks">>([args.taskId])
-    for (const edge of blockingMeEdges) {
+    for (const edge of incoming) {
       excludedIds.add(edge.blockingTaskId)
     }
-    for (const edge of blockedByMeEdges) {
+    for (const edge of outgoing) {
       excludedIds.add(edge.blockedTaskId)
     }
 
-    const candidates = rootTaskIds.filter((id) => !excludedIds.has(id))
-
-    const tasks = await Promise.all(
-      candidates.map((id) => ctx.db.get("tasks", id))
-    )
-
     return tasks
-      .filter((candidate): candidate is Doc<"tasks"> => candidate !== null)
+      .filter((candidate) => !excludedIds.has(candidate._id))
       .filter((candidate) => !isTerminalComplete(candidate.status))
       .map((candidate) => ({
         _id: candidate._id,

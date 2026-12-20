@@ -11,8 +11,8 @@ import {
 import type { ObjectAvatar } from "@/components/object-avatar"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
-import type { SubtaskViewOwner } from "@/convex/tasks/queries"
-import type { TaskViewAssignees } from "@/convex/tasks/view"
+import type { SubtaskViewOwner } from "@/convex/tasks/subtaskView"
+import type { TaskViewAssignees } from "@/convex/tasks/assignees"
 import type { PublicUser } from "@/convex/users/validators"
 import { useMemo, useState, type ComponentProps } from "react"
 

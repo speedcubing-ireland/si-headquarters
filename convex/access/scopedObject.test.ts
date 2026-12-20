@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import reactionsComponent from "@convex/reactions/test"
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
 import { api } from "@/convex/_generated/api"
@@ -25,13 +26,45 @@ describe("scoped object access", () => {
       client.query(api.updates.queries.getCurrent, {
         object: { type: "competitions", id: competitionId },
       })
-    ).resolves.toEqual({ update: null, author: null })
+    ).resolves.toEqual({ update: null, author: null, reactionCounts: [] })
 
     await expect(
       client.query(api.updates.queries.getCurrent, {
         object: { type: "projects", id: projectId },
       })
-    ).resolves.toEqual({ update: null, author: null })
+    ).resolves.toEqual({ update: null, author: null, reactionCounts: [] })
+  })
+
+  test("current update includes the viewer's selected reactions", async () => {
+    const t = convexTest(schema, modules)
+    reactionsComponent.register(t)
+    const { client, userId } = await withVolunteerTestClient(t)
+    const { client: other } = await withVolunteerTestClient(t)
+    const { object, updateId } = await t.run(async (ctx) => {
+      const object = {
+        type: "competitions",
+        id: await insertBlankCompetition(ctx),
+      } as const
+      const updateId = await ctx.db.insert("objectUpdates", {
+        object,
+        authorId: userId,
+        body: "Update",
+        editedAt: Date.now(),
+      })
+      return { object, updateId }
+    })
+    await client.mutation(api.updates.mutations.toggleReaction, {
+      updateId,
+      emoji: "👍",
+    })
+    for (const viewer of [client, other]) {
+      const current = await viewer.query(api.updates.queries.getCurrent, {
+        object,
+      })
+      expect(current.reactionCounts).toEqual([
+        { emoji: "👍", count: 1, selected: viewer === client },
+      ])
+    }
   })
 
   test("unauthenticated users cannot read scoped objects", async () => {

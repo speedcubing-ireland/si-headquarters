@@ -1,39 +1,27 @@
+import type { ProjectPageData } from "@/features/shared/page-data"
 import * as UserSelector from "@/components/data-selectors/user-selector"
 import * as UserTeamSelector from "@/components/data-selectors/user-team-selector"
 import { api } from "@/convex/_generated/api"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
-import { useMutation, useQuery } from "convex/react"
-import type { FunctionReturnType } from "convex/server"
+import type { Doc } from "@/convex/_generated/dataModel"
+import { useMutation } from "convex/react"
 import { UserIcon, UsersRoundIcon } from "lucide-react"
 import { PageCard, PageCardContent, PageCardRow } from "@/components/page-card"
 
-type ProjectPeople = FunctionReturnType<typeof api.projects.queries.getPeople>
 type ProjectMemberRef = Doc<"projectMembers">["member"]
 
 function toProjectMemberRef(
-  member: ProjectPeople["members"][number]
+  member: ProjectPageData["members"][number]
 ): ProjectMemberRef {
   return member.type === "users"
     ? { type: "users", id: member._id }
     : { type: "teams", id: member._id }
 }
 
-export function ProjectPeopleCard({
-  canUpdate,
-  projectId,
-}: {
-  canUpdate: boolean
-  projectId: Id<"projects">
-}) {
-  const people = useQuery(api.projects.queries.getPeople, { id: projectId })
+export function ProjectPeopleCard({ project }: { project: ProjectPageData }) {
   const setLead = useMutation(api.projects.mutations.setLead)
   const setMembers = useMutation(api.projects.mutations.setMembers)
 
-  if (people === undefined) {
-    return null
-  }
-
-  const { project, lead, members } = people
+  const { _id: projectId, canUpdate, lead, members } = project
 
   return (
     <PageCard title="People" icon={<UserIcon className="size-4" />}>

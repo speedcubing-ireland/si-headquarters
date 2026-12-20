@@ -3,7 +3,6 @@ import {
   GLOBAL_TASK_LIST_CONFIG,
   getPresetSnapshot,
   mergeViewFilters,
-  mergeScopeFilters,
   stripScopeFromFilters,
   taskListPageTitle,
   teamTaskListConfig,
@@ -63,26 +62,6 @@ describe("getPresetSnapshot", () => {
   it("unassigned filters assignee unassigned with active statuses", () => {
     const { filters } = getPresetSnapshot("unassigned", userId)
     expect(filters.assignee).toEqual([{ values: ["unassigned"], isNot: false }])
-  })
-})
-
-describe("mergeScopeFilters", () => {
-  it("forces team owner on team scope", () => {
-    const merged = mergeScopeFilters(
-      { type: "team", teamId },
-      emptyTasksFilters
-    )
-    expect(merged.owner).toEqual([
-      { values: [`teams:${teamId}`], isNot: false },
-    ])
-  })
-
-  it("leaves filters unchanged for global scope", () => {
-    const filters = {
-      ...emptyTasksFilters,
-      status: [{ values: ["to-do"], isNot: false }],
-    }
-    expect(mergeScopeFilters({ type: "global" }, filters)).toEqual(filters)
   })
 })
 

@@ -8,12 +8,13 @@ import {
   type FlowStepState,
   type TaskStatus,
   type TaskStatusCommand,
-  type TaskStatusPatch,
+  type TaskStatusFields,
 } from "@/convex/tasks/status/resolver"
 import {
   assertStandardStatusCommand,
   autoStatusIntent,
   getCurrentFlowStepIndexFromTasks,
+  getFlowChildState,
   getProgress,
   isBacklogIntent,
   isTerminalComplete,
@@ -33,8 +34,9 @@ const MAX_RECOMPUTE_PASSES_PER_TASK = 8
 
 export interface TaskStatusChange {
   taskId: Id<"tasks">
-  before: Pick<Doc<"tasks">, "status" | "statusIntent" | "kind">
-  after: Pick<Doc<"tasks">, "status" | "statusIntent" | "kind">
+  before: TaskStatusFields
+  after: TaskStatusFields
+  assignable: boolean
 }
 
 export interface TaskStatusMutationResult {
@@ -57,11 +59,6 @@ export async function reopenTaskStatus(ctx: MutationCtx, taskId: Id<"tasks">) {
   )
 }
 
-/**
- * Activates the backlog tasks of one or more phases in a single plan. Takes a
- * list because a competition can move forward by more than one phase at once,
- * and the phases it passed through must not leave their tasks in backlog.
- */
 export async function activatePhaseBacklogTasks(
   ctx: MutationCtx,
   phaseIds: readonly Id<"phases">[]
@@ -91,18 +88,6 @@ export async function setTaskKindAndRecompute(
   })
 }
 
-export async function setTaskOrderAndRecompute(
-  ctx: MutationCtx,
-  taskId: Id<"tasks">,
-  order: string
-) {
-  return await planTaskStatusMutation(ctx, async (planner) => {
-    const task = await planner.getRequiredTask(taskId)
-    planner.patchTask(task, { order })
-    planner.enqueue(taskId)
-  })
-}
-
 export async function recomputeRelatedTaskStatuses(
   ctx: MutationCtx,
   startTaskIds: Id<"tasks">[] | Id<"tasks">
@@ -127,8 +112,7 @@ async function planTaskStatusMutation(
 }
 
 class TaskStatusMutationPlanner {
-  private readonly patches = new Map<Id<"tasks">, TaskStatusPatch>()
-  private readonly originalTasks = new Map<Id<"tasks">, Doc<"tasks">>()
+  private readonly changes = new Map<Id<"tasks">, TaskStatusChange>()
   private readonly queue: Id<"tasks">[] = []
   private readonly pending = new Set<Id<"tasks">>()
   private readonly passes = new Map<Id<"tasks">, number>()
@@ -137,8 +121,9 @@ class TaskStatusMutationPlanner {
 
   constructor(ctx: MutationCtx) {
     this.ctx = ctx
-    this.loader = new TaskStatusLoader(ctx, (taskId) =>
-      this.patches.get(taskId)
+    this.loader = new TaskStatusLoader(
+      ctx,
+      (taskId) => this.changes.get(taskId)?.after
     )
   }
 
@@ -193,9 +178,7 @@ class TaskStatusMutationPlanner {
       return
     }
 
-    const subtasks = await this.loader.getDirectSubtasks(task._id)
-    const review = await this.loader.getReviewState(task._id)
-    const progress = getProgress(subtasks.map((subtask) => subtask.status))
+    const { review, progress } = await this.loader.getStatusInputs(task._id)
     const nextStatus = resolveStandardEffectiveStatus({
       intent: task.statusIntent,
       progress,
@@ -231,28 +214,11 @@ class TaskStatusMutationPlanner {
   async commit(): Promise<TaskStatusMutationResult> {
     await this.drainQueue()
 
-    const changedTasks: TaskStatusChange[] = []
-    for (const [taskId, patch] of this.patches) {
-      if (Object.keys(patch).length === 0) continue
-      const original = this.originalTasks.get(taskId)
-      if (original !== undefined) {
-        changedTasks.push({
-          taskId,
-          before: {
-            status: original.status,
-            statusIntent: original.statusIntent,
-            kind: original.kind,
-          },
-          after: {
-            status: patch.status ?? original.status,
-            statusIntent: patch.statusIntent ?? original.statusIntent,
-            kind: patch.kind ?? original.kind,
-          },
-        })
-      }
-      await this.ctx.db.patch("tasks", taskId, patch)
-    }
-
+    const changedTasks = [...this.changes.values()].filter(
+      ({ before, after }) => !sameTaskStatus(before, after)
+    )
+    for (const { taskId, after } of changedTasks)
+      await this.ctx.db.patch("tasks", taskId, after)
     return { changedTasks }
   }
 
@@ -263,59 +229,21 @@ class TaskStatusMutationPlanner {
     this.queue.push(taskId)
   }
 
-  patchTask(task: Doc<"tasks">, patch: TaskStatusPatch) {
-    const existingPatch = this.patches.get(task._id) ?? {}
-    const effectiveTask = { ...task, ...existingPatch }
-    const nextPatch = { ...existingPatch }
-    let changed = false
+  patchTask(task: Doc<"tasks">, patch: Partial<TaskStatusFields>) {
+    const { _id: taskId, kind, status, statusIntent } = task
+    const change = this.changes.get(taskId)
+    const before = change?.before ?? { kind, status, statusIntent }
+    const current = change?.after ?? before
+    const after = { ...current, ...patch }
+    if (sameTaskStatus(current, after)) return
 
-    changed =
-      applyPatchValue({
-        effectiveValue: effectiveTask.kind,
-        persistedValue: task.kind,
-        nextValue: patch.kind,
-        clearValue: () => delete nextPatch.kind,
-        setValue: (value) => (nextPatch.kind = value),
-      }) || changed
-    changed =
-      applyPatchValue({
-        effectiveValue: effectiveTask.order,
-        persistedValue: task.order,
-        nextValue: patch.order,
-        clearValue: () => delete nextPatch.order,
-        setValue: (value) => (nextPatch.order = value),
-      }) || changed
-    changed =
-      applyPatchValue({
-        effectiveValue: effectiveTask.status,
-        persistedValue: task.status,
-        nextValue: patch.status,
-        clearValue: () => delete nextPatch.status,
-        setValue: (value) => (nextPatch.status = value),
-      }) || changed
-    changed =
-      applyPatchValue({
-        effectiveValue: effectiveTask.statusIntent,
-        persistedValue: task.statusIntent,
-        nextValue: patch.statusIntent,
-        clearValue: () => delete nextPatch.statusIntent,
-        setValue: (value) => (nextPatch.statusIntent = value),
-        equals: statusIntentEquals,
-      }) || changed
-
-    if (!changed) return false
-
-    if (!this.originalTasks.has(task._id)) {
-      this.originalTasks.set(task._id, task)
-    }
-
-    if (isEmptyPatch(nextPatch)) {
-      this.patches.delete(task._id)
-    } else {
-      this.patches.set(task._id, nextPatch)
-    }
-    this.enqueue(task._id)
-    return true
+    this.changes.set(taskId, {
+      taskId,
+      before,
+      after,
+      assignable: task.assigneeIds === "assignable",
+    })
+    this.enqueue(taskId)
   }
 
   private patchStatus(
@@ -402,9 +330,7 @@ class TaskStatusMutationPlanner {
     task: Doc<"tasks">,
     requestedStatus: TaskStatus
   ) {
-    const subtasks = await this.loader.getDirectSubtasks(task._id)
-    const review = await this.loader.getReviewState(task._id)
-    const progress = getProgress(subtasks.map((subtask) => subtask.status))
+    const { review, progress } = await this.loader.getStatusInputs(task._id)
 
     assertStandardStatusCommand(requestedStatus, review, progress)
 
@@ -430,36 +356,19 @@ class TaskStatusMutationPlanner {
     task: Doc<"tasks">,
     requestedStatus: TaskStatusCommand
   ) {
-    if (requestedStatus === "auto") {
-      await this.setFlowStatusToAuto(task)
-      return
-    }
-
-    await this.setFlowStatusManually(task, requestedStatus)
-  }
-
-  private async setFlowStatusToAuto(task: Doc<"tasks">) {
-    const subtasks = await this.loader.getDirectSubtasks(task._id)
-    if (subtasks.length === 0) {
-      this.convertEmptyFlowToStandard(task)
-      return
-    }
-
-    this.patchStatus(
-      task,
-      autoStatusIntent(),
-      task.status === "backlog" ? "to-do" : task.status
-    )
-  }
-
-  private async setFlowStatusManually(
-    task: Doc<"tasks">,
-    requestedStatus: TaskStatus
-  ) {
     const subtasks = await this.loader.getDirectSubtasks(task._id)
     if (subtasks.length === 0) {
       const standardTask = this.convertEmptyFlowToStandard(task)
-      await this.setStandardTaskStatus(standardTask, requestedStatus)
+      if (requestedStatus !== "auto")
+        await this.setStandardTaskStatus(standardTask, requestedStatus)
+      return
+    }
+    if (requestedStatus === "auto") {
+      this.patchStatus(
+        task,
+        autoStatusIntent(),
+        task.status === "backlog" ? "to-do" : task.status
+      )
       return
     }
 
@@ -482,9 +391,7 @@ class TaskStatusMutationPlanner {
   }
 
   private async normalizeStandardTask(task: Doc<"tasks">) {
-    const subtasks = await this.loader.getDirectSubtasks(task._id)
-    const review = await this.loader.getReviewState(task._id)
-    const progress = getProgress(subtasks.map((subtask) => subtask.status))
+    const { review, progress } = await this.loader.getStatusInputs(task._id)
     const intent = standardIntentFor(task)
     const effectiveStatus = resolveStandardEffectiveStatus({
       intent,
@@ -504,7 +411,7 @@ class TaskStatusMutationPlanner {
 
     const intent = task.statusIntent
     if (intent.type === "manual" && intent.status === "cancelled") {
-      this.patchCancelledFlow(task)
+      this.patchTask(task, { status: "cancelled" })
       return
     }
 
@@ -540,10 +447,6 @@ class TaskStatusMutationPlanner {
 
     this.patchTask(task, { kind: "standard", statusIntent })
     return standardTask
-  }
-
-  private patchCancelledFlow(task: Doc<"tasks">) {
-    this.patchTask(task, { status: "cancelled" })
   }
 
   private async completeFlow(task: Doc<"tasks">, subtasks: Doc<"tasks">[]) {
@@ -680,7 +583,11 @@ class TaskStatusMutationPlanner {
     const currentStepIndex = getCurrentFlowStepIndexFromTasks(siblings)
     return {
       parent,
-      state: getFlowSiblingState(task, siblingIndex, currentStepIndex),
+      state: getFlowChildState({
+        status: task.status,
+        index: siblingIndex,
+        currentIndex: currentStepIndex,
+      }),
     }
   }
 }
@@ -701,43 +608,10 @@ function standardIntentFor(task: Doc<"tasks">): TaskStatusIntent {
     : task.statusIntent
 }
 
-function getFlowSiblingState(
-  task: Doc<"tasks">,
-  siblingIndex: number,
-  currentStepIndex: number | null
-): FlowStepState {
-  if (currentStepIndex === null || siblingIndex < currentStepIndex) {
-    return "complete"
-  }
-  if (siblingIndex > currentStepIndex) return "future"
-  return isTerminalComplete(task.status) ? "complete" : "current"
-}
-
-function isEmptyPatch(patch: TaskStatusPatch) {
-  return Object.keys(patch).length === 0
-}
-
-function applyPatchValue<T>({
-  effectiveValue,
-  persistedValue,
-  nextValue,
-  clearValue,
-  setValue,
-  equals = Object.is,
-}: {
-  effectiveValue: T
-  persistedValue: T
-  nextValue: T | undefined
-  clearValue: () => void
-  setValue: (value: T) => void
-  equals?: (left: T, right: T) => boolean
-}) {
-  if (nextValue === undefined || equals(effectiveValue, nextValue)) return false
-
-  if (equals(persistedValue, nextValue)) {
-    clearValue()
-  } else {
-    setValue(nextValue)
-  }
-  return true
+function sameTaskStatus(left: TaskStatusFields, right: TaskStatusFields) {
+  return (
+    left.kind === right.kind &&
+    left.status === right.status &&
+    statusIntentEquals(left.statusIntent, right.statusIntent)
+  )
 }

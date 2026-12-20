@@ -1,8 +1,8 @@
 import { useQuery } from "convex/react"
-import { useMemo, type ReactNode } from "react"
+import type { ReactNode } from "react"
 import { api } from "@/convex/_generated/api"
 import {
-  AbilityContext,
+  SessionContext,
   useCan,
   type Action,
   type Subject,
@@ -11,18 +11,8 @@ import {
 export type { Action, Subject }
 
 export function AbilityProvider({ children }: { children: ReactNode }) {
-  const currentPermissions = useQuery(
-    api.permissions.queries.currentPermissions
-  )
-  const value = useMemo(
-    () => ({
-      isLoading: currentPermissions === undefined,
-      permissions: currentPermissions?.permissions ?? [],
-    }),
-    [currentPermissions]
-  )
-
-  return <AbilityContext value={value}>{children}</AbilityContext>
+  const session = useQuery(api.users.queries.currentSession)
+  return <SessionContext value={session}>{children}</SessionContext>
 }
 
 export function Can({
@@ -34,9 +24,5 @@ export function Can({
   a: Subject
   children: ReactNode
 }) {
-  const { allowed, isLoading } = useCan(I, a)
-  if (isLoading) {
-    return null
-  }
-  return allowed ? children : null
+  return useCan(I, a).allowed ? children : null
 }

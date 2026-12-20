@@ -1,5 +1,5 @@
 import { mutation } from "@/convex/_generated/server"
-import { getTaskBlockerEdge } from "@/convex/tasks/blockers/loader"
+import { insertBlocker } from "@/convex/tasks/blockers/loader"
 import { scheduleTaskUnblockedIfReady } from "@/convex/notifications/events"
 import { requireTaskManageAccess } from "@/convex/tasks/access"
 import { taskRootsMatch } from "@/convex/tasks/hierarchy"
@@ -11,10 +11,6 @@ export const addBlocker = mutation({
     blockingTaskId: v.id("tasks"),
   },
   handler: async (ctx, args) => {
-    if (args.blockedTaskId === args.blockingTaskId) {
-      throw new Error("A task cannot block itself")
-    }
-
     const [blockedAccess, blockingAccess] = await Promise.all([
       requireTaskManageAccess(ctx, args.blockedTaskId),
       requireTaskManageAccess(ctx, args.blockingTaskId),
@@ -26,17 +22,11 @@ export const addBlocker = mutation({
       throw new Error("Blockers must belong to the same competition or project")
     }
 
-    const existing = await getTaskBlockerEdge(
+    return await insertBlocker(
       ctx,
-      args.blockedTaskId,
-      args.blockingTaskId
+      { taskId: blockedTask._id, phaseId: blockedTask.rootPhase.id },
+      { taskId: blockingTask._id, phaseId: blockingTask.rootPhase.id }
     )
-    if (existing) return existing._id
-
-    return await ctx.db.insert("taskBlockers", {
-      blockedTaskId: args.blockedTaskId,
-      blockingTaskId: args.blockingTaskId,
-    })
   },
 })
 

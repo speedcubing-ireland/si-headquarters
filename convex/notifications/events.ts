@@ -1,12 +1,11 @@
+import {
+  incomingBlockers,
+  outgoingBlockers,
+} from "@/convex/tasks/blockers/loader"
 import { internal } from "@/convex/_generated/api"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
+import type { Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import type { NotificationEvent } from "@/convex/notifications/validators"
-import {
-  normalizeTaskAssigneeIds,
-  sameUserIdList,
-  userAssigneeIdsFromField,
-} from "@/convex/tasks/assignees"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import type { TaskStatusMutationResult } from "@/convex/tasks/status/recompute"
 
@@ -29,12 +28,9 @@ async function taskHasOpenBlockers(
   ctx: MutationCtx,
   blockedTaskId: Id<"tasks">
 ) {
-  const blockers = await ctx.db
-    .query("taskBlockers")
-    .withIndex("by_blockedTaskId_and_blockingTaskId", (q) =>
-      q.eq("blockedTaskId", blockedTaskId)
-    )
-    .take(MAX_BLOCKER_EDGES_TO_CHECK)
+  const blockers = await incomingBlockers(ctx, blockedTaskId).take(
+    MAX_BLOCKER_EDGES_TO_CHECK
+  )
   const blockingTasks = await Promise.all(
     blockers.map((blocker) => ctx.db.get("tasks", blocker.blockingTaskId))
   )
@@ -48,27 +44,12 @@ async function scheduleTasksUnblockedByCompletedTask(
   blockingTaskId: Id<"tasks">,
   actorId: Id<"users"> | null
 ) {
-  const blockedEdges = await ctx.db
-    .query("taskBlockers")
-    .withIndex("by_blockingTaskId_and_blockedTaskId", (q) =>
-      q.eq("blockingTaskId", blockingTaskId)
-    )
-    .take(MAX_BLOCKER_EDGES_TO_CHECK)
+  const blockedEdges = await outgoingBlockers(ctx, blockingTaskId).take(
+    MAX_BLOCKER_EDGES_TO_CHECK
+  )
 
-  for (const edge of blockedEdges) {
-    const blockedTask = await ctx.db.get("tasks", edge.blockedTaskId)
-    if (blockedTask === null || isTerminalComplete(blockedTask.status)) {
-      continue
-    }
-    if (await taskHasOpenBlockers(ctx, blockedTask._id)) {
-      continue
-    }
-    await scheduleNotificationEvent(ctx, {
-      kind: "taskUnblocked",
-      taskId: blockedTask._id,
-      actorId,
-    })
-  }
+  for (const edge of blockedEdges)
+    await scheduleTaskUnblockedIfReady(ctx, edge.blockedTaskId, actorId)
 }
 
 export async function scheduleTaskUnblockedIfReady(
@@ -88,46 +69,6 @@ export async function scheduleTaskUnblockedIfReady(
     taskId: blockedTask._id,
     actorId,
   })
-}
-
-export async function assignTaskAndNotify(
-  ctx: MutationCtx,
-  input: {
-    taskId: Id<"tasks">
-    assigneeIds: Doc<"tasks">["assigneeIds"]
-    actorId: Id<"users"> | null
-  }
-) {
-  const task = await ctx.db.get("tasks", input.taskId)
-  if (task === null) throw new Error("Task not found")
-
-  const normalizedAssigneeIds = normalizeTaskAssigneeIds(input.assigneeIds)
-  const previousAssigneeIds = userAssigneeIdsFromField(task.assigneeIds)
-  const nextAssigneeIds = userAssigneeIdsFromField(normalizedAssigneeIds)
-  const assigneesChanged =
-    previousAssigneeIds !== null || nextAssigneeIds !== null
-      ? !sameUserIdList(previousAssigneeIds, nextAssigneeIds)
-      : task.assigneeIds !== normalizedAssigneeIds
-
-  if (!assigneesChanged) return task
-
-  await ctx.db.patch("tasks", task._id, {
-    assigneeIds: normalizedAssigneeIds,
-  })
-
-  if (sameUserIdList(previousAssigneeIds, nextAssigneeIds)) {
-    return task
-  }
-
-  await scheduleNotificationEvent(ctx, {
-    kind: "taskAssigned",
-    taskId: task._id,
-    actorId: input.actorId,
-    previousAssigneeIds,
-    nextAssigneeIds,
-  })
-
-  return task
 }
 
 export async function scheduleTaskStatusNotifications(
@@ -164,11 +105,10 @@ export async function scheduleTaskStatusNotifications(
       })
     }
 
-    const task = await ctx.db.get("tasks", change.taskId)
     if (
-      task?.assigneeIds === "assignable" &&
       change.before.status === "backlog" &&
-      change.after.status !== "backlog"
+      change.after.status !== "backlog" &&
+      change.assignable
     ) {
       await scheduleNotificationEvent(ctx, {
         kind: "assignableTaskReady",

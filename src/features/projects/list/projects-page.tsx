@@ -1,11 +1,9 @@
 import { Page, PAGE_CONTENT_PADDING_SCROLL } from "@/components/layout/page"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useAccessibleTeam } from "@/features/teams/use-accessible-team"
 import { Can } from "@/features/auth"
 import { CreateProjectDialog } from "@/features/projects/create/create-project-dialog"
-import {
-  ProjectCard,
-  type ProjectCardSummary,
-} from "@/features/projects/components/project-card"
+import { ProjectCard } from "@/features/projects/components/project-card"
 import {
   isProjectStatusTab,
   PROJECT_STATUS_LABELS,
@@ -14,35 +12,25 @@ import {
 import { api } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { ProjectStatus } from "@/convex/projects/statuses"
-import { useQuery } from "convex/react"
+import { useQuery } from "convex-helpers/react/cache"
 import { useMemo, useState } from "react"
 
 type ProjectScope = Doc<"projects">["scope"]
 type ProjectStatusTab = ProjectStatus | "all"
 
 function ProjectCardsPage({
-  canCreate,
   emptyNoun,
   loadingMessage,
   scope,
   title,
 }: {
-  canCreate: boolean
   emptyNoun: string
   loadingMessage: string
   scope: ProjectScope
   title: string
 }) {
   const [statusTab, setStatusTab] = useState<ProjectStatusTab>("all")
-  const globalProjects = useQuery(
-    api.projects.queries.listGlobalCards,
-    scope.type === "global" ? {} : "skip"
-  )
-  const teamProjects = useQuery(
-    api.projects.queries.listForTeamCards,
-    scope.type === "teams" ? { teamId: scope.id } : "skip"
-  )
-  const projects = scope.type === "global" ? globalProjects : teamProjects
+  const projects = useQuery(api.projects.queries.listCards, { scope })
 
   const statusCounts = useMemo(() => {
     if (projects === undefined) return undefined
@@ -67,9 +55,7 @@ function ProjectCardsPage({
   const filteredProjects = useMemo(() => {
     if (projects === undefined) return undefined
     if (statusTab === "all") return projects
-    return projects.filter(
-      (project: ProjectCardSummary) => project.status === statusTab
-    )
+    return projects.filter((project) => project.status === statusTab)
   }, [projects, statusTab])
 
   return (
@@ -77,15 +63,13 @@ function ProjectCardsPage({
       <Page.Header>
         <Page.Title>{title}</Page.Title>
         <Page.Actions>
-          {canCreate ? (
-            scope.type === "global" ? (
-              <Can I="create" a="Project">
-                <CreateProjectDialog scope={scope} />
-              </Can>
-            ) : (
+          {scope.type === "global" ? (
+            <Can I="create" a="Project">
               <CreateProjectDialog scope={scope} />
-            )
-          ) : null}
+            </Can>
+          ) : (
+            <CreateProjectDialog scope={scope} />
+          )}
         </Page.Actions>
       </Page.Header>
       <Page.Content
@@ -139,7 +123,6 @@ function ProjectCardsPage({
 export function ProjectsPage() {
   return (
     <ProjectCardsPage
-      canCreate
       emptyNoun="projects"
       loadingMessage="Loading projects..."
       scope={{ type: "global" }}
@@ -149,7 +132,7 @@ export function ProjectsPage() {
 }
 
 export function TeamProjectsPage({ teamId }: { teamId: Id<"teams"> }) {
-  const team = useQuery(api.teams.queries.getAccessible, { teamId })
+  const team = useAccessibleTeam(teamId)
 
   if (team === undefined) {
     return <Page.Status variant="loading" message="Loading team projects…" />
@@ -166,7 +149,6 @@ export function TeamProjectsPage({ teamId }: { teamId: Id<"teams"> }) {
 
   return (
     <ProjectCardsPage
-      canCreate
       emptyNoun="team projects"
       loadingMessage="Loading team projects..."
       scope={{ type: "teams", id: teamId }}

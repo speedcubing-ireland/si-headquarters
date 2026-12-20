@@ -1,8 +1,8 @@
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { QueryCtx } from "@/convex/_generated/server"
 import {
-  getTaskReviewOverride,
-  getTaskReviewers,
+  getTaskReviewParts,
+  summarizeReviews,
   type TaskReviewState,
 } from "@/convex/tasks/reviews/reviewState"
 import type {
@@ -11,17 +11,12 @@ import type {
 } from "@/convex/tasks/reviews/validators"
 import {
   buildFlowReopenPreview,
+  getEffectiveTaskStatus,
+  noFlowReopenPreview,
   TaskStatusLoader,
   type TaskReopenPreview,
 } from "@/convex/tasks/status/resolver"
-import {
-  getCurrentFlowStepIndexFromTasks,
-  getProgress,
-  isTerminalComplete,
-  resolveFlowEffectiveStatus,
-  resolveStandardEffectiveStatus,
-} from "@/convex/tasks/status/rules"
-import type { TaskStatus } from "@/convex/tasks/status/validators"
+import { getProgress, isTerminalComplete } from "@/convex/tasks/status/rules"
 
 interface PreviewReviewer {
   approvedAt: number | null
@@ -43,7 +38,12 @@ export async function previewReviewChangeImpact(
     getPreviewReviewState(ctx, task._id, operation),
     loader.getDirectSubtasks(task._id),
   ])
-  const nextStatus = resolveStatusWithReview(task, nextReview, subtasks)
+  const nextStatus = getEffectiveTaskStatus(
+    task,
+    nextReview,
+    getProgress(subtasks.map((task) => task.status)),
+    subtasks
+  )
 
   if (isTerminalComplete(nextStatus)) {
     return noFlowReopenPreview(task._id)
@@ -57,10 +57,7 @@ async function getPreviewReviewState(
   taskId: Id<"tasks">,
   operation: ReviewPreviewOperation
 ): Promise<TaskReviewState> {
-  const [reviewers, override] = await Promise.all([
-    getTaskReviewers(ctx, taskId),
-    getTaskReviewOverride(ctx, taskId),
-  ])
+  const { reviewers, override } = await getTaskReviewParts(ctx, taskId)
   const preview = applyReviewPreview(
     {
       isOverridden: override !== null,
@@ -69,7 +66,7 @@ async function getPreviewReviewState(
     operation
   )
 
-  return buildPreviewReviewState(preview)
+  return summarizeReviews(preview.reviewers, preview.isOverridden)
 }
 
 function applyReviewPreview(
@@ -150,60 +147,6 @@ function setPreviewApproval(
   )
 }
 
-function buildPreviewReviewState({
-  isOverridden,
-  reviewers,
-}: PreviewReviewParts): TaskReviewState {
-  const hasReviews = reviewers.length > 0
-
-  if (isOverridden) {
-    return {
-      status: "approved",
-      hasReviews,
-      hasPendingReviews: false,
-      isApproved: true,
-      isOverridden: true,
-      override: null,
-    }
-  }
-
-  const hasPendingReviews = reviewers.some(
-    (reviewer) => reviewer.approvedAt === null
-  )
-  const isApproved = hasReviews && !hasPendingReviews
-
-  return {
-    status: !hasReviews ? "not-required" : isApproved ? "approved" : "pending",
-    hasReviews,
-    hasPendingReviews,
-    isApproved,
-    isOverridden: false,
-    override: null,
-  }
-}
-
-function resolveStatusWithReview(
-  task: Doc<"tasks">,
-  review: TaskReviewState,
-  subtasks: Doc<"tasks">[]
-): TaskStatus {
-  if (task.kind === "flow" && subtasks.length > 0) {
-    const currentStepIndex = getCurrentFlowStepIndexFromTasks(subtasks)
-    return resolveFlowEffectiveStatus({
-      currentStep:
-        currentStepIndex === null ? null : subtasks[currentStepIndex],
-      intent: task.statusIntent,
-      review,
-    })
-  }
-
-  return resolveStandardEffectiveStatus({
-    intent: task.statusIntent,
-    progress: getProgress(subtasks.map((subtask) => subtask.status)),
-    review,
-  })
-}
-
 function sameReviewer(left: TaskReviewerRef, right: TaskReviewerRef) {
   return left.type === right.type && left.id === right.id
 }
@@ -212,13 +155,4 @@ function hasReviewer(reviewers: PreviewReviewer[], reviewer: TaskReviewerRef) {
   return reviewers.some((candidate) =>
     sameReviewer(candidate.reviewer, reviewer)
   )
-}
-
-function noFlowReopenPreview(taskId: Id<"tasks">): TaskReopenPreview {
-  return {
-    willReopenFlowStep: false,
-    taskId,
-    flowId: null,
-    reopenedStepId: null,
-  }
 }

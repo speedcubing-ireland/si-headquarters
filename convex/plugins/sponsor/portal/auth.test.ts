@@ -4,7 +4,7 @@ import {
   createSponsorTestHarness,
   getSponsorAuthUser,
   seedSponsorSession,
-} from "@/convex/plugins/sponsor/testing/sponsorHarness.test"
+} from "@/convex/plugins/sponsor/testing/sponsorHarness.testSupport"
 
 describe("sponsor portal profile auth", () => {
   test("display name updates auth profile without mutating sponsor name", async () => {

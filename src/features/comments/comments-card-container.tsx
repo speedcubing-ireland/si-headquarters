@@ -1,15 +1,16 @@
 import { api } from "@/convex/_generated/api"
 import type { CommentTargetRef } from "@/convex/utils"
 import { CommentsCard } from "@/features/comments/comments-card"
-import { useMutation, useQuery } from "convex/react"
+import type { FunctionReturnType } from "convex/server"
+import { useMutation } from "convex/react"
 
 export function CommentsCardContainer({
   target,
+  data,
 }: {
   target: CommentTargetRef
+  data: FunctionReturnType<typeof api.comments.queries.list> | undefined
 }) {
-  const data = useQuery(api.comments.queries.list, { target })
-
   const add = useMutation(api.comments.mutations.add)
   const edit = useMutation(api.comments.mutations.edit)
   const remove = useMutation(api.comments.mutations.remove)

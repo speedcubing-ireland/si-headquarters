@@ -44,7 +44,6 @@ export const taskReviewOverrideDetails = v.object({
 })
 
 export const taskReviewerDetailsForTask = v.object({
-  state: taskReviewStateSummary,
   reviewers: v.array(taskReviewerDetails),
   override: v.union(taskReviewOverrideDetails, v.null()),
 })
@@ -75,7 +74,6 @@ export const reviewPreviewOperation = v.union(
 )
 
 export type TaskReviewerRef = Infer<typeof taskReviewerRef>
-export type TaskReviewerDetails = Infer<typeof taskReviewerDetails>
 export type TaskReviewOverrideDetails = Infer<typeof taskReviewOverrideDetails>
 export type TaskReviewerDetailsForTask = Infer<
   typeof taskReviewerDetailsForTask

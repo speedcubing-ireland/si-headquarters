@@ -47,12 +47,15 @@ const PRODUCT_PUBLIC_AUTH_PATHS = new Set([
     : []),
 ])
 
-interface WcaSignInUrls {
-  organiser: string | null | undefined
-  staff: string | null | undefined
-}
-
-function SignInForm({ wcaSignInUrls }: { wcaSignInUrls: WcaSignInUrls }) {
+function SignInForm() {
+  const staffWcaSignInUrl = useQuery(
+    api.wcaLogin.queries.wcaSignInUrl,
+    hasStaffWcaLogin ? { flow: "staff" } : "skip"
+  )
+  const organiserWcaSignInUrl = useQuery(
+    api.wcaLogin.queries.wcaSignInUrl,
+    hasOrganiserWcaLogin ? { flow: "organiser" } : "skip"
+  )
   const { signIn } = useAuthActions()
   const navigate = useNavigate()
 
@@ -85,9 +88,7 @@ function SignInForm({ wcaSignInUrls }: { wcaSignInUrls: WcaSignInUrls }) {
       )
     }
     const wcaSignInUrl =
-      provider.id === "wca-staff"
-        ? wcaSignInUrls.staff
-        : wcaSignInUrls.organiser
+      provider.id === "wca-staff" ? staffWcaSignInUrl : organiserWcaSignInUrl
     if (wcaSignInUrl === null) {
       return null
     }
@@ -148,14 +149,6 @@ function FeatureUnavailable() {
 }
 
 function RootLayout() {
-  const staffWcaSignInUrl = useQuery(
-    api.wcaLogin.queries.wcaSignInUrl,
-    hasStaffWcaLogin ? { flow: "staff" } : "skip"
-  )
-  const organiserWcaSignInUrl = useQuery(
-    api.wcaLogin.queries.wcaSignInUrl,
-    hasOrganiserWcaLogin ? { flow: "organiser" } : "skip"
-  )
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
@@ -205,12 +198,7 @@ function RootLayout() {
               Sign in to access your competitions, tasks, and tools.
             </p>
           </div>
-          <SignInForm
-            wcaSignInUrls={{
-              organiser: organiserWcaSignInUrl,
-              staff: staffWcaSignInUrl,
-            }}
-          />
+          <SignInForm />
           <p className="mt-6 max-w-md text-center text-xs text-muted-foreground">
             Contact an administrator if you need access.
           </p>

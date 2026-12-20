@@ -1,10 +1,7 @@
 import { v, type Infer } from "convex/values"
 import { taskKindType } from "@/convex/tasks/kind"
-import {
-  taskStatusIntentType,
-  taskStatusType,
-} from "@/convex/tasks/status/validators"
-import { taskViewAssignees } from "@/convex/tasks/view"
+import { taskStatusType } from "@/convex/tasks/status/validators"
+import { publicUserValidator } from "@/convex/users/validators"
 
 export const taskBlockersFields = {
   blockingTaskId: v.id("tasks"),
@@ -14,11 +11,8 @@ export const taskBlockersFields = {
 export const taskBlockerViewTask = v.object({
   _id: v.id("tasks"),
   name: v.string(),
-  kind: taskKindType,
-  status: taskStatusType,
-  statusIntent: taskStatusIntentType,
   effectiveStatus: taskStatusType,
-  assignees: taskViewAssignees,
+  assignee: v.nullable(publicUserValidator),
 })
 
 export const taskBlockerView = v.object({

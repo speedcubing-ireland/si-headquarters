@@ -2,7 +2,7 @@
 
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
-import { api } from "@/convex/_generated/api"
+import { api, internal } from "@/convex/_generated/api"
 import schema from "@/convex/schema"
 import { modules } from "@/convex/test.setup"
 import {
@@ -95,12 +95,12 @@ describe("board participant access", () => {
           }
         )
         const client = t.withIdentity({ subject: userId })
-        const details = await client.query(api.tasks.queries.getDetails, {
+        const details = await client.query(api.tasks.queries.getPageRoot, {
           id: taskId,
         })
         expect(details.task._id).toBe(taskId)
         await expect(
-          client.query(api.tasks.queries.getDetails, { id: unrelatedId })
+          client.query(api.tasks.queries.getPageRoot, { id: unrelatedId })
         ).rejects.toThrow()
         const rows = await client.query(api.tasks.board.listForBoard, {})
         expect(rows.map((row) => row.task._id)).toEqual([taskId])
@@ -111,6 +111,32 @@ describe("board participant access", () => {
           [...home.actionNeeded, ...home.assignedWork].map(
             (action) => action.task
           )
+        ).toEqual(
+          rows.map((row) => ({
+            _id: row.task._id,
+            name: row.task.name,
+            dueDate: row.task.dueDate,
+            parent: null,
+            root: row.root,
+          }))
+        )
+        await t.mutation(internal.tasks.migrations.backfillTaskIndexes, {
+          cursor: null,
+          oneBatchOnly: true,
+          dryRun: false,
+        })
+        expect(
+          await client.query(api.dashboard.queries.getHome, {
+            today: "2026-10-07",
+          })
+        ).toEqual(home)
+        expect(await client.query(api.tasks.board.listForBoard, {})).toEqual(
+          rows
+        )
+        expect(
+          await client.query(api.tasks.board.listForBoard, {
+            phaseId: rows[0].phaseId,
+          })
         ).toEqual(rows)
         expect(home.competitionsWithWork).toEqual([])
         expect(home.projectsWithWork).toEqual([])
@@ -136,6 +162,49 @@ describe("board participant access", () => {
       }
     )
   }
+
+  test("task managers skip project membership reads on boards while Home protects project summaries", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true })
+    const { client, userId } = await withVolunteerTestClient(t)
+    const { projectId, phaseId, taskId } = await t.run(async (ctx) => {
+      const teamId = await ctx.db.insert("teams", { name: "Private team" })
+      const projectId = await insertBlankProject(ctx, {
+        type: "teams",
+        id: teamId,
+      })
+      const phaseId = await insertProjectPhase(ctx, projectId, "Current", "a")
+      await ctx.db.patch("projects", projectId, { phaseId })
+      const taskId = await insertSeedTask(ctx, {
+        parent: { type: "phases", id: phaseId },
+        order: "a",
+        status: "to-do",
+      })
+      await ctx.db.patch("tasks", taskId, { assigneeIds: [userId] })
+      return { projectId, phaseId, taskId }
+    })
+    const measure = async () =>
+      client.run(async (ctx) => {
+        const board = await ctx.runQuery(api.tasks.board.listForBoard, {
+          phaseId,
+        })
+        expect(board.map((row) => row.task._id)).toEqual([taskId])
+        return (await ctx.meta.getTransactionMetrics()).documentsRead.used
+      })
+    const before = await measure()
+    await t.run(async (ctx) => {
+      const id = await insertTestUser(ctx, "Private member")
+      await ctx.db.insert("projectMembers", {
+        projectId,
+        member: { type: "users", id },
+      })
+    })
+    expect(await measure()).toBe(before)
+    const home = await client.query(api.dashboard.queries.getHome, {
+      today: "2026-12-19",
+    })
+    expect(home.projectsWithWork).toEqual([])
+    expect(home.assignedWork.map((item) => item.task._id)).toEqual([taskId])
+  })
 
   test("interleaved competition and project roots retain global creation order in combined scopes", async () => {
     const t = convexTest(schema, modules)
@@ -177,6 +246,11 @@ describe("board participant access", () => {
     })
     const all = await client.query(api.tasks.board.listForBoard, {})
     expect(all.map((row) => row.task._id)).toEqual(taskIds)
+    await t.mutation(internal.tasks.migrations.backfillTaskIndexes, {
+      cursor: null,
+      oneBatchOnly: true,
+      dryRun: false,
+    })
     for (const scope of [
       { teamId },
       { assignedToMe: true },

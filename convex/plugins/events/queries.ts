@@ -1,4 +1,4 @@
-import type { Id } from "@/convex/_generated/dataModel"
+import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { QueryCtx } from "@/convex/_generated/server"
 import { internalQuery } from "@/convex/_generated/server"
 import { MAX_EVENT_REPORT_SOURCES } from "@/convex/plugins/events/constants"
@@ -13,11 +13,6 @@ import {
 import { isFeatureEnabled } from "@/config/lib/organisation"
 import { ConvexError, v, type Infer } from "convex/values"
 
-/**
- * An HQ competition record that contributes to the events report, either
- * because it has a linked Google Sheet schedule or because it is linked to a
- * WCA competition we manage.
- */
 export const reportCompetitionValidator = v.object({
   competitionId: v.id("competitions"),
   competitionName: v.string(),
@@ -82,10 +77,10 @@ async function loadLinkedSheets(
   return sheetsByCompetition
 }
 
-async function resolveWcaLinkedCompetitionIds(
+async function resolveWcaLinkedCompetitions(
   ctx: QueryCtx,
   wcaCompetitionIds: readonly string[]
-): Promise<Set<Id<"competitions">>> {
+): Promise<Map<Id<"competitions">, Doc<"competitions">>> {
   const matches = await Promise.all(
     [...new Set(wcaCompetitionIds)].map((wcaCompetitionId) =>
       ctx.db
@@ -96,10 +91,10 @@ async function resolveWcaLinkedCompetitionIds(
         .first()
     )
   )
-  return new Set(
+  return new Map(
     matches
       .filter((competition) => competition !== null)
-      .map((competition) => competition._id)
+      .map((competition) => [competition._id, competition])
   )
 }
 
@@ -115,24 +110,23 @@ async function loadReportCompetitions(
   }
   await requireEventsDashboardAccess(ctx)
 
-  const sheetsByCompetition = await loadLinkedSheets(ctx)
-  const wcaLinkedIds = await resolveWcaLinkedCompetitionIds(
-    ctx,
-    wcaCompetitionIds
-  )
+  const [sheetsByCompetition, wcaLinked] = await Promise.all([
+    loadLinkedSheets(ctx),
+    resolveWcaLinkedCompetitions(ctx, wcaCompetitionIds),
+  ])
 
   const competitionIds = new Set<Id<"competitions">>([
     ...sheetsByCompetition.keys(),
-    ...wcaLinkedIds,
+    ...wcaLinked.keys(),
   ])
 
-  // Order is irrelevant here: the report action merges these with the managed
-  // WCA competitions and sorts the combined set before returning it.
   return (
     await Promise.all(
       [...competitionIds].map(
         async (competitionId): Promise<ReportCompetition | null> => {
-          const competition = await ctx.db.get("competitions", competitionId)
+          const competition =
+            wcaLinked.get(competitionId) ??
+            (await ctx.db.get("competitions", competitionId))
           if (competition === null) {
             return null
           }
@@ -173,19 +167,16 @@ export const loadReportContext = internalQuery({
       }
     }
 
-    const sheetSnapshotRows = (
-      await Promise.all(
+    const [sheetSnapshotRows, wcaSnapshotRows] = await Promise.all([
+      Promise.all(
         [...sheetIds].map((sheetId) =>
           ctx.db
             .query("eventScheduleSnapshots")
             .withIndex("by_sheetId", (q) => q.eq("sheetId", sheetId))
             .unique()
         )
-      )
-    ).filter((snapshot) => snapshot !== null)
-
-    const wcaSnapshotRows = (
-      await Promise.all(
+      ),
+      Promise.all(
         [...wcaIds].map((wcaCompetitionId) =>
           ctx.db
             .query("wcaEventSnapshots")
@@ -194,21 +185,25 @@ export const loadReportContext = internalQuery({
             )
             .unique()
         )
-      )
-    ).filter((snapshot) => snapshot !== null)
+      ),
+    ])
 
     return {
       competitions,
-      sheetSnapshots: sheetSnapshotRows.map(
-        ({ sheetId, events, fetchedAt }) => ({ sheetId, events, fetchedAt })
-      ),
-      wcaSnapshots: wcaSnapshotRows.map(
-        ({ wcaCompetitionId, events, fetchedAt }) => ({
+      sheetSnapshots: sheetSnapshotRows
+        .filter((snapshot) => snapshot !== null)
+        .map(({ sheetId, events, fetchedAt }) => ({
+          sheetId,
+          events,
+          fetchedAt,
+        })),
+      wcaSnapshots: wcaSnapshotRows
+        .filter((snapshot) => snapshot !== null)
+        .map(({ wcaCompetitionId, events, fetchedAt }) => ({
           wcaCompetitionId,
           events,
           fetchedAt,
-        })
-      ),
+        })),
     }
   },
 })

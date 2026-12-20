@@ -15,7 +15,7 @@ import { modules } from "@/convex/test.setup"
 import {
   createSponsorTestHarness,
   seedSponsorSession,
-} from "@/convex/plugins/sponsor/testing/sponsorHarness.test"
+} from "@/convex/plugins/sponsor/testing/sponsorHarness.testSupport"
 
 function tokenFromUrl(url: string): string {
   const token = new URL(url).searchParams.get("token")

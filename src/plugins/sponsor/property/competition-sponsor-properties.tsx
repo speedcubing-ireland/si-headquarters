@@ -6,10 +6,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useCan } from "@/features/auth"
-import {
-  useCompetitionSponsorOverride,
-  useCompetitionSponsorPropertyRow,
-} from "@/plugins/sponsor/hooks/competition-sponsor-property"
+import { useCompetitionSponsorOverride } from "@/plugins/sponsor/hooks/competition-sponsor-property"
+import type { Id } from "@/convex/_generated/dataModel"
+import { api } from "@/convex/_generated/api"
+import { useQuery } from "convex/react"
 import {
   competitionPropertyStatusLabel,
   formatEuroFromCents,
@@ -19,17 +19,19 @@ import {
   SponsorPropertyValueFace,
 } from "@/plugins/sponsor/property/sponsor-property-selector"
 
-export function SponsorPropertyRow({
+export function CompetitionSponsorProperties({
   competitionId,
 }: {
-  competitionId: string
+  competitionId: Id<"competitions">
 }) {
   const { allowed: canManageSponsor } = useCan("access", "SponsorPortalAdmin")
-  const { competitionConvexId, property, isLoading } =
-    useCompetitionSponsorPropertyRow(competitionId)
+  const property = useQuery(
+    api.plugins.sponsor.admin.propertyStatus.getForCompetition,
+    { competitionId }
+  )
   const { setCompetitionSponsorOverride } = useCompetitionSponsorOverride()
 
-  if (isLoading || property === null) {
+  if (property === undefined) {
     return (
       <PageCardRow icon={<HandshakeIcon className="size-4" />} label="Sponsor">
         <span className="text-sm text-muted-foreground">Loading…</span>
@@ -43,61 +45,50 @@ export function SponsorPropertyRow({
   )
 
   return (
-    <PageCardRow icon={<HandshakeIcon className="size-4" />} label="Sponsor">
-      <div className="flex min-w-0 items-center gap-2">
-        {canManageSponsor && property.isManualOverride ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex shrink-0 text-amber-500">
-                <TriangleAlertIcon className="size-4" aria-hidden />
-                <span className="sr-only">Manual override</span>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>Manual override</TooltipContent>
-          </Tooltip>
-        ) : null}
-        {canManageSponsor && competitionConvexId !== null ? (
-          <SponsorPropertySelector
-            displayLabel={displayLabel}
-            isManualOverride={property.isManualOverride}
-            status={property.status}
-            winnerSponsorId={property.winnerSponsorId}
-            onChange={(override) =>
-              setCompetitionSponsorOverride(competitionConvexId, override)
-            }
-          />
-        ) : (
-          <span className="text-sm">
-            <SponsorPropertyValueFace
+    <>
+      <PageCardRow icon={<HandshakeIcon className="size-4" />} label="Sponsor">
+        <div className="flex min-w-0 items-center gap-2">
+          {canManageSponsor && property.isManualOverride ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex shrink-0 text-amber-500">
+                  <TriangleAlertIcon className="size-4" aria-hidden />
+                  <span className="sr-only">Manual override</span>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>Manual override</TooltipContent>
+            </Tooltip>
+          ) : null}
+          {canManageSponsor ? (
+            <SponsorPropertySelector
               displayLabel={displayLabel}
-              showAuctionIcon={!property.isManualOverride}
+              isManualOverride={property.isManualOverride}
+              status={property.status}
+              winnerSponsorId={property.winnerSponsorId}
+              onChange={(override) =>
+                setCompetitionSponsorOverride(competitionId, override)
+              }
             />
-          </span>
-        )}
-      </div>
-    </PageCardRow>
-  )
-}
-
-export function WinningBidPropertyRow({
-  competitionId,
-}: {
-  competitionId: string
-}) {
-  const { property, isLoading } =
-    useCompetitionSponsorPropertyRow(competitionId)
-  const settlementAmountCents = property?.settlementAmountCents
-
-  if (isLoading || settlementAmountCents === undefined) {
-    return null
-  }
-
-  return (
-    <PageCardRow
-      icon={<HandCoinsIcon className="size-4" />}
-      label="Winning Bid"
-    >
-      <p className="text-sm">{formatEuroFromCents(settlementAmountCents)}</p>
-    </PageCardRow>
+          ) : (
+            <span className="text-sm">
+              <SponsorPropertyValueFace
+                displayLabel={displayLabel}
+                showAuctionIcon={!property.isManualOverride}
+              />
+            </span>
+          )}
+        </div>
+      </PageCardRow>
+      {property.settlementAmountCents !== undefined && (
+        <PageCardRow
+          icon={<HandCoinsIcon className="size-4" />}
+          label="Winning Bid"
+        >
+          <p className="text-sm">
+            {formatEuroFromCents(property.settlementAmountCents)}
+          </p>
+        </PageCardRow>
+      )}
+    </>
   )
 }

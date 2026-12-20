@@ -2,11 +2,12 @@ import { ObjectAvatar } from "@/components/object-avatar"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { CommentTargetRef } from "@/convex/utils"
-import { objectRefKey } from "@/lib/utils"
+import { objectRefKey } from "@/convex/utils"
 import { resolveUserItems } from "./user-items"
 import type { TeamName } from "@/convex/permissions/shared"
 import type { PublicUser } from "@/convex/users/validators"
 import { useCan } from "@/features/auth"
+import { useCurrentSession } from "@/features/auth/ability"
 import { useQuery } from "convex/react"
 import {
   usePaginatedQuery,
@@ -58,8 +59,6 @@ export function useUserItems({
     api.users.queries.listScopeOrganisers,
     open && needsOrganisers ? { scope } : "skip"
   )
-  // Search filters the client-side options. Continue bounded membership pages
-  // while searching so a name beyond the first page can still be found.
   useEffect(() => {
     if (open && searchQuery.trim().length > 0 && status === "CanLoadMore") {
       loadMore(PAGE_SIZE)
@@ -71,7 +70,7 @@ export function useUserItems({
     api.users.queries.getSelected,
     enabled && missingIds.length > 0 ? { scope, userIds: missingIds } : "skip"
   )
-  const currentUser = useQuery(api.users.queries.currentUser)
+  const currentUser = useCurrentSession()?.user
   const key = `${scope === undefined ? "global" : objectRefKey(scope)}:${teamName ?? ""}`
   const [retained, setRetained] = useState<{
     key: string
@@ -90,8 +89,6 @@ export function useUserItems({
     selectedIds,
     currentUserId: currentUser?._id,
   })
-  // Merge partial responses while labels load, retaining only current selections.
-  // Compare values because callers may recreate their selected records each render.
   if (
     retained.key !== key ||
     retained.users.length !== resolved.selectedUsers.length ||

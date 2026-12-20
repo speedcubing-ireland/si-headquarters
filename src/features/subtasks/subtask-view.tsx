@@ -1,9 +1,9 @@
 import { Button } from "@/components/ui/button"
 import { PlusIcon, CassetteTapeIcon, CircleCheck } from "lucide-react"
 import { api } from "@/convex/_generated/api"
-import type { TaskSubtaskView } from "@/convex/tasks/queries"
-import { getProgress } from "@/convex/tasks/status/rules"
-import { useMutation, useQuery } from "convex/react"
+import type { TaskSubtaskView } from "@/convex/tasks/subtaskView"
+import { getProgress, isTerminalComplete } from "@/convex/tasks/status/rules"
+import { useMutation } from "convex/react"
 import {
   Collapsible,
   CollapsibleContent,
@@ -17,21 +17,15 @@ import {
   writeSubtaskDisplayOptions,
   type SubtaskDisplayOptions,
 } from "@/features/subtasks/subtask-display-storage"
+import { DeferredTask } from "@/features/tasks/components/deferred-task"
 import { TaskInlineDataRow } from "@/features/tasks/components/task-inline-data-row"
 import { AddTaskDialog } from "@/features/tasks/components/add-task-dialog"
-import { isTerminalRowStatus } from "@/features/tasks/task-row-status"
-import type { TaskInlineRow } from "@/features/tasks/task-inline-row"
+import type { TaskInlineRow } from "@/convex/tasks/inlineRow"
 import { cn } from "@/lib/utils"
 import { useEffect, useState, type ReactNode } from "react"
 import { EditTasksDialog } from "@/features/subtasks/edit-tasks-dialog"
-import { useConfiguredToday } from "@/hooks/use-configured-today"
 
-type SubtaskViewOwner = TaskSubtaskView["owner"]
 type SubtaskViewSection = TaskSubtaskView["sections"][number]
-
-function isDirectSubtaskRow(row: TaskInlineRow) {
-  return row.path.depth === 0
-}
 
 function filterRows(
   rows: TaskInlineRow[],
@@ -40,11 +34,11 @@ function filterRows(
   return rows.filter((row) => {
     if (
       displayOptions.hideCompleted &&
-      isTerminalRowStatus(row.statusView.effectiveStatus)
+      isTerminalComplete(row.statusView.effectiveStatus)
     ) {
       return false
     }
-    if (displayOptions.hideSubtasks && !isDirectSubtaskRow(row)) return false
+    if (displayOptions.hideSubtasks && row.parent !== null) return false
     return true
   })
 }
@@ -53,6 +47,8 @@ function getVisibleSection(
   section: SubtaskViewSection,
   displayOptions: SubtaskDisplayOptions
 ) {
+  if (!displayOptions.hideCompleted && !displayOptions.hideSubtasks)
+    return section
   const rows = filterRows(section.rows, displayOptions)
   const statuses = rows.map((row) => row.statusView.effectiveStatus)
 
@@ -103,7 +99,7 @@ function PhaseSection({
       <CollapsibleContent>
         <div className="mt-2 border-y bg-background">
           {visible.rows.length > 0 ? (
-            visible.rows.map((row) => (
+            visible.rows.map((row, index) => (
               <div
                 key={row.task._id}
                 style={{
@@ -115,7 +111,13 @@ function PhaseSection({
                   SUBTASK_LIST_GRID_CLASS
                 )}
               >
-                <TaskInlineDataRow row={row} />
+                <DeferredTask
+                  defer={index >= 20}
+                  row={row}
+                  className="col-span-full truncate font-medium"
+                >
+                  <TaskInlineDataRow row={row} />
+                </DeferredTask>
               </div>
             ))
           ) : (
@@ -129,30 +131,10 @@ function PhaseSection({
   )
 }
 
-export function SubtaskView({
-  owner,
-  toolbarActions,
-}: {
-  owner: SubtaskViewOwner
-  toolbarActions?: ReactNode
-}) {
-  const today = useConfiguredToday()
-  const view = useQuery(api.tasks.queries.getSubtaskView, { owner, today })
-  return (
-    <SubtaskViewContent
-      owner={owner}
-      view={view}
-      toolbarActions={toolbarActions}
-    />
-  )
-}
-
 export function SubtaskViewContent({
-  owner,
   view,
   toolbarActions,
 }: {
-  owner: SubtaskViewOwner
   view: TaskSubtaskView | undefined
   toolbarActions?: ReactNode
 }) {
@@ -160,15 +142,14 @@ export function SubtaskViewContent({
   const [displayOptions, setDisplayOptions] = useState(
     readSubtaskDisplayOptions
   )
-  const taskId = owner.type === "tasks" ? owner.id : null
 
   useEffect(() => {
     writeSubtaskDisplayOptions(displayOptions)
   }, [displayOptions])
 
-  if (view === undefined) {
-    return null
-  }
+  if (!view) return null
+  const { owner } = view
+  const taskId = owner.type === "tasks" ? owner.id : null
 
   return (
     <div className="col-span-full flex flex-col gap-3">

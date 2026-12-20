@@ -9,7 +9,7 @@ function KanbanColumn<TItem>({
   emptyLabel,
 }: {
   group: ItemGroup<TItem>
-  renderCard: (item: TItem) => ReactNode
+  renderCard: (item: TItem, index: number) => ReactNode
   getItemKey: (item: TItem) => string
   emptyLabel: string
 }) {
@@ -25,7 +25,7 @@ function KanbanColumn<TItem>({
       </div>
       <div className="flex min-h-24 flex-col gap-2 px-2 pb-2">
         {group.items.length > 0 ? (
-          group.items.map((item) => (
+          group.items.map((item, index) => (
             <div
               key={getItemKey(item)}
               style={{
@@ -33,7 +33,7 @@ function KanbanColumn<TItem>({
                 containIntrinsicSize: "auto 144px",
               }}
             >
-              {renderCard(item)}
+              {renderCard(item, index)}
             </div>
           ))
         ) : (
@@ -53,7 +53,7 @@ export function KanbanBoard<TItem>({
   emptyLabel = "No items",
 }: {
   groups: ItemGroup<TItem>[]
-  renderCard: (item: TItem) => ReactNode
+  renderCard: (item: TItem, index: number) => ReactNode
   getItemKey: (item: TItem) => string
   emptyLabel?: string
 }) {

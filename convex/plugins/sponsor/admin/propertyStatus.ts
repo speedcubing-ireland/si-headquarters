@@ -36,30 +36,27 @@ export const getForCompetition = query({
     )
     const canManageSponsor = canAccessSponsorPortalAdminForUser(principal)
 
-    const override = await getCompetitionSponsorOverride(
-      ctx,
-      args.competitionId
-    )
+    const [override, auctions] = await Promise.all([
+      getCompetitionSponsorOverride(ctx, args.competitionId),
+      ctx.db
+        .query("sponsorshipAuctions")
+        .withIndex("by_competition", (q) =>
+          q.eq("competitionId", args.competitionId)
+        )
+        .collect(),
+    ])
     const isManualOverride = isCompetitionSponsorManualOverride(override)
-    const auctions = await ctx.db
-      .query("sponsorshipAuctions")
-      .withIndex("by_competition", (q) =>
-        q.eq("competitionId", args.competitionId)
-      )
-      .collect()
-
     const status = resolveCompetitionSponsorPropertyStatus({
       override,
       auctions,
     })
 
-    const winnerSponsorId = isManualOverride
-      ? override?.manualSponsorId
-      : findWinningClosedAuction(auctions)?.winnerSponsorId
-
     const winningAuction = isManualOverride
       ? undefined
       : findWinningClosedAuction(auctions)
+    const winnerSponsorId = isManualOverride
+      ? override?.manualSponsorId
+      : winningAuction?.winnerSponsorId
 
     return {
       status,

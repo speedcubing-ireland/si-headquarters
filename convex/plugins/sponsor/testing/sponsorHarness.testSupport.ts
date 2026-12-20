@@ -184,10 +184,3 @@ export async function seedSponsorAuctionAccess(
   )
   return { auctionId, sessionToken, sponsorId, competitionId }
 }
-
-import { describe, expect, test } from "vitest"
-describe("sponsor test harness", () => {
-  test("exports helpers for integration tests", () => {
-    expect(createSponsorTestHarness).toBeTypeOf("function")
-  })
-})

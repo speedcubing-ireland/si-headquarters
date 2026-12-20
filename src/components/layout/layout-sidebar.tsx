@@ -30,7 +30,7 @@ import { SidebarUser } from "./layout-sidebar-user"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { env } from "@/env"
 import { UserImpersonationBanner } from "@/features/impersonation/impersonation-banner"
-import { PLUGINS } from "@/plugins/registry"
+import { pluginNavigation } from "@/plugins/registry"
 import { Can } from "@/features/auth"
 import { useAdminAccess } from "@/features/admin/use-admin-access"
 import { organisationConfig } from "@/config/lib/organisation"
@@ -105,8 +105,7 @@ function SidebarTitle() {
 }
 
 function SidebarPluginLinks() {
-  const pluginNav = PLUGINS.flatMap((plugin) => plugin.nav)
-  if (pluginNav.length === 0) {
+  if (pluginNavigation.length === 0) {
     return null
   }
 
@@ -114,43 +113,17 @@ function SidebarPluginLinks() {
     <SidebarGroup className="group-data-[collapsible=icon]:hidden">
       <SidebarGroupLabel>Plugins</SidebarGroupLabel>
       <SidebarMenu>
-        {pluginNav.map(({ label, to, icon: Icon, ability }) => {
-          const item = (
-            <SidebarMenuItem key={label}>
-              <SidebarMenuButton asChild tooltip={label}>
-                <Link
-                  to={to}
-                  activeOptions={sidebarLinkActiveOptions}
-                  activeProps={{ "data-active": true }}
-                  inactiveProps={{ "data-active": false }}
-                >
-                  <Icon />
-                  <span>{label}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          )
-
-          if (!ability) {
-            return item
-          }
-
-          return (
-            <Can key={label} I={ability.action} a={ability.subject}>
-              {item}
-            </Can>
-          )
-        })}
+        {pluginNavigation.map(({ label, to, icon, subject }) => (
+          <Can key={to} I="access" a={subject}>
+            <SidebarNavLink label={label} to={to} icon={icon} />
+          </Can>
+        ))}
       </SidebarMenu>
     </SidebarGroup>
   )
 }
 
 function SidebarAdminLinks() {
-  return <AdminAccessSidebarGroup />
-}
-
-function AdminAccessSidebarGroup() {
   const { isLoading, allowed } = useAdminAccess()
 
   if (isLoading || !allowed) {
@@ -161,19 +134,7 @@ function AdminAccessSidebarGroup() {
     <SidebarGroup className="group-data-[collapsible=icon]:hidden">
       <SidebarGroupLabel>Admin</SidebarGroupLabel>
       <SidebarMenu>
-        <SidebarMenuItem>
-          <SidebarMenuButton asChild tooltip="Admin">
-            <Link
-              to="/admin"
-              activeOptions={{ exact: true }}
-              activeProps={{ "data-active": true }}
-              inactiveProps={{ "data-active": false }}
-            >
-              <UsersIcon />
-              <span>Admin</span>
-            </Link>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
+        <SidebarNavLink label="Admin" to="/admin" icon={UsersIcon} />
       </SidebarMenu>
     </SidebarGroup>
   )
@@ -203,11 +164,6 @@ function SidebarProjectLinks() {
   )
 }
 
-/**
- * Lives in the footer rather than the navigation groups: help is a utility you
- * reach for when stuck, alongside the theme toggle and the user menu, not a
- * place in the product you navigate to as part of the work.
- */
 function SidebarHelpLink() {
   return (
     <SidebarMenu>

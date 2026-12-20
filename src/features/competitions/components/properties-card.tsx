@@ -1,6 +1,5 @@
-import type { FunctionReturnType } from "convex/server"
+import type { CompetitionPageData } from "@/features/shared/page-data"
 import { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
 import { PhasePropertyRow } from "@/features/shared/phase-property-row"
 import { useMutation } from "convex/react"
 import { InfoIcon } from "lucide-react"
@@ -10,24 +9,16 @@ import {
   PageCardContent,
   PageCardFooter,
 } from "@/components/page-card"
-import { PLUGINS } from "@/plugins/registry"
+import { CompetitionPluginProperties } from "@/plugins/competition-properties"
 
 export function CompetitionPropertiesCard({
-  competitionId,
-  properties,
+  comp,
 }: {
-  competitionId: Id<"competitions">
-  properties:
-    | FunctionReturnType<typeof api.competitions.queries.getProperties>
-    | undefined
+  comp: CompetitionPageData
 }) {
   const setCompPhase = useMutation(api.competitions.mutations.setCompPhase)
 
-  if (properties === undefined) {
-    return null
-  }
-
-  const { competition: comp, phase } = properties
+  const { _id: competitionId, phase } = comp
 
   return (
     <PageCard title="Properties" icon={<InfoIcon className="size-4" />}>
@@ -43,11 +34,7 @@ export function CompetitionPropertiesCard({
             })
           }}
         />
-        {PLUGINS.flatMap((plugin) => plugin.competitionProperties).map(
-          (PropertyRow) => (
-            <PropertyRow key={PropertyRow.name} competitionId={competitionId} />
-          )
-        )}
+        <CompetitionPluginProperties competitionId={competitionId} />
       </PageCardContent>
       <PageCardFooter className="flex flex-col items-start gap-2">
         <ObjectLinkedResourcesFooter

@@ -51,6 +51,8 @@ describe("task deletion", () => {
         order: "b",
         status: "to-do",
       })
+      await ctx.db.patch("tasks", childId, { assigneeIds: [userId] })
+      await ctx.db.insert("taskAssignees", { taskId: childId, userId, phaseId })
       const labelId = await ctx.db.insert("taskLabels", {
         code: "ops",
         name: "Ops",
@@ -143,6 +145,7 @@ describe("task deletion", () => {
         outsideTask: await ctx.db.get("tasks", seed.outsideTaskId),
         commentZone,
         counts: {
+          assignees: (await ctx.db.query("taskAssignees").collect()).length,
           labelAssignments: labelAssignments.length,
           reviewers: reviewers.length,
           reviewOverrides: reviewOverrides.length,
@@ -160,6 +163,7 @@ describe("task deletion", () => {
       deletedChild: null,
       commentZone: null,
       counts: {
+        assignees: 0,
         labelAssignments: 0,
         reviewers: 0,
         reviewOverrides: 0,

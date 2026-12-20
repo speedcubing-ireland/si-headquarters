@@ -6,7 +6,7 @@ import {
   createSponsorTestHarness,
   seedSponsorAuctionAccess,
   seedSponsorshipManager,
-} from "@/convex/plugins/sponsor/testing/sponsorHarness.test"
+} from "@/convex/plugins/sponsor/testing/sponsorHarness.testSupport"
 
 afterEach(() => {
   vi.restoreAllMocks()

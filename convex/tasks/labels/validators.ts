@@ -1,20 +1,10 @@
 import { v } from "convex/values"
-
-export const taskLabelColorType = v.union(
-  v.literal("slate"),
-  v.literal("rose"),
-  v.literal("amber"),
-  v.literal("emerald"),
-  v.literal("teal"),
-  v.literal("sky"),
-  v.literal("indigo"),
-  v.literal("violet")
-)
+import { TASK_LABEL_COLORS } from "./constants"
 
 export const taskLabelsFields = {
   code: v.string(),
   name: v.string(),
-  color: taskLabelColorType,
+  color: v.union(...TASK_LABEL_COLORS.map((color) => v.literal(color))),
 }
 
 export const taskLabelAssignments = {

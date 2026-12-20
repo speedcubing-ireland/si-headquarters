@@ -14,15 +14,14 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { useQuery } from "convex/react"
-import { api } from "@/convex/_generated/api"
+import { useCurrentSession } from "@/features/auth/ability"
 import { ObjectAvatar } from "../object-avatar"
 import { useAuthActions } from "@convex-dev/auth/react"
 
 export function SidebarUser() {
   const { isMobile } = useSidebar()
 
-  const user = useQuery(api.users.queries.currentUser)
+  const user = useCurrentSession()?.user
   const { signOut } = useAuthActions()
 
   if (!user) return <></>

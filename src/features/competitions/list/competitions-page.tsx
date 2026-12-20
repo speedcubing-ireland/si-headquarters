@@ -5,7 +5,7 @@ import { CompetitionCalendarBoard } from "@/features/competitions/list/competiti
 import { CreateCompetitionDialog } from "@/features/competitions/create/create-competition-dialog"
 import { Can } from "@/features/auth"
 import { api } from "@/convex/_generated/api"
-import { useQuery } from "convex/react"
+import { useQuery } from "convex-helpers/react/cache"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useState } from "react"
 

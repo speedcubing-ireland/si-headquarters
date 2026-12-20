@@ -13,8 +13,6 @@ import { Link } from "@tanstack/react-router"
 import { MilestoneIcon } from "lucide-react"
 import type { ProjectCardSummary } from "@/convex/projects/model"
 
-export type { ProjectCardSummary }
-
 const PROJECT_STATUS_BADGE_CLASS_NAMES = {
   planning: "border-border text-muted-foreground",
   active:

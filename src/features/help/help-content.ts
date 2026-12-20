@@ -9,20 +9,10 @@ import * as Phases from "@/features/help/sections/competition-phases"
 import * as GettingStarted from "@/features/help/sections/getting-started"
 import * as Records from "@/features/help/sections/records"
 
-/**
- * One addressable chunk of a help section. Topics carry their own anchor id so
- * the contents list, the `#` deep links, and the rendered body all come from
- * the same declaration — a topic cannot appear in the contents without
- * rendering, or render without being linkable.
- */
 export interface HelpTopic {
   id: string
   title: string
   Body: ComponentType
-  /**
-   * The Admin tab this topic describes. The topic is shown exactly when the
-   * reader can open that tab, so help never explains a screen they cannot see.
-   */
   adminTab?: AdminTab
 }
 
@@ -31,27 +21,11 @@ export interface HelpSection {
   title: string
   summary: string
   icon: LucideIcon
-  /**
-   * Hide the section when the organisation has the feature turned off. Help for
-   * a screen this deployment does not have is worse than no help at all.
-   */
   feature?: FeatureId
-  /**
-   * When the prose was last checked against the app. Sections drift as the UI
-   * changes, and a reader deserves to know how much to trust them. Sections
-   * generated from the template drift too: they restate what the code ships
-   * with, which is only part of what a deployment can be configured to do.
-   */
   lastReviewed: string
   topics: readonly HelpTopic[]
 }
 
-/**
- * The whole help area in one declaration: every section, its topics, and the
- * order they are read in. Topic bodies live beside each other in the section
- * files and are referenced from here, so the contents list, the `#` anchors,
- * and what actually renders can never disagree.
- */
 export const ALL_HELP_SECTIONS = [
   {
     slug: "getting-started",
@@ -190,31 +164,17 @@ export const ALL_HELP_SECTIONS = [
   },
 ] as const satisfies readonly HelpSection[]
 
-/**
- * Every section slug, mapped to the ids of its topics. Lets cross-links between
- * topics be checked by the compiler rather than discovered as dead links.
- */
 export type HelpTopicRefs = {
   [S in (typeof ALL_HELP_SECTIONS)[number] as S["slug"]]: S["topics"][number]["id"]
 }
 
 export type HelpSectionSlug = keyof HelpTopicRefs
 
-/**
- * Sections this organisation has the features for. Filtered at module level in
- * the same way as `PLUGINS`, because a feature manifest does not change while
- * the app is running.
- */
 export const HELP_SECTIONS: readonly HelpSection[] = ALL_HELP_SECTIONS.filter(
   (section: HelpSection) =>
     section.feature === undefined || isFeatureEnabled(section.feature)
 )
 
-/**
- * The sections a reader can see, given the Admin tabs they can open. Topics
- * about a tab the reader lacks are left out, and so is any section left with
- * nothing to show.
- */
 export function visibleHelpSections(
   sections: readonly HelpSection[],
   adminTabs: readonly AdminTab[]

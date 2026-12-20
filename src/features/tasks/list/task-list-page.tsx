@@ -4,10 +4,6 @@ import { PageListMessage } from "@/components/layout/page-list-message"
 import { GroupedListBoard } from "@/features/list-views/components/grouped-list-board"
 import { KanbanBoard } from "@/features/list-views/components/kanban-board"
 import type { DisplaySettings } from "@/features/list-views/types"
-import {
-  TasksFilterChips,
-  TasksFilterPopover,
-} from "@/features/tasks/list/task-filter-ui"
 import { filterTaskRowsForListPage } from "@/features/tasks/list/task-filters"
 import { groupTaskRows } from "@/features/tasks/list/task-grouping"
 import { TaskListFilterBar } from "@/features/tasks/list/task-list-filter-bar"
@@ -25,10 +21,12 @@ import { TaskListNavbar } from "@/features/tasks/list/task-list-navbar"
 import { sortTaskRows } from "@/features/tasks/list/task-sort"
 import { TaskCard } from "@/features/tasks/list/task-card"
 import { TaskRow } from "@/features/tasks/list/task-row"
-import type { TaskBoardRow } from "@/features/tasks/task-inline-row"
+import type { TaskBoardRow } from "@/convex/tasks/boardReader"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
-import { useQuery } from "convex/react"
+import { useAccessibleTeam } from "@/features/teams/use-accessible-team"
+import { useCurrentSession } from "@/features/auth/ability"
+import { useQuery } from "convex-helpers/react/cache"
 import { productPageTitle } from "@/lib/page-title"
 import { useEffect, useMemo } from "react"
 
@@ -58,7 +56,6 @@ function TaskListPageBody({
   rows: TaskBoardRow[] | undefined
 }) {
   const {
-    config,
     viewFilters,
     viewMatchMode,
     overlayFilters,
@@ -70,7 +67,6 @@ function TaskListPageBody({
     if (!rows) return []
     const visible = filterTaskRowsForListPage({
       rows,
-      scope: config.scope,
       viewFilters,
       viewMatchMode,
       overlayFilters,
@@ -82,7 +78,6 @@ function TaskListPageBody({
       grouping: effectiveKanbanGrouping(display, "status"),
     })
   }, [
-    config.scope,
     display,
     overlayFilters,
     overlayMatchMode,
@@ -109,7 +104,7 @@ function TaskListPageBody({
     return (
       <KanbanBoard
         groups={groups}
-        renderCard={(row: TaskBoardRow) => <TaskCard row={row} />}
+        renderCard={(row, index) => <TaskCard row={row} defer={index >= 10} />}
         getItemKey={(row) => row.task._id}
         emptyLabel="No tasks in this column"
       />
@@ -119,7 +114,7 @@ function TaskListPageBody({
   return (
     <GroupedListBoard
       groups={groups}
-      renderRow={(row) => <TaskRow row={row} />}
+      renderRow={(row, index) => <TaskRow row={row} defer={index >= 24} />}
       getRowKey={(row) => row.task._id}
       itemLabel={(count) => `${String(count)} task${count === 1 ? "" : "s"}`}
     />
@@ -127,11 +122,13 @@ function TaskListPageBody({
 }
 
 function TaskListPageData({ emptyMessage }: { emptyMessage: string }) {
-  const { config, viewFilters, viewMatchMode } = useTaskListPage()
-  const currentUser = useQuery(api.users.queries.currentUser)
+  const { config, viewFilters, viewMatchMode, activePresetId, activeViewId } =
+    useTaskListPage()
+  const currentUser = useCurrentSession()?.user
   const rows = useQuery(
     api.tasks.board.listForBoard,
-    currentUser === undefined
+    (activePresetId === null && activeViewId === null) ||
+      (activeViewId !== null && currentUser === undefined)
       ? "skip"
       : {
           ...taskBoardQueryFilters(
@@ -139,6 +136,7 @@ function TaskListPageData({ emptyMessage }: { emptyMessage: string }) {
             viewMatchMode,
             currentUser?._id ?? null
           ),
+          ...(activePresetId === "my-tasks" ? { assignedToMe: true } : {}),
           ...(config.scope.type === "team"
             ? { teamId: config.scope.teamId }
             : {}),
@@ -154,8 +152,7 @@ function TaskListPageData({ emptyMessage }: { emptyMessage: string }) {
       header={<TaskListNavbar />}
       filtersRow={
         <TaskListFilterBar
-          filterPopover={<TasksFilterPopover rows={rows} />}
-          filterChips={<TasksFilterChips rows={rows} />}
+          rows={rows}
           columnOptions={[...TASK_DISPLAY_OPTIONS]}
         />
       }
@@ -186,18 +183,7 @@ export function TaskListPage({
   teamId?: Id<"teams">
   emptyMessage?: string
 }) {
-  const team = useQuery(
-    api.teams.queries.getAccessible,
-    teamId !== undefined ? { teamId } : "skip"
-  )
-  const teamConfig = useMemo(
-    () =>
-      team !== undefined && team !== null
-        ? teamTaskListConfig(team._id, team.name)
-        : null,
-    [team]
-  )
-
+  const team = useAccessibleTeam(teamId)
   if (teamId === undefined) {
     return (
       <TaskListPageContent
@@ -223,13 +209,9 @@ export function TaskListPage({
     )
   }
 
-  if (teamConfig === null) {
-    return <Page.Status variant="loading" message="Loading team tasks…" />
-  }
-
   return (
     <TaskListPageContent
-      config={teamConfig}
+      config={teamTaskListConfig(team._id, team.name)}
       emptyMessage={
         emptyMessage ?? "No tasks match your filters for this team."
       }

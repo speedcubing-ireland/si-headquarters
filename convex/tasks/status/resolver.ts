@@ -1,8 +1,11 @@
+import { groupBy } from "@/convex/utils"
+import { listDirectTasks, checkedDirectTasks } from "@/convex/tasks/readIndex"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import type { TASK_KINDS } from "@/convex/tasks/kind"
 import {
   buildTaskReviewState,
+  checkedReviewers,
   getTaskReviewParts,
   type TaskReviewParts,
   type TaskReviewState,
@@ -10,6 +13,7 @@ import {
 import {
   assertStandardStatusCommand,
   getCurrentFlowStepIndexFromTasks,
+  getCurrentFlowStepIndexFromStatuses,
   getFlowChildState,
   getFlowParentStatusOptions,
   getProgress,
@@ -67,38 +71,23 @@ export interface TaskWithStatusView {
   statusView: TaskStatusView
 }
 
-export type TaskStatusPatch = Partial<
-  Pick<Doc<"tasks">, "kind" | "order" | "status" | "statusIntent">
+export type TaskStatusFields = Pick<
+  Doc<"tasks">,
+  "kind" | "status" | "statusIntent"
 >
-
-interface ChildViewBuildOptions {
-  knownTaskId?: Id<"tasks">
-  knownDirectSubtasks?: Doc<"tasks">[]
-}
-
-const MAX_DIRECT_SUBTASKS = 200
-const MAX_PHASE_TASKS = 200
 
 export class TaskStatusLoader {
   private readonly ctx: StatusReadCtx
-  private readonly getPendingPatch: (
+  private readonly getPendingStatus?: (
     taskId: Id<"tasks">
-  ) => TaskStatusPatch | undefined
-
-  readonly stats = {
-    taskReads: 0,
-    childReads: 0,
-    phaseTaskReads: 0,
-    reviewReads: 0,
-  }
+  ) => TaskStatusFields | undefined
 
   private readonly taskCache = new Map<
     Id<"tasks">,
     Promise<Doc<"tasks"> | null>
   >()
-  private readonly childCache = new Map<Id<"tasks">, Promise<Doc<"tasks">[]>>()
-  private readonly phaseTaskCache = new Map<
-    Id<"phases">,
+  private readonly children = new Map<
+    Doc<"tasks">["parent"]["id"],
     Promise<Doc<"tasks">[]>
   >()
   private readonly reviewCache = new Map<
@@ -108,65 +97,42 @@ export class TaskStatusLoader {
 
   constructor(
     ctx: StatusReadCtx,
-    getPendingPatch: (
-      taskId: Id<"tasks">
-    ) => TaskStatusPatch | undefined = () => undefined
+    getPendingStatus?: (taskId: Id<"tasks">) => TaskStatusFields | undefined
   ) {
     this.ctx = ctx
-    this.getPendingPatch = getPendingPatch
+    this.getPendingStatus = getPendingStatus
   }
 
-  /**
-   * Seed the task, direct-subtask and phase-task caches from tasks the caller
-   * has already loaded, so bulk readers (the board, the home dashboard) do not
-   * issue one indexed read per task. `tasks` must hold every task of each root
-   * it touches: a task's children and its phase siblings share its root, so a
-   * whole-root load makes the child and phase lists complete.
-   */
-  primeTasks(tasks: Doc<"tasks">[]) {
-    const childrenByParentId = new Map<Id<"tasks">, Doc<"tasks">[]>()
-    const tasksByPhaseId = new Map<Id<"phases">, Doc<"tasks">[]>()
-
-    for (const task of tasks) {
+  primeChildren(
+    parentId: Doc<"tasks">["parent"]["id"],
+    children: Doc<"tasks">[]
+  ) {
+    this.children.set(
+      parentId,
+      Promise.resolve(children.sort(compareTasksByOrder))
+    )
+    for (const task of children)
       this.taskCache.set(task._id, Promise.resolve(task))
-      if (!childrenByParentId.has(task._id)) {
-        childrenByParentId.set(task._id, [])
-      }
+  }
 
-      if (task.parent.type === "tasks") {
-        const siblings = childrenByParentId.get(task.parent.id) ?? []
-        siblings.push(task)
-        childrenByParentId.set(task.parent.id, siblings)
-      } else {
-        const siblings = tasksByPhaseId.get(task.parent.id) ?? []
-        siblings.push(task)
-        tasksByPhaseId.set(task.parent.id, siblings)
-      }
+  // Priming a partial phase would cache missing children as empty lists.
+  primeTasks(tasks: Doc<"tasks">[], phaseIds: Id<"phases">[] = []) {
+    const groups = groupBy(tasks, (task) => task.parent.id)
+    for (const id of phaseIds) if (!groups.has(id)) groups.set(id, [])
+    for (const task of tasks) {
+      if (!groups.has(task._id)) groups.set(task._id, [])
     }
-
-    for (const [taskId, children] of childrenByParentId) {
-      this.childCache.set(taskId, Promise.resolve(children))
-    }
-    for (const [phaseId, phaseTasks] of tasksByPhaseId) {
-      this.phaseTaskCache.set(phaseId, Promise.resolve(phaseTasks))
+    for (const [id, children] of groups) {
+      this.primeChildren(id, children)
     }
   }
 
-  /**
-   * Seed the review cache for `taskIds` from already-loaded reviewer and
-   * override rows. Every listed task is primed, including those with no rows.
-   */
   primeReviewParts(
     taskIds: Iterable<Id<"tasks">>,
     reviewers: Doc<"taskReviewers">[],
     overrides: Doc<"taskReviewOverrides">[]
   ) {
-    const reviewersByTaskId = new Map<Id<"tasks">, Doc<"taskReviewers">[]>()
-    for (const reviewer of reviewers) {
-      const taskReviewers = reviewersByTaskId.get(reviewer.taskId) ?? []
-      taskReviewers.push(reviewer)
-      reviewersByTaskId.set(reviewer.taskId, taskReviewers)
-    }
+    const reviewersByTaskId = groupBy(reviewers, (row) => row.taskId)
     const overrideByTaskId = new Map(
       overrides.map((override) => [override.taskId, override])
     )
@@ -183,145 +149,78 @@ export class TaskStatusLoader {
   }
 
   async getTask(taskId: Id<"tasks">): Promise<Doc<"tasks"> | null> {
-    const existing = this.taskCache.get(taskId)
-    if (existing)
-      return applyTaskPatch(await existing, this.getPendingPatch(taskId))
-
-    const taskPromise = this.ctx.db.get("tasks", taskId)
-    this.taskCache.set(taskId, taskPromise)
-    this.stats.taskReads += 1
-
-    return applyTaskPatch(await taskPromise, this.getPendingPatch(taskId))
+    let task = this.taskCache.get(taskId)
+    if (!task) {
+      task = this.ctx.db.get("tasks", taskId)
+      this.taskCache.set(taskId, task)
+    }
+    const doc = await task
+    return doc && this.withPendingStatus(doc)
   }
 
-  async getDirectSubtasks(
-    taskId: Id<"tasks">,
-    limit = MAX_DIRECT_SUBTASKS
-  ): Promise<Doc<"tasks">[]> {
-    const existing = this.childCache.get(taskId)
-    if (existing) return this.applyPendingAndSort(await existing)
-
-    const subtasksPromise = this.ctx.db
-      .query("tasks")
-      .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
-        q.eq("parent.type", "tasks").eq("parent.id", taskId)
-      )
-      .order("asc")
-      .take(limit + 1)
-    this.childCache.set(taskId, subtasksPromise)
-    this.stats.childReads += 1
-
-    const subtasks = await subtasksPromise
-    if (subtasks.length > limit) {
-      throw new Error(`Task has more than ${String(limit)} direct subtasks`)
-    }
-
-    return this.applyPendingAndSort(subtasks)
+  getDirectSubtasks(taskId: Id<"tasks">) {
+    return this.getChildren({ type: "tasks", id: taskId })
   }
 
-  async getPhaseTasks(phaseId: Id<"phases">): Promise<Doc<"tasks">[]> {
-    const existing = this.phaseTaskCache.get(phaseId)
-    if (existing) return this.applyPendingAndSort(await existing)
-
-    const tasksPromise = this.ctx.db
-      .query("tasks")
-      .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
-        q.eq("parent.type", "phases").eq("parent.id", phaseId)
-      )
-      .order("asc")
-      .take(MAX_PHASE_TASKS + 1)
-    this.phaseTaskCache.set(phaseId, tasksPromise)
-    this.stats.phaseTaskReads += 1
-
-    const tasks = await tasksPromise
-    if (tasks.length > MAX_PHASE_TASKS) {
-      throw new Error(
-        `Phase has more than ${String(MAX_PHASE_TASKS)} direct tasks`
-      )
+  private async getChildren(parent: Doc<"tasks">["parent"]) {
+    let children = this.children.get(parent.id)
+    if (!children) {
+      children = listDirectTasks(this.ctx, parent)
+      this.children.set(parent.id, children)
     }
+    const tasks = checkedDirectTasks(await children)
+    return this.getPendingStatus
+      ? tasks.map((task) => this.withPendingStatus(task))
+      : tasks
+  }
 
-    return this.applyPendingAndSort(tasks)
+  private withPendingStatus(task: Doc<"tasks">) {
+    const status = this.getPendingStatus?.(task._id)
+    return status ? { ...task, ...status } : task
+  }
+
+  getPhaseTasks(phaseId: Id<"phases">) {
+    return this.getChildren({ type: "phases", id: phaseId })
   }
 
   async getReviewParts(taskId: Id<"tasks">): Promise<TaskReviewParts> {
     const existing = this.reviewCache.get(taskId)
-    if (existing) return await existing
+    if (existing) {
+      const parts = await existing
+      checkedReviewers(parts.reviewers)
+      return parts
+    }
 
     const partsPromise = getTaskReviewParts(this.ctx, taskId)
     this.reviewCache.set(taskId, partsPromise)
-    this.stats.reviewReads += 1
 
     return await partsPromise
+  }
+
+  async getStatusInputs(taskId: Id<"tasks">) {
+    const [subtasks, review] = await Promise.all([
+      this.getDirectSubtasks(taskId),
+      this.getReviewState(taskId),
+    ])
+    return {
+      subtasks,
+      review,
+      progress: getProgress(subtasks.map((task) => task.status)),
+    }
   }
 
   async getReviewState(taskId: Id<"tasks">): Promise<TaskReviewState> {
     return buildTaskReviewState(await this.getReviewParts(taskId))
   }
-
-  private applyPendingAndSort(tasks: Doc<"tasks">[]): Doc<"tasks">[] {
-    return tasks
-      .map((task) => applyTaskPatchToTask(task, this.getPendingPatch(task._id)))
-      .sort(compareTasksByOrder)
-  }
-}
-
-function applyTaskPatch(
-  task: Doc<"tasks"> | null,
-  patch: TaskStatusPatch | undefined
-): Doc<"tasks"> | null {
-  return task && patch ? { ...task, ...patch } : task
-}
-
-function applyTaskPatchToTask(
-  task: Doc<"tasks">,
-  patch: TaskStatusPatch | undefined
-): Doc<"tasks"> {
-  return patch ? { ...task, ...patch } : task
 }
 
 function compareTasksByOrder(a: Doc<"tasks">, b: Doc<"tasks">) {
-  const orderCompare = a.order.localeCompare(b.order)
-  if (orderCompare !== 0) return orderCompare
+  if (a.order !== b.order) return a.order < b.order ? -1 : 1
   return a._creationTime - b._creationTime
 }
 
 export function getParentTaskId(task: Doc<"tasks">): Id<"tasks"> | null {
   return task.parent.type === "tasks" ? task.parent.id : null
-}
-
-export async function getDirectSubtasks(
-  ctx: StatusReadCtx,
-  taskId: Id<"tasks">,
-  limit = MAX_DIRECT_SUBTASKS
-): Promise<Doc<"tasks">[]> {
-  return await new TaskStatusLoader(ctx).getDirectSubtasks(taskId, limit)
-}
-
-export async function getTaskStatusView(
-  ctx: StatusReadCtx,
-  task: Doc<"tasks">,
-  directSubtasks?: Doc<"tasks">[]
-): Promise<TaskStatusView> {
-  const loader = new TaskStatusLoader(ctx)
-  return await buildTaskStatusView(loader, task, directSubtasks)
-}
-
-export async function getTaskStatusViewWithFlowPosition(
-  ctx: StatusReadCtx,
-  task: Doc<"tasks">,
-  directSubtasks?: Doc<"tasks">[]
-): Promise<TaskStatusView> {
-  const loader = new TaskStatusLoader(ctx)
-  return await buildTaskStatusViewWithFlowPosition(loader, task, directSubtasks)
-}
-
-export async function getSubtasksWithStatusViews(
-  ctx: StatusReadCtx,
-  parentTask: Doc<"tasks">,
-  directSubtasks?: Doc<"tasks">[]
-): Promise<TaskWithStatusView[]> {
-  const loader = new TaskStatusLoader(ctx)
-  return await buildSubtasksWithStatusViews(loader, parentTask, directSubtasks)
 }
 
 export async function previewFlowReopenForTask(
@@ -336,13 +235,10 @@ export async function previewFlowReopenForTask(
 
 export async function previewFlowReopenForStatusChange(
   ctx: StatusReadCtx,
-  taskId: Id<"tasks">,
+  task: Doc<"tasks">,
   requestedStatus: TaskStatusCommand
 ): Promise<TaskReopenPreview> {
   const loader = new TaskStatusLoader(ctx)
-  const task = await loader.getTask(taskId)
-  if (!task) throw new Error("Task not found")
-
   const view = await buildTaskStatusViewWithFlowPosition(loader, task)
   if (
     !view.isManuallyEditable ||
@@ -355,9 +251,7 @@ export async function previewFlowReopenForStatusChange(
     return noFlowReopenPreview(task._id)
   }
 
-  const subtasks = await loader.getDirectSubtasks(task._id)
-  const review = await loader.getReviewState(task._id)
-  const progress = getProgress(subtasks.map((subtask) => subtask.status))
+  const { review, progress } = view
   assertStandardStatusCommand(requestedStatus, review, progress)
 
   const nextStatus = resolveStandardEffectiveStatus({
@@ -374,12 +268,9 @@ export async function previewFlowReopenForStatusChange(
 
 export async function buildTaskStatusView(
   loader: TaskStatusLoader,
-  task: Doc<"tasks">,
-  directSubtasks?: Doc<"tasks">[]
+  task: Doc<"tasks">
 ): Promise<TaskStatusView> {
-  const subtasks = directSubtasks ?? (await loader.getDirectSubtasks(task._id))
-  const review = await loader.getReviewState(task._id)
-  const progress = getProgress(subtasks.map((subtask) => subtask.status))
+  const { subtasks, review, progress } = await loader.getStatusInputs(task._id)
 
   if (task.kind === "flow" && subtasks.length > 0) {
     return getFlowTaskStatusView(task, review, progress, subtasks)
@@ -390,38 +281,25 @@ export async function buildTaskStatusView(
 
 export async function buildTaskStatusViewWithFlowPosition(
   loader: TaskStatusLoader,
-  task: Doc<"tasks">,
-  directSubtasks?: Doc<"tasks">[]
+  task: Doc<"tasks">
 ): Promise<TaskStatusView> {
-  const view = await buildTaskStatusView(loader, task, directSubtasks)
-  const parentTaskId = getParentTaskId(task)
-  if (!parentTaskId) return view
-
-  const parentTask = await loader.getTask(parentTaskId)
-  if (parentTask?.kind !== "flow") return view
-
-  const siblings = await loader.getDirectSubtasks(parentTask._id)
-  if (siblings.length === 0) return view
-
-  const siblingViews = await buildChildStatusViews(loader, siblings, {
-    knownTaskId: task._id,
-    knownDirectSubtasks: directSubtasks,
-  })
-  const siblingIndex = siblings.findIndex((sibling) => sibling._id === task._id)
-  if (siblingIndex === -1) return view
-
-  return applyFlowPositions(parentTask, siblings, siblingViews)[siblingIndex]
-    .statusView
+  const parent =
+    task.parent.type === "tasks" ? await loader.getTask(task.parent.id) : null
+  if (parent?.kind !== "flow") return buildTaskStatusView(loader, task)
+  const siblings = await buildSubtasksWithStatusViews(loader, parent)
+  const current = siblings.find((sibling) => sibling.task._id === task._id)
+  if (!current) throw new Error("Task missing from parent")
+  return current.statusView
 }
 
 export async function buildSubtasksWithStatusViews(
   loader: TaskStatusLoader,
-  parentTask: Doc<"tasks">,
-  directSubtasks?: Doc<"tasks">[]
+  parentTask: Doc<"tasks">
 ): Promise<TaskWithStatusView[]> {
-  const subtasks =
-    directSubtasks ?? (await loader.getDirectSubtasks(parentTask._id))
-  const statusViews = await buildChildStatusViews(loader, subtasks)
+  const subtasks = await loader.getDirectSubtasks(parentTask._id)
+  const statusViews = await Promise.all(
+    subtasks.map((task) => buildTaskStatusView(loader, task))
+  )
 
   if (parentTask.kind !== "flow" || subtasks.length === 0) {
     return subtasks.map((task, index) => ({
@@ -433,20 +311,16 @@ export async function buildSubtasksWithStatusViews(
   return applyFlowPositions(parentTask, subtasks, statusViews)
 }
 
-/**
- * Status views for every task directly under a phase.
- *
- * Only direct children, because a parent task's `effectiveStatus` already folds
- * its subtasks in: a parent with outstanding children resolves to
- * `in-progress`, never `done`.
- */
 export async function buildPhaseTaskStatusViews(
   loader: TaskStatusLoader,
   phaseId: Id<"phases">
-): Promise<TaskStatusView[]> {
+): Promise<TaskWithStatusView[]> {
   const tasks = await loader.getPhaseTasks(phaseId)
   return await Promise.all(
-    tasks.map((task) => buildTaskStatusView(loader, task))
+    tasks.map(async (task) => ({
+      task,
+      statusView: await buildTaskStatusView(loader, task),
+    }))
   )
 }
 
@@ -533,40 +407,14 @@ function getFlowTaskStatusView(
   }
 }
 
-function getCurrentFlowStepIndexFromViews(
-  subtaskViews: TaskStatusView[]
-): number | null {
-  const index = subtaskViews.findIndex(
-    (view) => !isTerminalComplete(view.effectiveStatus)
-  )
-
-  return index === -1 ? null : index
-}
-
-async function buildChildStatusViews(
-  loader: TaskStatusLoader,
-  tasks: Doc<"tasks">[],
-  options: ChildViewBuildOptions = {}
-): Promise<TaskStatusView[]> {
-  return await Promise.all(
-    tasks.map(async (task) =>
-      buildTaskStatusView(
-        loader,
-        task,
-        task._id === options.knownTaskId
-          ? options.knownDirectSubtasks
-          : await loader.getDirectSubtasks(task._id)
-      )
-    )
-  )
-}
-
 function applyFlowPositions(
   parentTask: Doc<"tasks">,
   tasks: Doc<"tasks">[],
   statusViews: TaskStatusView[]
 ): TaskWithStatusView[] {
-  const currentIndex = getCurrentFlowStepIndexFromViews(statusViews)
+  const currentIndex = getCurrentFlowStepIndexFromStatuses(
+    statusViews.map((view) => view.effectiveStatus)
+  )
   const parentIsBacklog = isBacklogIntent(parentTask.statusIntent)
 
   return tasks.map((task, index) => ({
@@ -593,7 +441,7 @@ function applyFlowChildPosition(
       ...view,
       isManuallyEditable: false,
       statusOptions: [],
-      availableActions: ["reopen"],
+      availableActions: view.kind === "flow" ? [] : ["reopen"],
     }
   }
 
@@ -664,15 +512,10 @@ export async function buildFlowReopenPreview(
     currentTask = parent
   }
 
-  return {
-    willReopenFlowStep: false,
-    taskId: task._id,
-    flowId: null,
-    reopenedStepId: null,
-  }
+  return noFlowReopenPreview(task._id)
 }
 
-function noFlowReopenPreview(taskId: Id<"tasks">): TaskReopenPreview {
+export function noFlowReopenPreview(taskId: Id<"tasks">): TaskReopenPreview {
   return {
     willReopenFlowStep: false,
     taskId,

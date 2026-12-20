@@ -1,3 +1,8 @@
+import {
+  MAX_TASK_LABELS,
+  TASK_LABEL_LIMIT_MESSAGE,
+} from "@/convex/tasks/labels/constants"
+import { toast } from "sonner"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { useQuery } from "convex/react"
@@ -90,6 +95,10 @@ function TaskLabelSelectorControl({
       searchable
       onOpenChange={setOpen}
       onValueChange={(labelIds) => {
+        if (labelIds.length > MAX_TASK_LABELS) {
+          toast.error(TASK_LABEL_LIMIT_MESSAGE)
+          return
+        }
         onChange(labelIds)
       }}
     >

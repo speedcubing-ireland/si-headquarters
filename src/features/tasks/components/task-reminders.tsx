@@ -13,7 +13,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
-import { useMutation, useQuery } from "convex/react"
+import type { TaskPageData } from "@/features/shared/page-data"
+import { useMutation } from "convex/react"
 import { addDays, set } from "date-fns"
 import { fromZonedTime, toZonedTime } from "date-fns-tz"
 import {
@@ -179,10 +180,11 @@ export function TaskRemindersDialog({ taskId }: { taskId: Id<"tasks"> }) {
   )
 }
 
-export function TaskPendingReminders({ taskId }: { taskId: Id<"tasks"> }) {
-  const reminders = useQuery(api.notifications.reminders.listForTask, {
-    taskId,
-  })
+export function TaskPendingReminders({
+  reminders,
+}: {
+  reminders: TaskPageData["reminders"]
+}) {
   const cancelReminder = useMutation(api.notifications.reminders.cancel)
   const [cancellingId, setCancellingId] = useState<Id<"taskReminders"> | null>(
     null
@@ -201,7 +203,7 @@ export function TaskPendingReminders({ taskId }: { taskId: Id<"tasks"> }) {
     }
   }
 
-  if (reminders === undefined || reminders.length === 0) return null
+  if (reminders.length === 0) return null
 
   return (
     <section className="col-span-full rounded-md border bg-card p-3">

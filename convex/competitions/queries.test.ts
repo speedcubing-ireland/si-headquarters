@@ -15,7 +15,7 @@ import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
 
 describe("competition queries", () => {
-  test("people query hydrates competition people independently", async () => {
+  test("competition page includes the lead, delegate and organisers", async () => {
     const t = convexTest(schema, modules)
     const { viewerId, competitionId, compLeadId, leadDelegateId, organiserId } =
       await t.run(async (ctx) => {
@@ -57,14 +57,14 @@ describe("competition queries", () => {
       })
     const viewer = t.withIdentity({ subject: viewerId })
 
-    const people = await viewer.query(api.competitions.queries.getPeople, {
+    const page = await viewer.query(api.competitions.queries.getPageRoot, {
       id: competitionId,
     })
 
-    expect(people.competition._id).toBe(competitionId)
-    expect(people.people.compLead?._id).toBe(compLeadId)
-    expect(people.people.leadDelegate?._id).toBe(leadDelegateId)
-    expect(people.people.organisers.map((user) => user._id)).toEqual([
+    expect(page?._id).toBe(competitionId)
+    expect(page?.peopleDetails.compLead?._id).toBe(compLeadId)
+    expect(page?.peopleDetails.leadDelegate?._id).toBe(leadDelegateId)
+    expect(page?.peopleDetails.organisers.map((user) => user._id)).toEqual([
       organiserId,
     ])
   })
@@ -372,11 +372,13 @@ async function getPhaseProgress(
   viewerId: Id<"users">,
   competitionId: Id<"competitions">
 ) {
-  return await t
+  const view = await t
     .withIdentity({ subject: viewerId })
-    .query(api.competitions.queries.getCurrentPhaseProgress, {
-      id: competitionId,
+    .query(api.tasks.queries.getSubtaskView, {
+      owner: { type: "competitions", id: competitionId },
+      today: "2026-12-19",
     })
+  return view.currentPhaseProgress
 }
 
 async function insertCompetition(

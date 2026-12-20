@@ -1,18 +1,16 @@
+import { isWatchingObject } from "@/convex/subscriptions/index"
+import { projectScope } from "@/convex/projects/validators"
 import { query, type QueryCtx } from "@/convex/_generated/server"
 import type { Doc } from "@/convex/_generated/dataModel"
 import { requirePrincipal } from "@/convex/permissions/principal"
+import { createPublicUserReader } from "@/convex/users/queries"
 import {
   canReadProject,
-  canUpdateProject,
-  requireProjectForRead,
+  projectAccess,
+  listProjectMembers,
 } from "@/convex/projects/access"
 import {
-  buildCurrentPhaseProgress,
-  NO_CURRENT_PHASE_PROGRESS,
-} from "@/convex/phases/progress"
-import {
   hydrateProjectCard,
-  hydrateProjectLead,
   hydrateProjectMembers,
 } from "@/convex/projects/model"
 import { v } from "convex/values"
@@ -21,70 +19,39 @@ const MAX_PROJECT_CARDS = 200
 
 type ProjectScope = Doc<"projects">["scope"]
 
-function assertBounded<T>(rows: T[], limit: number, message: string): T[] {
-  if (rows.length > limit) {
-    throw new Error(message)
-  }
-  return rows
-}
-
 async function listProjectsForScope(ctx: QueryCtx, scope: ProjectScope) {
-  const projects =
-    scope.type === "global"
-      ? await ctx.db
-          .query("projects")
-          .withIndex("by_scope_type", (q) => q.eq("scope.type", "global"))
-          .take(MAX_PROJECT_CARDS + 1)
-      : await ctx.db
-          .query("projects")
-          .withIndex("by_scope_type_and_scope_id", (q) =>
-            q.eq("scope.type", "teams").eq("scope.id", scope.id)
-          )
-          .take(MAX_PROJECT_CARDS + 1)
-
-  return assertBounded(
-    projects,
-    MAX_PROJECT_CARDS,
-    "Too many projects to show at once."
-  )
+  const projects = await ctx.db
+    .query("projects")
+    .withIndex("by_scope_type_and_scope_id", (q) =>
+      scope.type === "global"
+        ? q.eq("scope.type", "global")
+        : q.eq("scope.type", "teams").eq("scope.id", scope.id)
+    )
+    .take(MAX_PROJECT_CARDS + 1)
+  if (projects.length > MAX_PROJECT_CARDS)
+    throw new Error("Too many projects to show at once.")
+  return projects
 }
 
-async function listProjectCardsForScope(ctx: QueryCtx, scope: ProjectScope) {
-  const principal = await requirePrincipal(ctx)
-  const readable = []
-
-  for (const project of await listProjectsForScope(ctx, scope)) {
-    if (await canReadProject(ctx, principal, project)) {
-      readable.push(await hydrateProjectCard(ctx, project))
-    }
-  }
-
-  return [...readable].sort((left, right) =>
-    left.name.localeCompare(right.name)
-  )
-}
-
-export const listGlobalCards = query({
-  args: {},
-  handler: async (ctx) => {
-    return await listProjectCardsForScope(ctx, { type: "global" })
-  },
-})
-
-export const listForTeamCards = query({
-  args: {
-    teamId: v.id("teams"),
-  },
-  handler: async (ctx, args) => {
-    const team = await ctx.db.get("teams", args.teamId)
-    if (team === null) {
-      return []
-    }
-
-    return await listProjectCardsForScope(ctx, {
-      type: "teams",
-      id: args.teamId,
-    })
+export const listCards = query({
+  args: { scope: projectScope },
+  handler: async (ctx, { scope }) => {
+    const [principal, projects, team] = await Promise.all([
+      requirePrincipal(ctx),
+      listProjectsForScope(ctx, scope),
+      scope.type === "teams" ? ctx.db.get("teams", scope.id) : undefined,
+    ])
+    if (team === null) return []
+    const cards = await Promise.all(
+      projects.map(async (project) =>
+        (await canReadProject(ctx, principal, project))
+          ? hydrateProjectCard(ctx, project)
+          : null
+      )
+    )
+    return cards
+      .filter((card) => card !== null)
+      .sort((left, right) => left.name.localeCompare(right.name))
   },
 })
 
@@ -93,16 +60,30 @@ export const getPageRoot = query({
     id: v.id("projects"),
   },
   handler: async (ctx, args) => {
-    const principal = await requirePrincipal(ctx)
-    const project = await ctx.db.get("projects", args.id)
+    const [principal, project, rows] = await Promise.all([
+      requirePrincipal(ctx),
+      ctx.db.get("projects", args.id),
+      listProjectMembers(ctx, args.id),
+    ])
     if (project === null) {
       return null
     }
 
-    if (!(await canReadProject(ctx, principal, project))) {
+    const { canRead, canUpdate } = projectAccess(principal, project, rows)
+    if (!canRead) {
       return null
     }
 
+    const readUser = createPublicUserReader(ctx)
+    const [isWatching, phase, lead, members] = await Promise.all([
+      isWatchingObject(ctx, principal.userId, {
+        type: "projects",
+        id: args.id,
+      }),
+      project.phaseId === null ? null : ctx.db.get("phases", project.phaseId),
+      readUser(project.leadUserId),
+      hydrateProjectMembers(ctx, rows, readUser),
+    ])
     return {
       _id: project._id,
       name: project.name,
@@ -111,71 +92,9 @@ export const getPageRoot = query({
       scope: project.scope,
       leadUserId: project.leadUserId,
       phaseId: project.phaseId,
-      canUpdate: await canUpdateProject(ctx, principal, project),
-    }
-  },
-})
-
-export const getProperties = query({
-  args: {
-    id: v.id("projects"),
-  },
-  handler: async (ctx, args) => {
-    const { project } = await requireProjectForRead(ctx, args.id)
-    const phase =
-      project.phaseId === null
-        ? null
-        : await ctx.db.get("phases", project.phaseId)
-
-    return {
-      project,
+      canUpdate,
+      isWatching,
       phase,
-    }
-  },
-})
-
-export const getCurrentPhaseProgress = query({
-  args: {
-    id: v.id("projects"),
-  },
-  handler: async (ctx, args) => {
-    const { project } = await requireProjectForRead(ctx, args.id)
-    if (project.phaseId === null) {
-      return NO_CURRENT_PHASE_PROGRESS
-    }
-
-    return await buildCurrentPhaseProgress(ctx, project.phaseId)
-  },
-})
-
-export const getLead = query({
-  args: {
-    id: v.id("projects"),
-  },
-  handler: async (ctx, args) => {
-    const { project } = await requireProjectForRead(ctx, args.id)
-    const lead = await hydrateProjectLead(ctx, project.leadUserId)
-
-    return {
-      project,
-      lead,
-    }
-  },
-})
-
-export const getPeople = query({
-  args: {
-    id: v.id("projects"),
-  },
-  handler: async (ctx, args) => {
-    const { project } = await requireProjectForRead(ctx, args.id)
-    const [lead, members] = await Promise.all([
-      hydrateProjectLead(ctx, project.leadUserId),
-      hydrateProjectMembers(ctx, project._id),
-    ])
-
-    return {
-      project,
       lead,
       members,
     }

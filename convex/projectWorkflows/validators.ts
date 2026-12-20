@@ -74,12 +74,6 @@ export const projectWorkflowRow = v.object({
   definition: projectWorkflowDefinitionMeta,
 })
 
-export const projectWorkflowRunRow = v.object({
-  _id: v.id("workflowRuns"),
-  _creationTime: v.number(),
-  ...projectWorkflowRunFields,
-})
-
 export type ProjectWorkflowId = Infer<typeof projectWorkflowId>
 export type ProjectWorkflowTrigger = Infer<typeof projectWorkflowTrigger>
 export type ProjectWorkflowRunStatus = Infer<typeof projectWorkflowRunStatus>

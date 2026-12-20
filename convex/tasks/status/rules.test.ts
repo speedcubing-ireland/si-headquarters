@@ -25,7 +25,6 @@ function reviewState(status: TaskReviewState["status"]): TaskReviewState {
     hasPendingReviews,
     isApproved: status === "approved",
     isOverridden: false,
-    override: null,
   }
 }
 

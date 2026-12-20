@@ -1,4 +1,3 @@
-import { collectAll } from "@/convex/utils"
 import { query } from "@/convex/_generated/server"
 import { requirePrincipal } from "@/convex/permissions/principal"
 import { loadTaskBoardData } from "@/convex/tasks/boardData"
@@ -10,26 +9,31 @@ export const listForBoard = query({
   args: {
     teamId: v.optional(v.id("teams")),
     assignedToMe: v.optional(v.boolean()),
+    competitionId: v.optional(v.string()),
+    phaseId: v.optional(v.string()),
     effectiveStatuses: v.optional(v.array(taskStatusType)),
   },
   returns: v.array(taskBoardRow),
   handler: async (ctx, args) => {
     const principal = await requirePrincipal(ctx)
     if (args.effectiveStatuses?.length === 0) return []
-    const data = await loadTaskBoardData(ctx, principal, args)
-    if (data.selectedTaskIds.size === 0) return []
-    // A whole board benefits from bulk label reads; scoped views hydrate lazily.
-    const preloadedLabels =
-      args.teamId === undefined && args.assignedToMe !== true
-        ? await Promise.all([
-            collectAll(ctx, "taskLabelAssignments"),
-            collectAll(ctx, "taskLabels"),
-          ]).then(([assignments, labels]) => ({ assignments, labels }))
-        : undefined
-    const reader = await createTaskBoardReader(ctx, {
-      ...data,
-      preloadedLabels,
+    const competitionId =
+      args.competitionId === undefined
+        ? undefined
+        : ctx.db.normalizeId("competitions", args.competitionId)
+    const phaseId =
+      args.phaseId === undefined
+        ? undefined
+        : ctx.db.normalizeId("phases", args.phaseId)
+    if (competitionId === null || phaseId === null) return []
+    const data = await loadTaskBoardData(ctx, principal, {
+      teamId: args.teamId,
+      assignedToMe: args.assignedToMe ?? false,
+      competitionId,
+      phaseId,
     })
+    if (!data.selectedTaskIds.size) return []
+    const reader = createTaskBoardReader(ctx, data)
     const summaries = await reader.getSummaries({
       effectiveStatuses: args.effectiveStatuses,
     })

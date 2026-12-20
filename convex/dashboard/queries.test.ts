@@ -8,6 +8,7 @@ import type { MutationCtx } from "@/convex/_generated/server"
 import { TEAM_NAMES } from "@/convex/permissions/shared"
 import schema from "@/convex/schema"
 import {
+  insertSeedTask,
   insertBlankCompetition,
   insertBlankProject,
   insertCompetitionPhase,
@@ -15,10 +16,6 @@ import {
   insertTestUser,
   withVolunteerTestClient,
 } from "@/convex/testHelpers"
-import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
 import { modules } from "@/convex/test.setup"
 
 const TEST_TODAY = "2026-06-08"
@@ -35,19 +32,9 @@ async function insertTask(
     dueDate?: string | null
   }
 ) {
-  const parent = { type: "phases", id: input.phaseId } as const
-  return await ctx.db.insert("tasks", {
-    name: input.name,
-    description: null,
-    parent,
-    ...taskRootPatch(await deriveTaskRootContextFromParent(ctx, parent)),
-    order: input.order,
-    assigneeIds: input.assigneeIds ?? null,
-    owner: input.owner ?? null,
-    dueDate: input.dueDate ?? null,
-    kind: "standard",
-    status: input.status,
-    statusIntent: { type: "manual", status: input.status },
+  return await insertSeedTask(ctx, {
+    ...input,
+    parent: { type: "phases", id: input.phaseId },
   })
 }
 
@@ -231,7 +218,7 @@ describe("dashboard home", () => {
     })
     const actionsByTaskId = new Map(
       [...home.actionNeeded, ...home.assignedWork].map((item) => [
-        item.task.task._id,
+        item.task._id,
         item,
       ])
     )
@@ -311,7 +298,7 @@ describe("dashboard home", () => {
       today: TEST_TODAY,
     })
     const teamReviewAction = home.actionNeeded.find(
-      (item) => item.task.task._id === teamReviewTaskId
+      (item) => item.task._id === teamReviewTaskId
     )
 
     expect(teamReviewAction).toMatchObject({
@@ -354,15 +341,13 @@ describe("dashboard home", () => {
     })
 
     expect(
-      home.actionNeeded.find((item) => item.task.task._id === overdueTaskId)
-        ?.reason
+      home.actionNeeded.find((item) => item.task._id === overdueTaskId)?.reason
     ).toBe("overdue")
     expect(
-      home.actionNeeded.some((item) => item.task.task._id === dueTodayTaskId)
+      home.actionNeeded.some((item) => item.task._id === dueTodayTaskId)
     ).toBe(false)
     expect(
-      home.assignedWork.find((item) => item.task.task._id === dueTodayTaskId)
-        ?.reason
+      home.assignedWork.find((item) => item.task._id === dueTodayTaskId)?.reason
     ).toBe("assigned-todo")
   })
 
@@ -422,7 +407,7 @@ describe("dashboard home", () => {
       ...home.actionNeeded,
       ...home.assignedWork,
       ...home.stewardOverdue,
-    ].map((item) => item.task.task._id)
+    ].map((item) => item.task._id)
 
     expect(surfacedTaskIds).toContain(liveTaskId)
     expect(surfacedTaskIds).not.toContain(completedTaskId)
@@ -577,11 +562,11 @@ describe("dashboard home", () => {
 
     expect(
       home.actionNeeded.some(
-        (item) => item.task.task._id === taskId && item.reason === "review"
+        (item) => item.task._id === taskId && item.reason === "review"
       )
     ).toBe(false)
     expect(
-      home.assignedWork.find((item) => item.task.task._id === taskId)
+      home.assignedWork.find((item) => item.task._id === taskId)
     ).toMatchObject({
       reason: "in-progress",
     })
@@ -628,14 +613,14 @@ describe("dashboard home", () => {
       today: TEST_TODAY,
     })
     const actionNeededIds = new Set(
-      home.actionNeeded.map((item) => item.task.task._id)
+      home.actionNeeded.map((item) => item.task._id)
     )
 
     expect(actionNeededIds.has(ids.ownedBacklogTaskId)).toBe(false)
     expect(actionNeededIds.has(ids.blockingBacklogTaskId)).toBe(false)
 
     const assignedWorkIds = new Set(
-      home.assignedWork.map((item) => item.task.task._id)
+      home.assignedWork.map((item) => item.task._id)
     )
     expect(assignedWorkIds.has(ids.blockingBacklogTaskId)).toBe(false)
   })
@@ -674,7 +659,7 @@ describe("dashboard home", () => {
       today: TEST_TODAY,
     })
     const action = home.actionNeeded.find(
-      (item) => item.task.task._id === carryOverTaskId
+      (item) => item.task._id === carryOverTaskId
     )
 
     expect(action).toMatchObject({
@@ -717,10 +702,10 @@ describe("dashboard home", () => {
       .withIdentity({ subject: compLeadId })
       .query(api.dashboard.queries.getHome, { today: TEST_TODAY })
 
-    expect(home.stewardOverdue.map((item) => item.task.task._id)).toContain(
+    expect(home.stewardOverdue.map((item) => item.task._id)).toContain(
       overdueTaskId
     )
-    expect(home.actionNeeded.map((item) => item.task.task._id)).not.toContain(
+    expect(home.actionNeeded.map((item) => item.task._id)).not.toContain(
       overdueTaskId
     )
     expect(home.stewardOverdue[0]).toMatchObject({
@@ -754,7 +739,7 @@ describe("dashboard home", () => {
       .withIdentity({ subject: projectLeadId })
       .query(api.dashboard.queries.getHome, { today: TEST_TODAY })
 
-    expect(home.stewardOverdue.map((item) => item.task.task._id)).toContain(
+    expect(home.stewardOverdue.map((item) => item.task._id)).toContain(
       overdueTaskId
     )
   })

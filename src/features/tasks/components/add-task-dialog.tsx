@@ -1,14 +1,12 @@
 import * as TaskAssigneeSelector from "@/components/data-selectors/task-assignee-selector"
 import * as TaskDateSelector from "@/components/data-selectors/task-date-selector"
+import { OPEN_TASK_STATUSES } from "@/convex/tasks/status/validators"
 import type { TaskLabelOption } from "@/components/data-selectors/task-label-display"
 import * as TaskLabelSelector from "@/components/data-selectors/task-label-selector"
 import * as TaskParentSelector from "@/components/data-selectors/task-parent-selector"
 import * as TaskOwnerSelector from "@/components/data-selectors/task-owner-selector"
 import { useAssignmentTeams } from "@/components/data-selectors/use-assignment-teams"
-import {
-  resolveSelectedTaskOwner,
-  toTaskViewAssignees,
-} from "@/components/data-selectors/task-selector-model"
+import { toTaskViewAssignees } from "@/convex/tasks/assignees"
 import * as TaskStatusSelector from "@/components/data-selectors/task-status-selector"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,7 +20,10 @@ import { Input } from "@/components/ui/input"
 import { ResponsiveModal } from "@/components/ui/responsive-modal"
 import { api } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
-import type { SubtaskViewOwner, TaskSubtaskView } from "@/convex/tasks/queries"
+import type {
+  SubtaskViewOwner,
+  TaskSubtaskView,
+} from "@/convex/tasks/subtaskView"
 import { MarkdownEditorField } from "@/features/shared/markdown-editor-field"
 import { useMutation, useQuery } from "convex/react"
 import { PlusIcon } from "lucide-react"
@@ -32,8 +33,6 @@ type TaskStatus = Doc<"tasks">["status"]
 type TaskAssigneeIds = Doc<"tasks">["assigneeIds"]
 type TaskOwnerRef = Doc<"tasks">["owner"]
 type TaskParentRef = NonNullable<TaskSubtaskView["defaultParent"]>
-
-const INITIAL_STATUS_OPTIONS = ["backlog", "to-do", "in-progress"] as const
 
 export function AddTaskDialog({
   children,
@@ -70,13 +69,13 @@ export function AddTaskDialog({
     return selected
   }, [labelIds, labels])
   const assigneeState = useMemo(
-    () => toTaskViewAssignees(assigneeIds, undefined),
+    () => toTaskViewAssignees(assigneeIds),
     [assigneeIds]
   )
-  const selectedOwner = useMemo(
-    () => resolveSelectedTaskOwner(owner, undefined, teams),
-    [owner, teams]
-  )
+  const selectedTeam =
+    owner?.type === "teams"
+      ? teams?.find((team) => team._id === owner.id)
+      : undefined
 
   const resetForm = () => {
     setName("")
@@ -199,7 +198,7 @@ export function AddTaskDialog({
                     statusView={{
                       effectiveStatus: initialStatus,
                       isManuallyEditable: true,
-                      statusOptions: [...INITIAL_STATUS_OPTIONS],
+                      statusOptions: [...OPEN_TASK_STATUSES],
                     }}
                     onChange={(status) => {
                       if (status !== "auto") {
@@ -224,7 +223,9 @@ export function AddTaskDialog({
                     <FieldLabel>Owner</FieldLabel>
                     <TaskOwnerSelector.PropertyButton
                       value={owner}
-                      selectedOwner={selectedOwner}
+                      selectedOwner={
+                        selectedTeam && { ...selectedTeam, type: "teams" }
+                      }
                       scope={parentScope}
                       disabled={isSubmitting}
                       onChange={setOwner}

@@ -7,110 +7,46 @@ import { TASK_STATUSES } from "@/convex/tasks/status/validators"
 import { convexTest } from "convex-test"
 import { describe, expect, test, vi } from "vitest"
 import { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
-import type { MutationCtx } from "@/convex/_generated/server"
 import schema from "@/convex/schema"
 import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
-import { insertSeedTask, withVolunteerTestClient } from "@/convex/testHelpers"
+  insertBlankCompetition,
+  insertCompetitionPhase,
+  insertSeedTask,
+  withVolunteerTestClient,
+} from "@/convex/testHelpers"
 import { modules } from "@/convex/test.setup"
-
-async function insertCompetition(ctx: MutationCtx) {
-  return await ctx.db.insert("competitions", {
-    name: "Board Open",
-    description: null,
-    people: {
-      compLead: null,
-      leadDelegate: null,
-      organisers: [],
-    },
-    compDates: {
-      from: null,
-      to: null,
-    },
-    phaseId: null,
-  })
-}
-
-async function insertPhase(
-  ctx: MutationCtx,
-  competitionId: Id<"competitions">
-) {
-  return await ctx.db.insert("phases", {
-    name: "Main",
-    owner: {
-      type: "competitions",
-      id: competitionId,
-    },
-    sortKey: "a",
-    color: "gray",
-  })
-}
 
 describe("task board", () => {
   test("listForBoard includes subtask summary on parents with direct children", async () => {
     const t = convexTest(schema, modules)
     const { client } = await withVolunteerTestClient(t)
     const { parentId, childAId, childBId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId)
-      const parentId = await ctx.db.insert("tasks", {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Main",
+        "a"
+      )
+      const parentId = await insertSeedTask(ctx, {
         name: "Parent",
-        description: null,
         parent: { type: "phases", id: phaseId },
-        ...taskRootPatch(
-          await deriveTaskRootContextFromParent(ctx, {
-            type: "phases",
-            id: phaseId,
-          })
-        ),
         order: "a",
-        assigneeIds: null,
-        owner: null,
-        dueDate: null,
-        kind: "standard",
         status: "in-progress",
-        statusIntent: { type: "manual", status: "in-progress" },
       })
-      const childAId = await ctx.db.insert("tasks", {
+      const parent = { type: "tasks", id: parentId } as const
+      const childAId = await insertSeedTask(ctx, {
         name: "Child A",
-        description: null,
-        parent: { type: "tasks", id: parentId },
-        ...taskRootPatch(
-          await deriveTaskRootContextFromParent(ctx, {
-            type: "tasks",
-            id: parentId,
-          })
-        ),
+        parent,
         order: "a",
-        assigneeIds: null,
-        owner: null,
-        dueDate: null,
-        kind: "standard",
         status: "done",
-        statusIntent: { type: "manual", status: "done" },
       })
-      const childBId = await ctx.db.insert("tasks", {
+      const childBId = await insertSeedTask(ctx, {
         name: "Child B",
-        description: null,
-        parent: { type: "tasks", id: parentId },
-        ...taskRootPatch(
-          await deriveTaskRootContextFromParent(ctx, {
-            type: "tasks",
-            id: parentId,
-          })
-        ),
+        parent,
         order: "b",
-        assigneeIds: null,
-        owner: null,
-        dueDate: null,
-        kind: "standard",
         status: "to-do",
-        statusIntent: { type: "manual", status: "to-do" },
       })
-
       return { parentId, childAId, childBId }
     })
 
@@ -135,8 +71,13 @@ describe("board loading cost and scoped results", () => {
     const { teamId, parentId, currentId, futureId } = await t.run(
       async (ctx) => {
         const teamId = await ctx.db.insert("teams", { name: "Operations" })
-        const competitionId = await insertCompetition(ctx)
-        const phaseId = await insertPhase(ctx, competitionId)
+        const competitionId = await insertBlankCompetition(ctx)
+        const phaseId = await insertCompetitionPhase(
+          ctx,
+          competitionId,
+          "Main",
+          "a"
+        )
         const parentId = await insertSeedTask(ctx, {
           parent: { type: "phases", id: phaseId },
           order: "a",
@@ -174,10 +115,9 @@ describe("board loading cost and scoped results", () => {
       )
     )
     expect(scoped.map((row) => row.task._id)).toEqual([currentId, futureId])
-    expect(scoped[0].path.subtaskTitleId).toBe(parentId)
+    expect(scoped[0].parent?.id).toBe(parentId)
     expect(scoped[0].statusView.isManuallyEditable).toBe(true)
     expect(scoped[1].statusView.effectiveStatus).toBe("backlog")
-    // Stored to-do on a future flow step must not pass the effective status filter.
     expect(
       await client.query(api.tasks.board.listForBoard, {
         teamId,
@@ -191,17 +131,22 @@ describe("board loading cost and scoped results", () => {
     const { userId, teamId, taskIds } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", { name: "Organiser" })
       const teamId = await ctx.db.insert("teams", { name: "Operations" })
-      const visibleCompetitionId = await insertCompetition(ctx)
+      const visibleCompetitionId = await insertBlankCompetition(ctx)
       await ctx.db.patch("competitions", visibleCompetitionId, {
         people: { compLead: null, leadDelegate: null, organisers: [userId] },
       })
-      const privateCompetitionId = await insertCompetition(ctx)
+      const privateCompetitionId = await insertBlankCompetition(ctx)
       const taskIds = []
       for (const competitionId of [
         visibleCompetitionId,
         privateCompetitionId,
       ]) {
-        const phaseId = await insertPhase(ctx, competitionId)
+        const phaseId = await insertCompetitionPhase(
+          ctx,
+          competitionId,
+          "Main",
+          "a"
+        )
         const taskId = await insertSeedTask(ctx, {
           parent: { type: "phases", id: phaseId },
           order: "a",
@@ -212,7 +157,12 @@ describe("board loading cost and scoped results", () => {
         })
         taskIds.push(taskId)
       }
-      const privatePhaseId = await insertPhase(ctx, privateCompetitionId)
+      const privatePhaseId = await insertCompetitionPhase(
+        ctx,
+        privateCompetitionId,
+        "Main",
+        "a"
+      )
       const unrelatedId = await insertSeedTask(ctx, {
         parent: { type: "phases", id: privatePhaseId },
         order: "a",
@@ -233,12 +183,17 @@ describe("board loading cost and scoped results", () => {
     ).toEqual(rows)
   })
 
-  test("summary pass does no label reads; display hydration reads only the selected task", async () => {
+  test("summaries skip display lookups and only selected rows load labels and people", async () => {
     const t = convexTest(schema, modules)
-    const { client } = await withVolunteerTestClient(t)
+    const { client, userId } = await withVolunteerTestClient(t)
     const taskIds = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId)
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Main",
+        "a"
+      )
       const labelId = await ctx.db.insert("taskLabels", {
         code: "OPS",
         name: "Operations",
@@ -251,6 +206,7 @@ describe("board loading cost and scoped results", () => {
           order: String(index).padStart(3, "0"),
           status: index > 0 && index % 2 === 0 ? "done" : "to-do",
         })
+        await ctx.db.patch("tasks", taskId, { assigneeIds: [userId] })
         await ctx.db.insert("taskLabelAssignments", { taskId, labelId })
         taskIds.push(taskId)
       }
@@ -278,7 +234,7 @@ describe("board loading cost and scoped results", () => {
           collectAll(ctx, "taskReviewOverrides"),
           collectAll(ctx, "taskBlockers"),
         ])
-        const reader = await createTaskBoardReader(ctx, {
+        const reader = createTaskBoardReader(ctx, {
           selectedTaskIds: new Set(taskIds),
           tasks,
           phases,
@@ -303,6 +259,9 @@ describe("board loading cost and scoped results", () => {
         expect(
           getSpy.mock.calls.filter(([table]) => table === "taskLabels")
         ).toHaveLength(0)
+        expect(
+          getSpy.mock.calls.filter(([table]) => table === "users")
+        ).toHaveLength(0)
         const open = await reader.getSummaries({
           effectiveStatuses: TASK_STATUSES.filter(
             (status) => status !== "done" && status !== "cancelled"
@@ -321,6 +280,9 @@ describe("board loading cost and scoped results", () => {
         expect(await reader.hydrateRows(selected)).toEqual(
           baseline.filter((row) => row.task._id === taskIds[0])
         )
+        expect(
+          getSpy.mock.calls.filter(([table]) => table === "users")
+        ).toHaveLength(1)
         expect(
           querySpy.mock.calls.filter(
             ([table]) => table === "taskLabelAssignments"

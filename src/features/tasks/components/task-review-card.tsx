@@ -15,7 +15,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { api } from "@/convex/_generated/api"
-import { useMutation, useQuery } from "convex/react"
+import { useMutation } from "convex/react"
 import type {
   TaskReviewerDetailsForTask,
   TaskReviewOverrideDetails,
@@ -133,24 +133,18 @@ function ReviewerRow({
   )
 }
 
-export function TaskReviewCard({ taskId }: { taskId: Id<"tasks"> }) {
-  const taskReviewDetails = useQuery(
-    api.tasks.reviews.queries.getReviewerDetailsForTask,
-    {
-      taskId,
-    }
-  )
-
-  const override = taskReviewDetails?.override
-  const reviewers = taskReviewDetails?.reviewers ?? []
+export function TaskReviewCard({
+  taskId,
+  taskReviewDetails,
+}: {
+  taskId: Id<"tasks">
+  taskReviewDetails: TaskReviewerDetailsForTask
+}) {
+  const { override, reviewers } = taskReviewDetails
 
   const createOverride = useMutation(
     api.tasks.reviews.mutations.overrideApproval
   )
-
-  if (taskReviewDetails === undefined) {
-    return null
-  }
 
   if (reviewers.length === 0 && !override) {
     return null

@@ -69,7 +69,6 @@ const schema = defineSchema(
     ),
     competitionOrganiserInvites: competitionOrganiserInvitesTable,
     projects: defineTable(projectsFields)
-      .index("by_scope_type", ["scope.type"])
       .index("by_scope_type_and_scope_id", ["scope.type", "scope.id"])
       .index("by_leadUserId", ["leadUserId"]),
     projectMembers: defineTable(projectMemberFields)
@@ -108,7 +107,18 @@ const schema = defineSchema(
     wcaPhaseMappings: defineTable(wcaPhaseMappingsFields).index("by_key", [
       "key",
     ]),
-    tasks: defineTable(tasksFields)
+    taskAssignees: defineTable({
+      taskId: v.id("tasks"),
+      userId: v.id("users"),
+      phaseId: v.id("phases"),
+    })
+      .index("by_userId", ["userId"])
+      .index("by_taskId", ["taskId"]),
+    tasks: defineTable({
+      ...tasksFields,
+      readIndexVersion: v.optional(v.literal(1)),
+    })
+      .index("by_readIndexVersion", ["readIndexVersion"])
       .index("by_parent_type_and_parent_id_and_order", [
         "parent.type",
         "parent.id",
@@ -120,26 +130,47 @@ const schema = defineSchema(
         "root.id",
         "templateKey",
       ])
-      .index("by_rootPhase_id", ["rootPhase.id"])
+      .index("by_rootPhase_id_and_status_and_statusIntent_status_and_dueDate", [
+        "rootPhase.id",
+        "status",
+        "statusIntent.status",
+        "dueDate",
+      ])
       .index("by_owner_type_and_owner_id", ["owner.type", "owner.id"])
       .index("by_dueDate", ["dueDate"])
       .searchIndex("search_name", { searchField: "name" }),
     taskLabels: defineTable(taskLabelsFields).index("by_code", ["code"]),
-    taskLabelAssignments: defineTable(taskLabelAssignments)
+    taskLabelAssignments: defineTable({
+      ...taskLabelAssignments,
+      phaseId: v.optional(v.id("phases")),
+    })
+      .index("by_phaseId", ["phaseId"])
       .index("by_taskId_and_labelId", ["taskId", "labelId"])
       .index("by_labelId_and_taskId", ["labelId", "taskId"]),
-    taskReviewers: defineTable(taskReviewerFields)
+    taskReviewers: defineTable({
+      ...taskReviewerFields,
+      phaseId: v.optional(v.id("phases")),
+    })
+      .index("by_phaseId", ["phaseId"])
       .index("by_taskId", ["taskId"])
-      .index("by_taskId_and_reviewer_type_and_reviewer_id", [
-        "taskId",
+      .index("by_reviewer_type_and_reviewer_id_and_taskId", [
         "reviewer.type",
         "reviewer.id",
+        "taskId",
       ]),
-    taskReviewOverrides: defineTable(taskReviewOverrideFields).index(
-      "by_taskId",
-      ["taskId"]
-    ),
-    taskBlockers: defineTable(taskBlockersFields)
+    taskReviewOverrides: defineTable({
+      ...taskReviewOverrideFields,
+      phaseId: v.optional(v.id("phases")),
+    })
+      .index("by_phaseId", ["phaseId"])
+      .index("by_taskId", ["taskId"]),
+    taskBlockers: defineTable({
+      ...taskBlockersFields,
+      blockedPhaseId: v.optional(v.id("phases")),
+      blockingPhaseId: v.optional(v.id("phases")),
+    })
+      .index("by_blockedPhaseId", ["blockedPhaseId"])
+      .index("by_blockingPhaseId", ["blockingPhaseId"])
       .index("by_blockedTaskId_and_blockingTaskId", [
         "blockedTaskId",
         "blockingTaskId",

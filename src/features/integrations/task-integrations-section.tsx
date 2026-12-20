@@ -1,16 +1,16 @@
-import { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
+import type { api } from "@/convex/_generated/api"
+import type { FunctionReturnType } from "convex/server"
 import { TASK_INTEGRATION_CARDS } from "@/plugins/integrations/registry"
-import { useQuery } from "convex/react"
 
-export function TaskIntegrationsSection({ taskId }: { taskId: Id<"tasks"> }) {
-  const integrations = useQuery(
-    api.integrations.taskIntegrations.queries.listForTask,
-    {
-      taskId,
-    }
-  )
-
+export function TaskIntegrationsSection({
+  integrations,
+}: {
+  integrations:
+    | FunctionReturnType<
+        typeof api.integrations.taskIntegrations.queries.listForTask
+      >
+    | undefined
+}) {
   if (integrations === undefined || integrations.length === 0) {
     return null
   }

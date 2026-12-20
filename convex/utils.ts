@@ -1,8 +1,34 @@
-import type { Doc, TableNames } from "@/convex/_generated/dataModel"
+import type { Doc, Id, TableNames } from "@/convex/_generated/dataModel"
 import type { QueryCtx } from "@/convex/_generated/server"
 import { v, type Infer, type Validator } from "convex/values"
 
 type DbReader = Pick<QueryCtx, "db">
+
+export function cachedReader<Key, Value>(
+  read: (key: Key) => Promise<Value>,
+  cache = new Map<Key, Promise<Value>>()
+) {
+  return (key: Key) => {
+    const existing = cache.get(key)
+    if (existing) return existing
+    const result = read(key)
+    cache.set(key, result)
+    return result
+  }
+}
+
+export function normalizeIds<T extends TableNames>(
+  ctx: DbReader,
+  table: T,
+  ids: string[]
+): Id<T>[] {
+  const normalized = new Set<Id<T>>()
+  for (const id of ids) {
+    const valid = ctx.db.normalizeId(table, id)
+    if (valid !== null) normalized.add(valid)
+  }
+  return [...normalized]
+}
 
 export async function collectAll<T extends TableNames>(
   ctx: DbReader,
@@ -59,4 +85,15 @@ export function literalUnion<
     ...rest.map((value) => v.literal(value))
   )
   return validator
+}
+
+export function groupBy<T, K>(rows: readonly T[], keyOf: (row: T) => K) {
+  const groups = new Map<K, T[]>()
+  for (const row of rows) {
+    const key = keyOf(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return groups
 }

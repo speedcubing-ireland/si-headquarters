@@ -1,3 +1,4 @@
+import type { useTaskFields } from "@/features/tasks/use-task-fields"
 import {
   buildTaskPathCandidates,
   DEFAULT_TASK_PATH_FONT,
@@ -6,14 +7,15 @@ import {
   type TaskPathLayoutInput,
 } from "@/components/data-views/task-path-layout"
 import * as TaskLabelSelector from "@/components/data-selectors/task-label-selector"
-import { api } from "@/convex/_generated/api"
-import type { TaskInlineRow } from "@/features/tasks/task-inline-row"
-import { taskInlineIndicatorPropsFromRow } from "@/features/subtasks/task-inline-indicator-props"
+import type { TaskInlineRow } from "@/convex/tasks/inlineRow"
+import {
+  subtaskProgressText,
+  taskInlineIndicatorPropsFromRow,
+} from "@/features/subtasks/task-inline-indicator-props"
 import { TaskInlineIndicators } from "@/features/subtasks/task-inline-indicators"
 import { useMeasuredElement } from "@/hooks/use-measured-element"
 import { cn } from "@/lib/utils"
 import { Link } from "@tanstack/react-router"
-import { useMutation } from "convex/react"
 import { ChevronRightIcon } from "lucide-react"
 import { useMemo, type ReactNode } from "react"
 
@@ -48,33 +50,37 @@ function TaskPathLink({
   )
 }
 
-export function TaskPathCell({ row }: { row: TaskInlineRow }) {
-  const setLabels = useMutation(api.tasks.mutations.setTaskLabels)
+export function TaskPathCell({
+  row,
+  labelSelector,
+}: {
+  row: TaskInlineRow
+  labelSelector: ReturnType<typeof useTaskFields>["labels"]
+}) {
   const [rootRef, rootMeasurement] = useMeasuredElement(DEFAULT_TASK_PATH_FONT)
   const primaryLabel = row.labels.at(0)
 
   const pathInput = useMemo((): TaskPathLayoutInput => {
     return {
-      taskTitle: row.path.taskTitle,
-      subtaskTitle: row.path.subtaskTitle,
-      subtaskIndicator: row.path.subtaskIndicator,
-      hasBlockIndicator: row.blockers.openCount > 0,
+      taskTitle: row.task.name,
+      subtaskTitle: row.parent?.name ?? "",
+      subtaskIndicator: subtaskProgressText(row.statusView.progress),
+      hasBlockIndicator: row.openBlockers.length > 0,
       labels: {
         count: row.labels.length,
         primaryName: primaryLabel?.name,
       },
       textFont: rootMeasurement.font,
-      subtaskTitleId: row.path.subtaskTitleId,
+      subtaskTitleId: row.parent?.id ?? null,
     }
   }, [
     primaryLabel?.name,
     rootMeasurement.font,
-    row.blockers.openCount,
+    row.openBlockers.length,
     row.labels.length,
-    row.path.subtaskIndicator,
-    row.path.subtaskTitle,
-    row.path.subtaskTitleId,
-    row.path.taskTitle,
+    row.parent,
+    row.statusView.progress,
+    row.task.name,
   ])
 
   const pathCandidates = useMemo(
@@ -109,8 +115,8 @@ export function TaskPathCell({ row }: { row: TaskInlineRow }) {
       <div className="flex min-w-0 shrink-0 flex-nowrap items-center gap-1">
         {layout.taskText.length > 0 ? (
           <TaskPathLink
-            taskId={row.path.taskTitleId}
-            title={row.path.taskTitle}
+            taskId={row.task._id}
+            title={row.task.name}
             className="font-medium text-foreground"
           >
             {layout.taskText}
@@ -118,13 +124,13 @@ export function TaskPathCell({ row }: { row: TaskInlineRow }) {
         ) : null}
         {layout.taskText.length > 0 &&
         layout.subtaskText.length > 0 &&
-        row.path.subtaskTitleId !== null ? (
+        row.parent !== null ? (
           <ChevronRightIcon className="size-4 shrink-0 self-center text-muted-foreground" />
         ) : null}
-        {layout.subtaskText.length > 0 && row.path.subtaskTitleId !== null ? (
+        {layout.subtaskText.length > 0 && row.parent !== null ? (
           <TaskPathLink
-            taskId={row.path.subtaskTitleId}
-            title={row.path.subtaskTitle}
+            taskId={row.parent.id}
+            title={row.parent.name}
             className={cn(
               layout.taskText.length > 0
                 ? "text-muted-foreground"
@@ -138,16 +144,12 @@ export function TaskPathCell({ row }: { row: TaskInlineRow }) {
       </div>
       {primaryLabel !== undefined ? (
         <TaskLabelSelector.CompactButton
+          {...labelSelector}
           displayText={layout.labelText}
-          selectedLabels={row.labels}
           showSelectedLabelsTooltip={showLabelTooltip}
-          value={row.labels.map((label) => label._id)}
           variant="icon"
           size="default"
           className="ml-auto shrink-0 self-center"
-          onChange={(labelIds) => {
-            void setLabels({ id: row.task._id, labelIds })
-          }}
         />
       ) : null}
     </div>

@@ -1,3 +1,5 @@
+import { useTaskFields } from "@/features/tasks/use-task-fields"
+import type { TaskPageData } from "@/features/shared/page-data"
 import * as TaskDateSelector from "@/components/data-selectors/task-date-selector"
 import {
   Card,
@@ -9,12 +11,10 @@ import {
 } from "@/components/ui/card"
 import { api } from "@/convex/_generated/api"
 import { TaskInlineIndicators } from "@/features/subtasks/task-inline-indicators"
-import type { FunctionReturnType } from "convex/server"
 import { useMutation } from "convex/react"
 import { CornerDownRightIcon } from "lucide-react"
 import { Streamdown } from "streamdown"
 import { Badge } from "@/components/ui/badge"
-import type { Id } from "@/convex/_generated/dataModel"
 import { EditDetailsFormDialog } from "@/features/shared/edit-details-form-dialog"
 import { ObjectWatchButton } from "@/features/subscriptions/object-watch-button"
 import DynamicActionButton from "./dynamic-action-button"
@@ -22,21 +22,20 @@ import { RouterButton } from "@/components/ui/router-button"
 import { PHASE_COLOR_CLASSES } from "@/components/data-selectors/phase-meta"
 import { TaskRemindersDialog } from "@/features/tasks/components/task-reminders"
 
-type TaskDetails = FunctionReturnType<typeof api.tasks.queries.getDetails>
-
-function ParentLink({ parent }: { parent: TaskDetails["parent"] }) {
+function ParentLink({ parent }: { parent: TaskPageData["parent"] }) {
   if (!parent) return null
 
   if (parent.type === "phases") {
-    const root = parent.competition ?? parent.project
-    if (root === null) return null
+    const { root } = parent
 
     return (
       <>
         <CornerDownRightIcon className="size-4" />
         <RouterButton
-          to={parent.competition ? `/competitions/$id` : `/projects/$id`}
-          params={{ id: root._id }}
+          to={
+            root.type === "competitions" ? `/competitions/$id` : `/projects/$id`
+          }
+          params={{ id: root.id }}
           variant="outline"
           size="sm"
         >
@@ -74,23 +73,14 @@ function ParentLink({ parent }: { parent: TaskDetails["parent"] }) {
 }
 
 export function TaskDetailsCard({
-  taskId,
   taskDetails,
 }: {
-  taskId: Id<"tasks">
-  taskDetails:
-    | FunctionReturnType<typeof api.tasks.queries.getDetails>
-    | undefined
+  taskDetails: TaskPageData
 }) {
-  const setDueDate = useMutation(api.tasks.mutations.setTaskDueDate)
+  const { dueDate } = useTaskFields(taskDetails)
   const updateDetails = useMutation(api.tasks.mutations.setTaskDetails)
 
-  if (taskDetails === undefined) {
-    return null
-  }
-
-  const task = taskDetails.task
-  const parent = taskDetails.parent
+  const { task, parent } = taskDetails
 
   return (
     <Card className="col-span-full">
@@ -98,12 +88,7 @@ export function TaskDetailsCard({
         <CardTitle className="text-2xl">{task.name}</CardTitle>
         <div className="flex flex-wrap items-center gap-1 pt-1">
           <ParentLink parent={parent} />
-          <TaskDateSelector.CompactButton
-            value={task.dueDate}
-            onChange={(dueDate) => {
-              void setDueDate({ id: task._id, dueDate })
-            }}
-          />
+          <TaskDateSelector.CompactButton {...dueDate} />
         </div>
         <CardAction>
           <EditDetailsFormDialog
@@ -121,9 +106,12 @@ export function TaskDetailsCard({
         <Streamdown>{task.description ?? "Enter a description..."}</Streamdown>
       </CardContent>
       <CardFooter className="flex gap-2">
-        <DynamicActionButton task={task} />
-        <ObjectWatchButton object={{ type: "tasks", id: taskId }} />
-        <TaskRemindersDialog taskId={taskId} />
+        <DynamicActionButton {...taskDetails} />
+        <ObjectWatchButton
+          isWatching={taskDetails.isWatching}
+          object={{ type: "tasks", id: task._id }}
+        />
+        <TaskRemindersDialog taskId={task._id} />
       </CardFooter>
     </Card>
   )

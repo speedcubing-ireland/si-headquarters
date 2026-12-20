@@ -16,10 +16,13 @@ import {
 import { TaskStatusIcon } from "@/features/tasks/status"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
-import type { TaskBlockerView } from "@/convex/tasks/blockers/validators"
+import type {
+  TaskBlockerView,
+  TaskBlockersForTask,
+} from "@/convex/tasks/blockers/validators"
 import { AddTaskBlockerButton } from "@/features/tasks/components/add-task-blocker-button"
 import { Link } from "@tanstack/react-router"
-import { useMutation, useQuery } from "convex/react"
+import { useMutation } from "convex/react"
 import {
   ArrowLeftToLineIcon,
   ArrowRightToLineIcon,
@@ -62,7 +65,7 @@ function BlockerItem({
   item: TaskBlockerView
   onRemove: (edgeId: Id<"taskBlockers">) => void
 }) {
-  const assignee = item.task.assignees.primaryUser
+  const assignee = item.task.assignee
 
   return (
     <Item
@@ -104,10 +107,13 @@ function BlockerItem({
   )
 }
 
-export function TaskBlockersCard({ taskId }: { taskId: Id<"tasks"> }) {
-  const blockers = useQuery(api.tasks.blockers.queries.getForTask, {
-    id: taskId,
-  })
+export function TaskBlockersCard({
+  taskId,
+  blockers,
+}: {
+  taskId: Id<"tasks">
+  blockers: TaskBlockersForTask | undefined
+}) {
   const removeBlocker = useMutation(api.tasks.blockers.mutations.removeBlocker)
 
   if (blockers === undefined) {

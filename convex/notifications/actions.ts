@@ -2,10 +2,8 @@ import { internalMutation } from "@/convex/_generated/server"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { nextConfiguredReminderTime } from "@/convex/notifications/localTime"
-import {
-  assignTaskAndNotify,
-  scheduleTaskStatusNotifications,
-} from "@/convex/notifications/events"
+import { assignTask } from "@/convex/tasks/model"
+import { scheduleTaskStatusNotifications } from "@/convex/notifications/events"
 import { userDisplayName } from "@/convex/notifications/embeds"
 import {
   notificationAction,
@@ -17,7 +15,10 @@ import {
   canPerform,
 } from "@/convex/permissions/principal"
 import { v } from "convex/values"
-import { getMembership } from "@/convex/teams/model"
+import {
+  getTaskReviewers,
+  reviewerMatchesPrincipal,
+} from "@/convex/tasks/reviews/reviewState"
 import {
   concreteAssigneeIds,
   isClaimableAssigneeIds,
@@ -27,7 +28,6 @@ import {
   requestTaskStatusChange,
 } from "@/convex/tasks/status/recompute"
 import { organisationConfig } from "@/config/lib/organisation"
-const MAX_REVIEWERS_TO_APPROVE = 50
 
 async function userForDiscordId(ctx: MutationCtx, discordUserId: string) {
   const user = await ctx.db
@@ -67,11 +67,7 @@ async function runClaimTask(
     return "You cannot claim this task."
   }
 
-  await assignTaskAndNotify(ctx, {
-    taskId: task._id,
-    actorId: userId,
-    assigneeIds: [userId],
-  })
+  await assignTask(ctx, task, [userId], userId)
   return "Task claimed."
 }
 
@@ -109,32 +105,22 @@ async function runApproveTaskReview(
   const task = await ctx.db.get("tasks", taskId)
   if (task === null) return "This task no longer exists."
 
-  const reviewers = await ctx.db
-    .query("taskReviewers")
-    .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
-    .take(MAX_REVIEWERS_TO_APPROVE)
-  const now = Date.now()
-  const approvable: Id<"taskReviewers">[] = []
-
-  for (const reviewer of reviewers) {
-    if (reviewer.approvedAt !== null) continue
-    if (reviewer.reviewer.type === "users" && reviewer.reviewer.id === userId) {
-      approvable.push(reviewer._id)
-      continue
-    }
-    if (
-      reviewer.reviewer.type === "teams" &&
-      (await getMembership(ctx, reviewer.reviewer.id, userId)) !== null
-    ) {
-      approvable.push(reviewer._id)
-    }
-  }
-
+  const [principal, reviewers] = await Promise.all([
+    buildPrincipalForUserId(ctx, userId),
+    getTaskReviewers(ctx, taskId),
+  ])
+  const approvable = reviewers.filter(
+    ({ approvedAt, reviewer }) =>
+      approvedAt === null &&
+      principal !== null &&
+      reviewerMatchesPrincipal(reviewer, userId, principal.teamIds)
+  )
   if (approvable.length === 0) {
     return "There is no pending review for you to approve."
   }
 
-  for (const reviewerId of approvable) {
+  const now = Date.now()
+  for (const { _id: reviewerId } of approvable) {
     await ctx.db.patch("taskReviewers", reviewerId, {
       approvedAt: now,
       approvedBy: userId,

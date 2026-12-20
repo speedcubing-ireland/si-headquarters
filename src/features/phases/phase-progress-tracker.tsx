@@ -1,15 +1,12 @@
 import { Dot } from "@/components/data-selectors/phase-selector"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
-import { api } from "@/convex/_generated/api"
-import type { CompetitionOrProjectRef } from "@/convex/utils"
 import type { currentPhaseProgressValidator } from "@/convex/phases/progress"
 import { cn } from "@/lib/utils"
-import { useQuery } from "convex/react"
 import type { Infer } from "convex/values"
 import type { ReactNode } from "react"
 
-type PhaseProgressData = Infer<typeof currentPhaseProgressValidator>
+export type PhaseProgressData = Infer<typeof currentPhaseProgressValidator>
 
 const PROGRESS_TRACKER_HEIGHT_CLASS = "h-[76px]"
 
@@ -95,26 +92,4 @@ export function PhaseProgressTracker({
       </div>
     </ProgressTrackerFrame>
   )
-}
-
-function usePhaseProgress(owner: CompetitionOrProjectRef) {
-  const competitionProgress = useQuery(
-    api.competitions.queries.getCurrentPhaseProgress,
-    owner.type === "competitions" ? { id: owner.id } : "skip"
-  )
-  const projectProgress = useQuery(
-    api.projects.queries.getCurrentPhaseProgress,
-    owner.type === "projects" ? { id: owner.id } : "skip"
-  )
-
-  return owner.type === "competitions" ? competitionProgress : projectProgress
-}
-
-export function PhaseProgressTrackerForOwner({
-  owner,
-}: {
-  owner: CompetitionOrProjectRef
-}) {
-  const data = usePhaseProgress(owner)
-  return <PhaseProgressTracker data={data} />
 }

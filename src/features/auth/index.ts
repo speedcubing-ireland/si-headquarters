@@ -1,8 +1,7 @@
 export { AbilityProvider, Can } from "@/features/auth/ability-context"
 export {
-  AbilityContext,
   can,
-  useAbilityState,
+  useCurrentSession,
   useCan,
   type Action,
   type Permission,

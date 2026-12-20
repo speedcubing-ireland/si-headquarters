@@ -72,3 +72,24 @@ export const permissionValidator = v.object({
 export type Action = Infer<typeof actionValidator>
 export type Subject = Infer<typeof subjectValidator>
 export type Permission = Infer<typeof permissionValidator>
+
+function permissionMatches(
+  permission: Permission,
+  action: Action,
+  subject: Subject
+): boolean {
+  return (
+    (permission.action === action || permission.action === "manage") &&
+    (permission.subject === subject || permission.subject === "all")
+  )
+}
+
+export function can(
+  permissions: readonly Permission[],
+  action: Action,
+  subject: Subject
+): boolean {
+  return permissions.some((permission) =>
+    permissionMatches(permission, action, subject)
+  )
+}

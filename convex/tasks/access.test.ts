@@ -34,7 +34,7 @@ describe("task access", () => {
     })
 
     await expect(
-      t.query(api.tasks.queries.getDetails, { id: taskId })
+      t.query(api.tasks.queries.getPageRoot, { id: taskId })
     ).rejects.toThrow("Authentication required")
   })
 
@@ -65,7 +65,7 @@ describe("task access", () => {
     })
 
     const organiser = t.withIdentity({ subject: organiserId })
-    const details = await organiser.query(api.tasks.queries.getDetails, {
+    const details = await organiser.query(api.tasks.queries.getPageRoot, {
       id: taskId,
     })
 
@@ -138,7 +138,6 @@ describe("task access", () => {
         paginationOpts: { numItems: 50, cursor: null },
       })
     ).rejects.toThrow()
-    // Selected labels use the same scoped permission, independently of pages.
     expect(
       await organiser.query(api.users.queries.getSelected, {
         scope,
@@ -172,9 +171,9 @@ describe("task access", () => {
     })
 
     const assignee = t.withIdentity({ subject: assigneeId })
-    const status = await assignee.query(api.tasks.queries.getStatusView, {
-      id: taskId,
-    })
+    const status = (
+      await assignee.query(api.tasks.queries.getPageRoot, { id: taskId })
+    ).statusView
 
     expect(status.effectiveStatus).toBe("backlog")
   })
@@ -199,7 +198,7 @@ describe("task access", () => {
 
     const outsider = t.withIdentity({ subject: outsiderId })
     await expect(
-      outsider.query(api.tasks.queries.getDetails, { id: taskId })
+      outsider.query(api.tasks.queries.getPageRoot, { id: taskId })
     ).rejects.toThrow("You do not have access to this task")
   })
 

@@ -5,22 +5,15 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { api } from "@/convex/_generated/api"
-import type { Doc } from "@/convex/_generated/dataModel"
-import { useMutation, useQuery } from "convex/react"
-import type { FunctionReturnType } from "convex/server"
+import { useMutation } from "convex/react"
+import type { TaskPageData } from "@/features/shared/page-data"
 import { HandIcon, Undo2Icon, VibrateIcon } from "lucide-react"
 import { toast } from "sonner"
-import { isTerminalComplete } from "@/convex/tasks/status/rules"
-import { isClaimableAssigneeIds } from "@/convex/tasks/assignees"
 
-type NudgeEligibility = FunctionReturnType<
-  typeof api.notifications.nudge.getEligibility
->
+type NudgeEligibility = TaskPageData["nudgeEligibility"]
 
-function nudgeDisabledMessage(
-  eligibility: NudgeEligibility | undefined
-): string | null {
-  if (eligibility === undefined || eligibility.canNudge) return null
+function nudgeDisabledMessage(eligibility: NudgeEligibility): string | null {
+  if (eligibility.canNudge) return null
 
   switch (eligibility.reason) {
     case "claimed":
@@ -29,25 +22,21 @@ function nudgeDisabledMessage(
       return "This assignee was nudged recently. Try again in 24 hours."
     case "complete":
       return "This task is already complete."
-    case "missing_task":
     case "no_assignees":
       return null
   }
 }
 
-export default function DynamicActionButton({ task }: { task: Doc<"tasks"> }) {
+export default function DynamicActionButton({
+  task,
+  assignees,
+  statusView,
+  nudgeEligibility,
+}: TaskPageData) {
   const claimTask = useMutation(api.tasks.mutations.claimTask)
   const reopenTask = useMutation(api.tasks.mutations.reopenTask)
   const nudgeTask = useMutation(api.notifications.nudge.nudgeTask)
-  const canReopen = task.kind === "flow" && isTerminalComplete(task.status)
-  const canShowNudge =
-    !canReopen && Array.isArray(task.assigneeIds) && task.assigneeIds.length > 0
-  const nudgeEligibility = useQuery(
-    api.notifications.nudge.getEligibility,
-    canShowNudge ? { taskId: task._id } : "skip"
-  )
-
-  if (canReopen) {
+  if (statusView.availableActions.includes("reopen")) {
     return (
       <Button
         size="lg"
@@ -61,7 +50,7 @@ export default function DynamicActionButton({ task }: { task: Doc<"tasks"> }) {
     )
   }
 
-  if (isClaimableAssigneeIds(task.assigneeIds)) {
+  if (assignees.mode !== "assigned") {
     return (
       <Button
         size="lg"
@@ -75,7 +64,7 @@ export default function DynamicActionButton({ task }: { task: Doc<"tasks"> }) {
     )
   }
 
-  const canNudge = nudgeEligibility?.canNudge === true
+  const canNudge = nudgeEligibility.canNudge
   const disabledMessage = nudgeDisabledMessage(nudgeEligibility)
 
   const nudgeButton = (

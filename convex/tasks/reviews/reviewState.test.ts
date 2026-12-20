@@ -11,7 +11,10 @@ function makeParts(
     Doc<"taskReviewers">,
     "reviewer" | "approvedAt" | "approvedBy"
   >[],
-  override: Doc<"taskReviewOverrides"> | null = null
+  override: Pick<
+    Doc<"taskReviewOverrides">,
+    "overriddenAt" | "overriddenBy"
+  > | null = null
 ): TaskReviewParts {
   const taskId = "fakeTaskId" as Id<"tasks">
   return {
@@ -83,12 +86,10 @@ describe("pendingReviewerTeamIds", () => {
         },
       ],
       {
-        taskId: "fakeTaskId" as Id<"tasks">,
         overriddenAt: Date.now(),
         overriddenBy: userId,
-      } as unknown as Doc<"taskReviewOverrides">
+      }
     )
-    // buildTaskReviewState marks hasPendingReviews=false when overridden
     expect(buildTaskReviewState(parts).hasPendingReviews).toBe(false)
     expect(pendingReviewerTeamIds(parts)).toEqual([])
   })

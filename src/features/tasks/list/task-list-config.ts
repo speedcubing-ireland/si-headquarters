@@ -99,17 +99,6 @@ export function getPresetSnapshot(
   }
 }
 
-export function mergeScopeFilters(
-  scope: TaskListScope,
-  filters: TasksFilters
-): TasksFilters {
-  if (scope.type === "global") return filters
-  return {
-    ...filters,
-    owner: [{ values: [`teams:${scope.teamId}`], isNot: false }],
-  }
-}
-
 export function stripScopeFromFilters(
   scope: TaskListScope,
   filters: TasksFilters
@@ -164,20 +153,4 @@ export function hasOverlayFilters(overlay: TasksFilters): boolean {
     if (overlay[key].length > 0) return true
   }
   return hasDateRangeValue(overlay.dueDate)
-}
-
-export function hasOverlayMatchMode(
-  baselineMatchMode: MatchMode,
-  overlayMatchMode: MatchMode | undefined
-): boolean {
-  return (
-    overlayMatchMode !== undefined && overlayMatchMode !== baselineMatchMode
-  )
-}
-
-export function resolveMatchMode(
-  baselineMatchMode: MatchMode,
-  overlayMatchMode: MatchMode | undefined
-): MatchMode {
-  return overlayMatchMode ?? baselineMatchMode
 }

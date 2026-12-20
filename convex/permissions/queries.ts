@@ -1,28 +1,12 @@
-import { internalQuery, query } from "@/convex/_generated/server"
+import { internalQuery } from "@/convex/_generated/server"
 import {
   buildPrincipalForUserId,
   canAccessSponsorPortalAdminForUser,
-  getPrincipalOrNull,
-  permissionsFor,
   requireUserManagement,
   requireSocialMediaDashboardAccess,
   requireWca2faAccess,
 } from "@/convex/permissions/principal"
-import { permissionValidator } from "@/convex/permissions/shared"
 import { v } from "convex/values"
-
-export const currentPermissions = query({
-  args: {},
-  returns: v.object({
-    permissions: v.array(permissionValidator),
-  }),
-  handler: async (ctx) => {
-    const principal = await getPrincipalOrNull(ctx)
-    return {
-      permissions: permissionsFor(principal),
-    }
-  },
-})
 
 export const assertUserManagement = internalQuery({
   args: {},

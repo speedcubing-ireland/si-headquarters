@@ -45,7 +45,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { useMutation, useQuery } from "convex/react"
+import type { TaskSubtaskView } from "@/convex/tasks/subtaskView"
+import { useMutation } from "convex/react"
 import {
   GripVerticalIcon,
   ListOrderedIcon,
@@ -59,7 +60,7 @@ import { toast } from "sonner"
 
 type PhaseOwner = Doc<"phases">["owner"]
 type PhaseColor = Doc<"phases">["color"]
-type ManagePhase = Doc<"phases"> & {
+type ManagePhase = Pick<Doc<"phases">, "_id" | "name" | "color"> & {
   hasTasks: boolean
   isCurrent: boolean
 }
@@ -459,12 +460,26 @@ function EditPhasesDialog({
   )
 }
 
-export function EditPhasesButton({ owner }: { owner: PhaseOwner }) {
-  const phases = useQuery(api.phases.queries.listManageForOwner, { owner })
-
-  if (phases === undefined) {
-    return null
-  }
-
-  return <EditPhasesDialog owner={owner} phases={phases} />
+export function EditPhasesButton({
+  view,
+}: {
+  view: TaskSubtaskView | undefined
+}) {
+  const phases = useMemo(
+    () =>
+      view?.sections.flatMap((section) =>
+        section.phase
+          ? [
+              {
+                ...section.phase,
+                hasTasks: section.rows.length > 0,
+                isCurrent: section.isCurrent,
+              },
+            ]
+          : []
+      ),
+    [view]
+  )
+  if (!view || view.owner.type === "tasks" || !phases) return null
+  return <EditPhasesDialog owner={view.owner} phases={phases} />
 }

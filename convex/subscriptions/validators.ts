@@ -1,11 +1,7 @@
 import { v } from "convex/values"
-import { objectRef } from "@/convex/utils"
+import { commentTargetRef } from "@/convex/utils"
 
-export const subscribableObjectRef = v.union(
-  objectRef("competitions"),
-  objectRef("projects"),
-  objectRef("tasks")
-)
+export const subscribableObjectRef = commentTargetRef
 
 export const subscriptionsFields = {
   userId: v.id("users"),

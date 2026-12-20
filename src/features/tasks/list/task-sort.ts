@@ -2,7 +2,7 @@ import {
   compareStrings,
   createRowSorter,
 } from "@/features/list-views/row-sorter"
-import type { TaskBoardRow } from "@/features/tasks/task-inline-row"
+import type { TaskBoardRow } from "@/convex/tasks/boardReader"
 import { TASK_STATUS_ORDER } from "@/features/tasks/status"
 
 const STATUS_RANK: ReadonlyMap<string, number> = new Map(
@@ -14,7 +14,7 @@ export function taskStatusRank(status: string) {
 }
 
 function assigneeSortKey(row: TaskBoardRow): string {
-  const primary = row.assignees.primaryUser
+  const primary = row.assignees.users.at(0)
   if (row.assignees.mode === "assigned" && primary) {
     return primary.name ?? primary._id
   }
@@ -41,6 +41,9 @@ export const sortTaskRows = createRowSorter<TaskBoardRow>({
   owner: (left, right) =>
     compareStrings(ownerSortKey(left), ownerSortKey(right)),
   competition: (left, right) =>
-    compareStrings(left.competitionName, right.competitionName),
+    compareStrings(
+      left.root.type === "competitions" ? left.root.name : null,
+      right.root.type === "competitions" ? right.root.name : null
+    ),
   phase: (left, right) => compareStrings(left.phaseName, right.phaseName),
 })

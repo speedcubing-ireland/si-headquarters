@@ -8,10 +8,7 @@ import {
   insertTestUser,
   seedVolunteerTestUser,
 } from "@/convex/testHelpers"
-import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
+import { deriveTaskRootContextFromParent } from "@/convex/tasks/hierarchy"
 import { modules } from "@/convex/test.setup"
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
@@ -39,23 +36,23 @@ describe("permissions", () => {
 
     const [unauth, volunteer, director, competitions, finance] =
       await Promise.all([
-        t.query(api.permissions.queries.currentPermissions, {}),
+        t.query(api.users.queries.currentSession, {}),
         t
           .withIdentity({ subject: ids.volunteerId })
-          .query(api.permissions.queries.currentPermissions, {}),
+          .query(api.users.queries.currentSession, {}),
         t
           .withIdentity({ subject: ids.directorId })
-          .query(api.permissions.queries.currentPermissions, {}),
+          .query(api.users.queries.currentSession, {}),
         t
           .withIdentity({ subject: ids.competitionTeamId })
-          .query(api.permissions.queries.currentPermissions, {}),
+          .query(api.users.queries.currentSession, {}),
         t
           .withIdentity({ subject: ids.financeId })
-          .query(api.permissions.queries.currentPermissions, {}),
+          .query(api.users.queries.currentSession, {}),
       ])
 
-    expect(unauth.permissions).toEqual([])
-    expect(volunteer.permissions.map(permissionKey)).toEqual(
+    expect(unauth).toBeNull()
+    expect(volunteer?.permissions.map(permissionKey)).toEqual(
       expect.arrayContaining([
         "manage:Competition",
         "read:Project",
@@ -65,17 +62,17 @@ describe("permissions", () => {
         "manage:Task",
       ])
     )
-    expect(director.permissions.map(permissionKey)).toEqual(
+    expect(director?.permissions.map(permissionKey)).toEqual(
       expect.arrayContaining([
         "manage:all",
         "manage:UserManagement",
         "access:SponsorPortalAdmin",
       ])
     )
-    expect(competitions.permissions.map(permissionKey)).toEqual(
+    expect(competitions?.permissions.map(permissionKey)).toEqual(
       expect.arrayContaining(["manage:Competition", "read:User"])
     )
-    expect(finance.permissions.map(permissionKey)).toEqual([
+    expect(finance?.permissions.map(permissionKey)).toEqual([
       "access:SponsorPortalAdmin",
     ])
   })
@@ -91,13 +88,13 @@ describe("permissions", () => {
     const disabled = t.withIdentity({ subject: disabledId })
 
     await expect(
-      disabled.query(api.phases.queries.list, {})
+      disabled.query(api.tasks.board.listForBoard, {})
     ).rejects.toMatchObject({
       data: { code: "UNAUTHENTICATED" },
     })
     await expect(
-      disabled.query(api.permissions.queries.currentPermissions, {})
-    ).resolves.toEqual({ permissions: [] })
+      disabled.query(api.users.queries.currentSession, {})
+    ).resolves.toBeNull()
   })
 
   test("organisers without teams can only read competitions they organise", async () => {
@@ -122,9 +119,13 @@ describe("permissions", () => {
 
     const competitions = await t
       .withIdentity({ subject: organiserId })
-      .query(api.competitions.queries.list, {})
+      .query(api.competitions.calendar.listForYear, { year: 2026 })
 
-    expect(competitions).toEqual([
+    expect(
+      competitions.rows
+        .filter((row) => row.kind === "competition")
+        .map(({ _id, name }) => ({ _id, name }))
+    ).toEqual([
       {
         _id: organisedCompetitionId,
         name: "Organised Open",
@@ -154,9 +155,13 @@ describe("permissions", () => {
     for (const userId of [compLeadId, leadDelegateId]) {
       const competitions = await t
         .withIdentity({ subject: userId })
-        .query(api.competitions.queries.list, {})
+        .query(api.competitions.calendar.listForYear, { year: 2026 })
 
-      expect(competitions).toEqual([
+      expect(
+        competitions.rows
+          .filter((row) => row.kind === "competition")
+          .map(({ _id, name }) => ({ _id, name }))
+      ).toEqual([
         {
           _id: competitionId,
           name: "Stewarded Open",
@@ -305,7 +310,7 @@ describe("permissions", () => {
         name: "Blocked task",
         description: null,
         parent,
-        ...taskRootPatch(await deriveTaskRootContextFromParent(ctx, parent)),
+        ...(await deriveTaskRootContextFromParent(ctx, parent)),
         kind: "standard",
         status: "backlog",
         statusIntent: { type: "manual", status: "backlog" },

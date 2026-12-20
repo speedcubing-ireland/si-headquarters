@@ -140,6 +140,44 @@ describe("competition templates", () => {
       const integrations = await ctx.db.query("taskIntegrations").collect()
       const blockers = await ctx.db.query("taskBlockers").collect()
 
+      const phaseByTask = new Map(
+        tasks.map((task) => [task._id, task.rootPhase.id])
+      )
+      expect(tasks.every((task) => task.readIndexVersion === 1)).toBe(true)
+      expect(taskByName.get("WCA Page updated")?.assigneeIds).toEqual([
+        compLeadId,
+      ])
+      expect(taskByName.get("Submit on WCA")?.assigneeIds).toEqual([delegateId])
+      expect(taskByName.get("Report submitted")?.assigneeIds).toEqual([
+        delegateId,
+      ])
+      const assignments = await ctx.db.query("taskAssignees").collect()
+      expect(
+        assignments.map(({ taskId, userId, phaseId }) => ({
+          taskId,
+          userId,
+          phaseId,
+        }))
+      ).toEqual(
+        tasks.flatMap((task) =>
+          Array.isArray(task.assigneeIds)
+            ? task.assigneeIds.map((userId) => ({
+                taskId: task._id,
+                userId,
+                phaseId: task.rootPhase.id,
+              }))
+            : []
+        )
+      )
+      for (const row of [
+        ...reviewers,
+        ...(await ctx.db.query("taskLabelAssignments").collect()),
+      ])
+        expect(row.phaseId).toBe(phaseByTask.get(row.taskId))
+      for (const row of blockers) {
+        expect(row.blockedPhaseId).toBe(phaseByTask.get(row.blockedTaskId))
+        expect(row.blockingPhaseId).toBe(phaseByTask.get(row.blockingTaskId))
+      }
       const blockingTaskNames = (blockedTaskId: string) =>
         blockers
           .filter((row) => row.blockedTaskId === blockedTaskId)
@@ -271,10 +309,18 @@ describe("competition templates", () => {
       organisers: [organiserId],
     })
 
-    await t.mutation(internal.templates.mutations.applyToExistingCompetition, {
-      competitionId,
-      ...STANDARD_TEMPLATE,
+    const metrics = await t.run(async (ctx) => {
+      await ctx.runMutation(
+        internal.templates.mutations.applyToExistingCompetition,
+        {
+          competitionId,
+          ...STANDARD_TEMPLATE,
+        }
+      )
+      return await ctx.meta.getTransactionMetrics()
     })
+    expect(metrics.databaseQueries.used).toBeLessThan(55)
+    expect(metrics.documentsRead.used).toBeLessThan(30)
 
     const stored = await t.run(async (ctx) => {
       const competition = await ctx.db.get("competitions", competitionId)
@@ -334,8 +380,6 @@ describe("competition templates", () => {
 })
 
 describe("competition template WCA milestones", () => {
-  // Typed as the interface rather than the literal so phase specs that omit
-  // `wcaMilestone` still expose it as optional, as `wcaMappingModel` does.
   const template: CompetitionTemplateDefinition = standardCompetitionTemplate
   const phases = template.phases
 
@@ -351,8 +395,6 @@ describe("competition template WCA milestones", () => {
   })
 
   test("Pre-Announcement waits for the Concept phase's tasks", () => {
-    // Existing on the WCA is not enough on its own: moving out of Concept with
-    // its tasks outstanding would strand that work behind the phase.
     expect(
       phases.find((phase) => phase.key === "pre-announcement")
         ?.requiresPhaseComplete
@@ -360,8 +402,6 @@ describe("competition template WCA milestones", () => {
   })
 
   test("every entry gate names an earlier phase", () => {
-    // A gate on a later phase could never open, silently pinning the
-    // competition where it is.
     const indexByKey = new Map(phases.map((phase, index) => [phase.key, index]))
 
     for (const [index, phase] of phases.entries()) {
@@ -373,8 +413,6 @@ describe("competition template WCA milestones", () => {
   })
 
   test("Pre-Competition waits for the refund deadline", () => {
-    // Registration closing is not enough on its own: registrations can still
-    // be cancelled and refunded until the refund window shuts.
     expect(
       phases.find((phase) => phase.key === "pre-competition")?.wcaMilestone
     ).toBe("refundDeadlinePassed")
@@ -387,8 +425,6 @@ describe("competition template WCA milestones", () => {
   })
 
   test("milestones run in the same order as the phases they back", () => {
-    // `assertMappingsValid` enforces this for admin overrides; the template's
-    // own defaults have to satisfy it too, or a fresh deployment is invalid.
     const ranks = phases.flatMap((phase) =>
       phase.wcaMilestone === undefined
         ? []

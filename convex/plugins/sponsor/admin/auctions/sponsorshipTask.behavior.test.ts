@@ -15,7 +15,7 @@ import {
 import {
   createSponsorTestHarness,
   seedSponsorAuctionAccess,
-} from "@/convex/plugins/sponsor/testing/sponsorHarness.test"
+} from "@/convex/plugins/sponsor/testing/sponsorHarness.testSupport"
 import {
   getScheduledNotificationEvents,
   runDueScanToCompletion,

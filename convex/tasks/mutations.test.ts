@@ -6,6 +6,8 @@ import { api } from "@/convex/_generated/api"
 import schema from "@/convex/schema"
 import {
   insertBlankCompetition,
+  insertBlankProject,
+  insertProjectPhase,
   insertCompetitionPhase,
   insertSeedTask,
   withVolunteerTestClient,
@@ -140,6 +142,63 @@ describe("task mutations", () => {
     expect(result.assignments[0].labelId).toBe(seed.labelId)
   })
 
+  test("label writes keep tasks readable and reject missing labels atomically", async () => {
+    const t = convexTest(schema, modules)
+    const { client } = await withVolunteerTestClient(t)
+    const { scope, parent, labels } = await t.run(async (ctx) => {
+      const id = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(ctx, id, "Setup", "a")
+      const labels = await Promise.all(
+        Array.from({ length: 21 }, (_, index) =>
+          ctx.db.insert("taskLabels", {
+            name: String(index),
+            code: String(index),
+            color: "sky",
+          })
+        )
+      )
+      return {
+        scope: { type: "competitions", id },
+        parent: { type: "phases", id: phaseId },
+        labels,
+      } as const
+    })
+    const create = {
+      scope,
+      parent,
+      name: "Schedule",
+      description: null,
+      owner: null,
+      assigneeIds: null,
+      dueDate: null,
+    }
+    await expect(
+      client.mutation(api.tasks.mutations.createTask, {
+        ...create,
+        labelIds: labels,
+      })
+    ).rejects.toThrow("at most 20")
+    const id = await client.mutation(api.tasks.mutations.createTask, {
+      ...create,
+      labelIds: labels.slice(1),
+    })
+    const setLabels = api.tasks.mutations.setTaskLabels
+    await expect(
+      client.mutation(setLabels, { id, labelIds: labels })
+    ).rejects.toThrow("at most 20")
+    await t.run((ctx) => ctx.db.delete("taskLabels", labels[0]))
+    await expect(
+      client.mutation(setLabels, { id, labelIds: [labels[0]] })
+    ).rejects.toThrow("Task label not found")
+    const rows = await client.query(api.tasks.board.listForBoard, {})
+    expect(rows).toHaveLength(1)
+    expect(rows[0].labels).toHaveLength(20)
+    await client.mutation(setLabels, { id, labelIds: [labels[1], labels[1]] })
+    expect(
+      (await client.query(api.tasks.queries.getPageRoot, { id })).labels
+    ).toMatchObject([{ _id: labels[1] }])
+  })
+
   test("createTask recomputes parent status when adding children", async () => {
     const t = convexTest(schema, modules)
     const { client } = await withVolunteerTestClient(t)
@@ -272,6 +331,10 @@ describe("task mutations", () => {
     const phaseIds = collectCreationPhaseIds(allTargets)
     const taskIds = collectCreationTaskIds(allTargets)
 
+    expect(allTargets.sections.map(({ phase }) => phase?.name)).toEqual([
+      "Setup",
+      "Later",
+    ])
     expect(phaseIds.has(seed.setupPhaseId)).toBe(true)
     expect(phaseIds.has(seed.laterPhaseId)).toBe(true)
     expect(phaseIds.has(seed.outsidePhaseId)).toBe(false)
@@ -283,34 +346,6 @@ describe("task mutations", () => {
     expect(taskIds.has(seed.doneParentId)).toBe(true)
     expect(taskIds.has(seed.hiddenDoneChildId)).toBe(false)
     expect(taskIds.has(seed.outsideTaskId)).toBe(false)
-
-    const scopedSelectedTargets = await client.query(
-      api.tasks.queries.listCreationTargets,
-      {
-        scope: { type: "competitions", id: seed.competitionId },
-        search: "Needle",
-        selectedParent: { type: "tasks", id: seed.selectedParentId },
-      }
-    )
-    const scopedSelectedTaskIds = collectCreationTaskIds(scopedSelectedTargets)
-
-    expect(scopedSelectedTaskIds.has(seed.matchingTaskId)).toBe(true)
-    expect(scopedSelectedTaskIds.has(seed.selectedParentId)).toBe(true)
-
-    const outsideSelectedTargets = await client.query(
-      api.tasks.queries.listCreationTargets,
-      {
-        scope: { type: "competitions", id: seed.competitionId },
-        search: "Needle",
-        selectedParent: { type: "tasks", id: seed.outsideTaskId },
-      }
-    )
-    const outsideSelectedTaskIds = collectCreationTaskIds(
-      outsideSelectedTargets
-    )
-
-    expect(outsideSelectedTaskIds.has(seed.matchingTaskId)).toBe(true)
-    expect(outsideSelectedTaskIds.has(seed.outsideTaskId)).toBe(false)
   })
 
   test("listCreationTargets scopes task parents to the viewed task tree", async () => {
@@ -435,6 +470,75 @@ describe("task mutations", () => {
     ).rejects.toThrow("Task parent is not available in this view")
   })
 
+  test("creation accepts only parents offered by the project or task picker", async () => {
+    const t = convexTest(schema, modules)
+    const { client, userId } = await withVolunteerTestClient(t)
+    const { project, phase, root, child, other, otherPhase } = await t.run(
+      async (ctx) => {
+        const project = await insertBlankProject(ctx)
+        const otherProject = await insertBlankProject(ctx)
+        for (const id of [project, otherProject]) {
+          await ctx.db.patch("projects", id, { leadUserId: userId })
+        }
+        const phase = await insertProjectPhase(ctx, project, "Setup", "a")
+        const otherPhase = await insertProjectPhase(
+          ctx,
+          otherProject,
+          "Other",
+          "a"
+        )
+        const root = await insertSeedTask(ctx, {
+          parent: { type: "phases", id: phase },
+          order: "a",
+        })
+        const other = await insertSeedTask(ctx, {
+          parent: { type: "phases", id: otherPhase },
+          order: "a",
+        })
+        const child = await insertSeedTask(ctx, {
+          parent: { type: "tasks", id: root },
+          order: "a",
+        })
+        return { project, phase, root, child, other, otherPhase }
+      }
+    )
+    for (const scope of [
+      { type: "projects", id: project },
+      { type: "tasks", id: root },
+    ] as const) {
+      const picker = await client.query(api.tasks.queries.listCreationTargets, {
+        scope,
+      })
+      const available = new Set([
+        ...collectCreationPhaseIds(picker),
+        ...collectCreationTaskIds(picker),
+      ])
+      for (const parent of [
+        { type: "phases", id: phase },
+        { type: "phases", id: otherPhase },
+        { type: "tasks", id: root },
+        { type: "tasks", id: child },
+        { type: "tasks", id: other },
+      ] as const) {
+        const create = client.mutation(api.tasks.mutations.createTask, {
+          scope,
+          parent,
+          name: "Child",
+          description: null,
+          assigneeIds: null,
+          owner: null,
+          dueDate: null,
+          labelIds: [],
+        })
+        if (available.has(parent.id)) await expect(create).resolves.toBeTruthy()
+        else
+          await expect(create).rejects.toThrow(
+            "Task parent is not available in this view"
+          )
+      }
+    }
+  })
+
   test("createTask rejects invalid task input", async () => {
     const t = convexTest(schema, modules)
     const { client } = await withVolunteerTestClient(t)
@@ -506,7 +610,7 @@ describe("task mutations", () => {
     ).rejects.toThrow("You do not have permission")
   })
 
-  test("reorderTasks rewrites sibling order with fractional keys and recomputes flow state", async () => {
+  test("reorderTaskSections rewrites sibling order with fractional keys and recomputes flow state", async () => {
     const t = convexTest(schema, modules)
     const { client } = await withVolunteerTestClient(t)
     const seed = await t.run(async (ctx) => {
@@ -546,9 +650,13 @@ describe("task mutations", () => {
       return { flowId, firstId, secondId, thirdId }
     })
 
-    await client.mutation(api.tasks.mutations.reorderTasks, {
-      parent: { type: "tasks", id: seed.flowId },
-      taskIds: [seed.thirdId, seed.firstId, seed.secondId],
+    await client.mutation(api.tasks.mutations.reorderTaskSections, {
+      sections: [
+        {
+          parent: { type: "tasks", id: seed.flowId },
+          taskIds: [seed.thirdId, seed.firstId, seed.secondId],
+        },
+      ],
     })
 
     const result = await t.run(async (ctx) => {

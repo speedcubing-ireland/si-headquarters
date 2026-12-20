@@ -27,6 +27,29 @@ describe("task board query narrowing", () => {
       effectiveStatuses: ["to-do", "in-progress", "awaiting-review"],
     })
   })
+  test("only mandatory single competition and phase selections narrow the hierarchy", () => {
+    const filters = {
+      ...emptyTasksFilters,
+      competition: [{ values: ["competition"], isNot: false }],
+      phase: [{ values: ["phase"], isNot: false }],
+    }
+    expect(taskBoardQueryFilters(filters, "all", userId)).toEqual({
+      competitionId: "competition",
+      phaseId: "phase",
+    })
+    expect(taskBoardQueryFilters(filters, "any", userId)).toEqual({})
+    expect(
+      taskBoardQueryFilters(
+        {
+          ...filters,
+          competition: [{ values: ["one", "two"], isNot: false }],
+          phase: [{ values: ["excluded"], isNot: true }],
+        },
+        "all",
+        userId
+      )
+    ).toEqual({})
+  })
   test("OR views must retain rows matching other fields", () => {
     expect(
       taskBoardQueryFilters(

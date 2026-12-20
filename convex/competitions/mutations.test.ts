@@ -1,3 +1,4 @@
+import { readTaskTreeStatus } from "@/convex/testHelpers"
 /// <reference types="vite/client" />
 
 import { api } from "@/convex/_generated/api"
@@ -249,9 +250,7 @@ describe("competition mutations", () => {
       phaseId,
     })
 
-    const flow = await actor.query(api.tasks.queries.listSubtasks, {
-      id: flowSubtaskId,
-    })
+    const flow = await readTaskTreeStatus(actor, flowSubtaskId)
 
     expect(flow.parentStatusView.flow?.currentStepId).toBe(firstStepId)
     expect(
@@ -304,9 +303,7 @@ describe("competition mutations", () => {
       phaseId,
     })
 
-    const flow = await actor.query(api.tasks.queries.listSubtasks, {
-      id: flowId,
-    })
+    const flow = await readTaskTreeStatus(actor, flowId)
 
     expect(flow.parentStatusView.effectiveStatus).toBe("to-do")
     expect(

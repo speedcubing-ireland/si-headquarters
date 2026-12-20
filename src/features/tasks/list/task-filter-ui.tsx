@@ -4,22 +4,18 @@ import { FilterPopover } from "@/features/list-views/components/filter-popover"
 import { hasDateRangeValue } from "@/features/list-views/types"
 import { useTaskListPage } from "@/features/tasks/list/task-list-context"
 import { countActiveTaskFilterChips } from "@/features/tasks/list/task-list-types"
-import { useTaskFilters } from "@/features/tasks/list/task-filters"
-import type { TaskBoardRow } from "@/features/tasks/task-inline-row"
-import { useMemo } from "react"
+import type { useTaskFilters } from "@/features/tasks/list/task-filters"
+type Filters = ReturnType<typeof useTaskFilters>
 
 export function TasksFilterPopover({
-  rows,
-}: {
-  rows: TaskBoardRow[] | undefined
-}) {
+  filterTypes,
+}: Pick<Filters, "filterTypes">) {
   const {
     editFilters,
     setEditArrayFilter,
     clearEditableFilters,
     hiddenFilterKeys,
   } = useTaskListPage()
-  const { filterTypes } = useTaskFilters(rows)
   const visibleFilterTypes = filterTypes.filter(
     (type) => !hiddenFilterKeys.includes(type.id)
   )
@@ -36,10 +32,9 @@ export function TasksFilterPopover({
 }
 
 export function TasksFilterChips({
-  rows,
-}: {
-  rows: TaskBoardRow[] | undefined
-}) {
+  optionsByKey,
+  chipDefs,
+}: Pick<Filters, "optionsByKey" | "chipDefs">) {
   const {
     lockedFilters,
     editFilters,
@@ -47,12 +42,6 @@ export function TasksFilterChips({
     setEditDueDate,
     hiddenFilterKeys,
   } = useTaskListPage()
-  const resolveFilters = useMemo(
-    () =>
-      lockedFilters !== null ? [lockedFilters, editFilters] : [editFilters],
-    [lockedFilters, editFilters]
-  )
-  const { optionsByKey, chipDefs } = useTaskFilters(rows, resolveFilters)
   const visibleChipDefs = chipDefs.filter(
     (def) => !hiddenFilterKeys.includes(def.key)
   )

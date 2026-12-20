@@ -24,6 +24,7 @@ import {
   type NotificationTarget,
   type ResolvedNotificationDraft,
 } from "@/convex/notifications/validators"
+import { getTaskReviewers } from "@/convex/tasks/reviews/reviewState"
 import { concreteAssigneeIds } from "@/convex/tasks/assignees"
 import {
   getCompetitionForTask,
@@ -47,7 +48,6 @@ import {
 
 const MAX_PROJECT_MEMBERS = 100
 const MAX_PROJECT_NOTIFICATION_TEAM_MEMBERS = 100
-const MAX_TASK_REVIEWERS = 50
 
 type ReadCtx = Pick<QueryCtx, "db">
 
@@ -307,10 +307,7 @@ async function reviewerTargets(
   ctx: ReadCtx,
   task: Doc<"tasks">
 ): Promise<NotificationTarget[]> {
-  const reviewers = await ctx.db
-    .query("taskReviewers")
-    .withIndex("by_taskId", (q) => q.eq("taskId", task._id))
-    .take(MAX_TASK_REVIEWERS)
+  const reviewers = await getTaskReviewers(ctx, task._id)
   const targets: NotificationTarget[] = []
   const needsCompetitionChannel = reviewers.some(
     (reviewer) =>
@@ -739,8 +736,6 @@ async function buildDueTaskDrafts(
     })
   }
 
-  // Only a past due date reads as "was due"; anything else got here through
-  // phase carry-over (or had its date moved since the scan).
   const dueValue =
     task.dueDate !== null && task.dueDate < event.today
       ? `This task was due ${overdueLabel(task.dueDate, event.today)}.`

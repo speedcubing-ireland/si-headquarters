@@ -1,3 +1,10 @@
+import { api } from "@/convex/_generated/api"
+import { requireTaskReadAccess } from "@/convex/tasks/access"
+import {
+  TaskStatusLoader,
+  buildTaskStatusView,
+  buildSubtasksWithStatusViews,
+} from "@/convex/tasks/status/resolver"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { TEAM_NAMES, type TeamName } from "@/convex/permissions/shared"
@@ -9,10 +16,7 @@ import type {
 } from "@/convex/tasks/status/resolver"
 import type { TaskIntegrationId } from "@/convex/integrations/taskIntegrations/validators"
 import { attachConfiguredIntegrationsForTask } from "@/convex/integrations/taskIntegrations/templates"
-import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
+import { deriveTaskRootContextFromParent } from "@/convex/tasks/hierarchy"
 import type { TestConvex } from "convex-test"
 import type schema from "@/convex/schema"
 import { standardCompetitionTemplate } from "@/convex/templates/registry"
@@ -22,6 +26,9 @@ export interface SeedTaskInput {
   parent: Doc<"tasks">["parent"]
   order: string
   kind?: TaskKind
+  dueDate?: string | null
+  assigneeIds?: Doc<"tasks">["assigneeIds"]
+  owner?: Doc<"tasks">["owner"]
   status?: TaskStatus
   integrationIds?: readonly TaskIntegrationId[]
   templateKey?: string
@@ -46,7 +53,7 @@ export async function addUserToTeam(
 
 export async function insertTestUser(
   ctx: MutationCtx,
-  name: string
+  name = "Test User"
 ): Promise<Id<"users">> {
   return await ctx.db.insert("users", { name })
 }
@@ -167,11 +174,11 @@ export async function insertSeedTask(
     name: seed.name ?? `Task ${seed.order}`,
     description: null,
     parent: seed.parent,
-    ...taskRootPatch(await deriveTaskRootContextFromParent(ctx, seed.parent)),
+    ...(await deriveTaskRootContextFromParent(ctx, seed.parent)),
     order: seed.order,
-    assigneeIds: null,
-    owner: null,
-    dueDate: null,
+    assigneeIds: seed.assigneeIds ?? null,
+    owner: seed.owner ?? null,
+    dueDate: seed.dueDate ?? null,
     kind: seed.kind ?? "standard",
     status,
     statusIntent,
@@ -183,11 +190,22 @@ export async function insertSeedTask(
   return taskId
 }
 
-/**
- * The standard competition template's phases, in order, as the resolver creates
- * them. Derived from the registry so a template change surfaces as the tests
- * that actually care rather than a stale hardcoded list.
- */
+export async function seedPhaseTask(
+  ctx: MutationCtx,
+  seed: Omit<SeedTaskInput, "parent">
+) {
+  const phaseId = await insertCompetitionPhase(
+    ctx,
+    await insertBlankCompetition(ctx),
+    "Setup",
+    "a"
+  )
+  return await insertSeedTask(ctx, {
+    ...seed,
+    parent: { type: "phases", id: phaseId },
+  })
+}
+
 export const TEMPLATE_PHASES = standardCompetitionTemplate.phases.map(
   (phase, index) => ({
     key: phase.key,
@@ -198,18 +216,11 @@ export const TEMPLATE_PHASES = standardCompetitionTemplate.phases.map(
 
 export type TemplatePhaseKey = (typeof TEMPLATE_PHASES)[number]["key"]
 
-/**
- * A competition with the standard template's phases, as the WCA phase sync
- * expects to find it.
- */
 export async function seedTemplateCompetition(
   t: TestConvex<typeof schema>,
   options: {
-    /** Template phase to start in; omit for no phase. */
     startingPhase?: TemplatePhaseKey
-    /** Phases to leave out, to model a competition someone edited. */
     omit?: readonly TemplatePhaseKey[]
-    /** WCA competition id to link, or omit to leave it unlinked. */
     wcaCompetitionId?: string
   } = {}
 ): Promise<{ competitionId: Id<"competitions"> }> {
@@ -247,7 +258,6 @@ export async function seedTemplateCompetition(
   })
 }
 
-/** Every phase of a competition, in phase order. */
 export async function phasesForCompetition(
   t: TestConvex<typeof schema>,
   competitionId: Id<"competitions">
@@ -262,10 +272,6 @@ export async function phasesForCompetition(
   )
 }
 
-/**
- * Tasks in one of a competition's template phases, given as their statuses, in
- * order. Returns the new task ids so a caller can hang subtasks off them.
- */
 export async function seedPhaseTasks(
   t: TestConvex<typeof schema>,
   competitionId: Id<"competitions">,
@@ -291,7 +297,6 @@ export async function seedPhaseTasks(
   })
 }
 
-/** One backlog task in each of a competition's phases. */
 export async function seedTaskPerPhase(
   t: TestConvex<typeof schema>,
   competitionId: Id<"competitions">
@@ -305,4 +310,31 @@ export async function seedTaskPerPhase(
       })
     }
   })
+}
+
+type TestClient = ReturnType<TestConvex<typeof schema>["withIdentity"]>
+
+export async function readTaskTreeStatus(client: TestClient, id: Id<"tasks">) {
+  return client.run(async (ctx) => {
+    const { task } = await requireTaskReadAccess(ctx, id)
+    const loader = new TaskStatusLoader(ctx)
+    const [parentStatusView, subtasks] = await Promise.all([
+      buildTaskStatusView(loader, task),
+      buildSubtasksWithStatusViews(loader, task),
+    ])
+    return { parentStatusView, subtasks }
+  })
+}
+
+export async function readStandardSubtasks(
+  client: TestClient,
+  id: Id<"tasks">,
+  today: string
+) {
+  const { children } = await client.query(api.tasks.queries.getRelatedWork, {
+    id,
+    today,
+  })
+  if (children.kind !== "standard") throw new Error("Expected standard task")
+  return children.view
 }

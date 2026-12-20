@@ -1,9 +1,9 @@
 import { ObjectAvatar } from "@/components/object-avatar"
 import { Avatar } from "@/components/ui/avatar"
 import type { Doc } from "@/convex/_generated/dataModel"
-import type { SelectedTaskOwner as SelectedOwner } from "@/components/data-selectors/task-selector-model"
-import type { SubtaskViewOwner } from "@/convex/tasks/queries"
-import { objectRefKey } from "@/lib/utils"
+import type { TaskViewOwner } from "@/convex/tasks/view"
+import type { SubtaskViewOwner } from "@/convex/tasks/subtaskView"
+import { objectRefKey } from "@/convex/utils"
 import { useAssignmentTeams } from "./use-assignment-teams"
 import { CastleIcon } from "lucide-react"
 import { useMemo, useState, type ComponentProps } from "react"
@@ -13,6 +13,7 @@ import { useSingleDataSelector } from "./data-selector-model"
 import * as SelectorFace from "./selector-face"
 import type { SelectorChangeHandler, SelectorGroup } from "./selector-options"
 
+type SelectedOwner = NonNullable<TaskViewOwner>
 type OwnerRef = Doc<"tasks">["owner"]
 type OwnerValue = NonNullable<OwnerRef>
 type OwnerType = OwnerValue["type"]
@@ -154,9 +155,10 @@ function OwnerSelectorControl({
     selectedIds: resolvedValue?.type === "users" ? [resolvedValue.id] : [],
     selectedUsers: selectedOwner?.type === "users" ? [selectedOwner] : [],
   })
+  const selectedUser = users.selectedUsers.at(0)
   const selectedItem =
-    resolvedValue?.type === "users"
-      ? toOwnerOption({ ...users.selectedUsers[0], type: "users" })
+    resolvedValue?.type === "users" && selectedUser
+      ? toOwnerOption({ ...selectedUser, type: "users" })
       : fallbackItem
   const ownerGroups = useMemo<SelectorGroup<OwnerOption, OwnerValue>[]>(
     () => [

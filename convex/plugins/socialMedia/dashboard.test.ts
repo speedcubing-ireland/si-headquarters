@@ -86,13 +86,13 @@ describe("socialMedia dashboard permissions", () => {
     const [director, volunteer, finance] = await Promise.all([
       t
         .withIdentity({ subject: ids.directorId })
-        .query(api.permissions.queries.currentPermissions, {}),
+        .query(api.users.queries.currentSession, {}),
       t
         .withIdentity({ subject: ids.volunteerId })
-        .query(api.permissions.queries.currentPermissions, {}),
+        .query(api.users.queries.currentSession, {}),
       t
         .withIdentity({ subject: ids.financeId })
-        .query(api.permissions.queries.currentPermissions, {}),
+        .query(api.users.queries.currentSession, {}),
     ])
 
     const hasSocialMediaDashboard = (
@@ -104,11 +104,11 @@ describe("socialMedia dashboard permissions", () => {
           permission.subject === "SocialMediaDashboard"
       )
 
-    expect(director.permissions.map(permissionKey)).toEqual(
+    expect(director?.permissions.map(permissionKey)).toEqual(
       expect.arrayContaining(["manage:all"])
     )
-    expect(hasSocialMediaDashboard(volunteer.permissions)).toBe(true)
-    expect(hasSocialMediaDashboard(finance.permissions)).toBe(false)
+    expect(hasSocialMediaDashboard(volunteer?.permissions ?? [])).toBe(true)
+    expect(hasSocialMediaDashboard(finance?.permissions ?? [])).toBe(false)
   })
 
   test("forbidden for users without SocialMediaDashboard access", async () => {

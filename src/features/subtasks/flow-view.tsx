@@ -1,3 +1,5 @@
+import { useTaskFields } from "@/features/tasks/use-task-fields"
+import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import * as TaskAssigneeSelector from "@/components/data-selectors/task-assignee-selector"
 import * as TaskDateSelector from "@/components/data-selectors/task-date-selector"
 import * as TaskLabelSelector from "@/components/data-selectors/task-label-selector"
@@ -23,11 +25,10 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
 import type { TaskFlowView } from "@/convex/tasks/flowView"
 import { cn } from "@/lib/utils"
 import { Link } from "@tanstack/react-router"
-import { useMutation, useQuery } from "convex/react"
+import { useMutation } from "convex/react"
 import {
   ArrowRightIcon,
   CassetteTapeIcon,
@@ -37,6 +38,7 @@ import {
 } from "lucide-react"
 import { memo } from "react"
 import "./flow-view.css"
+import { taskInlineIndicatorPropsFromRow } from "./task-inline-indicator-props"
 import { TaskInlineIndicators } from "./task-inline-indicators"
 
 const itemAppearance = {
@@ -57,10 +59,6 @@ const itemAppearance = {
 type FlowParent = TaskFlowView["parent"]
 type FlowStep = TaskFlowView["steps"][number]
 
-function getLabelIds(labels: FlowStep["labels"]) {
-  return labels.map((label) => label._id)
-}
-
 const FlowItem = memo(function FlowItem({
   index,
   parent,
@@ -70,15 +68,10 @@ const FlowItem = memo(function FlowItem({
   parent: FlowParent
   step: FlowStep
 }) {
-  const setAssignees = useMutation(api.tasks.mutations.setTaskAssignees)
-  const setDueDate = useMutation(api.tasks.mutations.setTaskDueDate)
-  const setLabels = useMutation(api.tasks.mutations.setTaskLabels)
-  const setOwner = useMutation(api.tasks.mutations.setTaskOwner)
-  const setStatus = useMutation(api.tasks.mutations.setTaskStatus)
+  const fields = useTaskFields(step)
   const reopenTask = useMutation(api.tasks.mutations.reopenTask)
 
-  const itemStatus = step.statusView.effectiveStatus
-  const completed = itemStatus === "done" || itemStatus === "cancelled"
+  const completed = isTerminalComplete(step.statusView.effectiveStatus)
   const current = parent.currentStepIndex === index
   const past =
     completed &&
@@ -135,22 +128,16 @@ const FlowItem = memo(function FlowItem({
                   </Link>
                 </h3>
                 <TaskInlineIndicators
-                  blockers={step.blockers}
-                  kind={step.task.kind}
-                  progress={step.statusView.progress}
-                  subtaskSummary={step.subtaskSummary}
+                  {...taskInlineIndicatorPropsFromRow(step)}
                 />
               </ItemTitle>
             </ItemContent>
             <ItemActions>
               <TaskStatusSelector.CompactButton
+                {...fields.status}
                 className="hidden @sm/main:flex"
-                statusView={step.statusView}
-                onChange={(status) => {
-                  void setStatus({ id: taskId, status })
-                }}
               />
-              {step.statusView.availableActions.includes("reopen") && (
+              {step.canReopen && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -168,58 +155,24 @@ const FlowItem = memo(function FlowItem({
 
           <ItemFooter>
             <ItemActions>
-              <TaskLabelSelector.CompactButton
-                selectedLabels={step.labels}
-                value={getLabelIds(step.labels)}
-                onChange={(labelIds) => {
-                  void setLabels({ id: taskId, labelIds })
-                }}
-              />
-              <TaskDateSelector.CompactButton
-                value={step.task.dueDate}
-                onChange={(dueDate) => {
-                  void setDueDate({ id: taskId, dueDate })
-                }}
-              />
+              <TaskLabelSelector.CompactButton {...fields.labels} />
+              <TaskDateSelector.CompactButton {...fields.dueDate} />
             </ItemActions>
             <ItemActions>
-              <TaskOwnerSelector.NameButton
-                selectedOwner={step.owner}
-                scope={{ type: "tasks", id: taskId }}
-                onChange={(owner) => {
-                  void setOwner({ id: taskId, owner })
-                }}
-              />
+              <TaskOwnerSelector.NameButton {...fields.owner} />
               <ArrowRightIcon className="hidden size-3.5 shrink-0 text-muted-foreground/70 @sm/main:block" />
               <CornerRightDownIcon className="size-3.5 shrink-0 text-muted-foreground/70 @sm/main:hidden" />
               <span className="hidden @sm/main:inline-flex">
-                <TaskAssigneeSelector.CompactButton
-                  assignees={step.assignees}
-                  scope={{ type: "tasks", id: taskId }}
-                  onChange={(assigneeIds) => {
-                    void setAssignees({ id: taskId, assigneeIds })
-                  }}
-                />
+                <TaskAssigneeSelector.CompactButton {...fields.assignees} />
               </span>
             </ItemActions>
           </ItemFooter>
           <ItemFooter className="border-t pt-2 @sm/main:hidden">
             <ItemActions>
-              <TaskStatusSelector.CompactButton
-                statusView={step.statusView}
-                onChange={(status) => {
-                  void setStatus({ id: taskId, status })
-                }}
-              />
+              <TaskStatusSelector.CompactButton {...fields.status} />
             </ItemActions>
             <ItemActions>
-              <TaskAssigneeSelector.CompactButton
-                assignees={step.assignees}
-                scope={{ type: "tasks", id: taskId }}
-                onChange={(assigneeIds) => {
-                  void setAssignees({ id: taskId, assigneeIds })
-                }}
-              />
+              <TaskAssigneeSelector.CompactButton {...fields.assignees} />
             </ItemActions>
           </ItemFooter>
         </Item>
@@ -228,13 +181,9 @@ const FlowItem = memo(function FlowItem({
   )
 })
 
-export function FlowView({ taskId }: { taskId: Id<"tasks"> }) {
-  const flow = useQuery(api.tasks.queries.getFlowView, { id: taskId })
+export function FlowView({ flow }: { flow: TaskFlowView }) {
+  const taskId = flow.parent.taskId
   const setTaskKind = useMutation(api.tasks.mutations.setTaskKind)
-
-  if (flow === undefined) {
-    return null
-  }
 
   return (
     <div className="col-span-full flex flex-col gap-3">

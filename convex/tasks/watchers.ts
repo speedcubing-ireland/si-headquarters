@@ -37,35 +37,3 @@ export async function getTaskWatcherIds(
     await getTaskSubscriberIds(ctx, task._id)
   )
 }
-
-export function buildTaskWatcherIdsByTaskId(
-  tasks: Doc<"tasks">[],
-  subscriptions: Doc<"subscriptions">[]
-): Map<Id<"tasks">, Set<Id<"users">>> {
-  const watcherIdsByTaskId = new Map<Id<"tasks">, Set<Id<"users">>>()
-
-  for (const task of tasks) {
-    watcherIdsByTaskId.set(
-      task._id,
-      new Set(concreteAssigneeIds(task.assigneeIds))
-    )
-  }
-
-  for (const subscription of subscriptions) {
-    if (subscription.object.type !== "tasks") continue
-    const watchers =
-      watcherIdsByTaskId.get(subscription.object.id) ?? new Set<Id<"users">>()
-    watchers.add(subscription.userId)
-    watcherIdsByTaskId.set(subscription.object.id, watchers)
-  }
-
-  return watcherIdsByTaskId
-}
-
-export function isTaskWatcher(
-  watcherIdsByTaskId: Map<Id<"tasks">, Set<Id<"users">>>,
-  taskId: Id<"tasks">,
-  userId: Id<"users">
-) {
-  return watcherIdsByTaskId.get(taskId)?.has(userId) ?? false
-}

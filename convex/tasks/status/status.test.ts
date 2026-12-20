@@ -3,15 +3,15 @@
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
 import { api } from "@/convex/_generated/api"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
-import type { MutationCtx } from "@/convex/_generated/server"
 import schema from "@/convex/schema"
 import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
-import {
   linkOwnerDiscordChannel,
+  readTaskTreeStatus,
+  insertBlankCompetition,
+  insertCompetitionPhase,
+  insertSeedTask,
+  seedPhaseTask,
+  insertTestUser,
   seedVolunteerTestUser,
   withVolunteerTestClient,
 } from "@/convex/testHelpers"
@@ -25,122 +25,86 @@ import {
   type TaskStatusIntent,
 } from "./resolver"
 
-interface TaskSeed {
-  name?: string
-  parent: Doc<"tasks">["parent"]
-  order: string
-  kind?: Doc<"tasks">["kind"]
-  status?: TaskStatus
-}
-
-async function insertPhase(ctx: MutationCtx): Promise<Id<"phases">> {
-  const competitionId = await ctx.db.insert("competitions", {
-    name: "Spring Open",
-    description: null,
-    people: {
-      compLead: null,
-      leadDelegate: null,
-      organisers: [],
-    },
-    compDates: {
-      from: null,
-      to: null,
-    },
-    phaseId: null,
-  })
-
-  return await ctx.db.insert("phases", {
-    name: "Setup",
-    owner: {
-      type: "competitions",
-      id: competitionId,
-    },
-    sortKey: "a",
-    color: "gray",
-  })
-}
-
-async function insertUser(
-  ctx: MutationCtx,
-  name = "Test User"
-): Promise<Id<"users">> {
-  return await ctx.db.insert("users", { name })
-}
-
-async function insertTask(
-  ctx: MutationCtx,
-  seed: TaskSeed
-): Promise<Id<"tasks">> {
-  const status = seed.status ?? "backlog"
-
-  return await ctx.db.insert("tasks", {
-    name: seed.name ?? `Task ${seed.order}`,
-    description: null,
-    parent: seed.parent,
-    ...taskRootPatch(await deriveTaskRootContextFromParent(ctx, seed.parent)),
-    order: seed.order,
-    assigneeIds: null,
-    owner: null,
-    dueDate: null,
-    kind: seed.kind ?? "standard",
-    status,
-    statusIntent: { type: "manual", status },
-  })
-}
-
-async function seedPhaseTask(
-  ctx: MutationCtx,
-  seed: Omit<TaskSeed, "parent">
-): Promise<Id<"tasks">> {
-  const phaseId = await insertPhase(ctx)
-  return await insertTask(ctx, {
-    ...seed,
-    parent: { type: "phases", id: phaseId },
-  })
-}
-
 function intentCommand(intent: TaskStatusIntent): TaskStatus | "auto" {
   return intent.type === "manual" ? intent.status : "auto"
 }
 
 describe("Task logic flow", () => {
   describe("1. Flows + backlog", () => {
+    test("fractional keys retain index order across uppercase and lowercase steps", async () => {
+      const t = convexTest(schema, modules)
+      const { client } = await withVolunteerTestClient(t)
+      const { id, first, second } = await t.run(async (ctx) => {
+        const id = await seedPhaseTask(ctx, {
+          order: "a0",
+          kind: "flow",
+          status: "to-do",
+        })
+        const parent = { type: "tasks", id } as const
+        const second = await insertSeedTask(ctx, {
+          parent,
+          order: "aa",
+          status: "to-do",
+        })
+        const first = await insertSeedTask(ctx, {
+          parent,
+          order: "aZ",
+          status: "to-do",
+        })
+        return { id, first, second }
+      })
+      const { children } = await client.query(
+        api.tasks.queries.getRelatedWork,
+        { id, today: "2026-06-08" }
+      )
+      if (children.kind !== "flow") throw new Error("Expected flow")
+      expect(children.view.steps.map((row) => row.task._id)).toEqual([
+        first,
+        second,
+      ])
+      expect(
+        children.view.steps.map((row) => row.statusView.effectiveStatus)
+      ).toEqual(["to-do", "backlog"])
+    })
+
     test("flows use order to choose the earliest incomplete current step and backlog future steps", async () => {
       const t = convexTest(schema, modules)
       const { client: user } = await withVolunteerTestClient(t)
-      const { flowId, currentStepId, futureStepId } = await t.run(
+      const { flowId, doneId, currentStepId, futureStepId } = await t.run(
         async (ctx) => {
           const flowId = await seedPhaseTask(ctx, {
             order: "a",
             kind: "flow",
             status: "to-do",
           })
-          await insertTask(ctx, {
+          const doneId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "done",
           })
-          const currentStepId = await insertTask(ctx, {
+          const currentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
           })
-          const futureStepId = await insertTask(ctx, {
+          const futureStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "c",
             status: "to-do",
           })
-          return { flowId, currentStepId, futureStepId }
+          return { flowId, doneId, currentStepId, futureStepId }
         }
       )
 
-      await user.mutation(api.tasks.mutations.setTaskOrder, {
-        id: currentStepId,
-        order: "b",
+      await user.mutation(api.tasks.mutations.reorderTaskSections, {
+        sections: [
+          {
+            parent: { type: "tasks", id: flowId },
+            taskIds: [doneId, currentStepId, futureStepId],
+          },
+        ],
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
       const futureStep = await t.run(async (ctx) => {
         const task = await ctx.db.get("tasks", futureStepId)
         if (!task) throw new Error("Missing future step")
@@ -177,17 +141,17 @@ describe("Task logic flow", () => {
             kind: "flow",
             status: "to-do",
           })
-          const completedStepId = await insertTask(ctx, {
+          const completedStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "done",
           })
-          const currentStepId = await insertTask(ctx, {
+          const currentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
           })
-          const futureStepId = await insertTask(ctx, {
+          const futureStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "c",
             status: "to-do",
@@ -196,15 +160,16 @@ describe("Task logic flow", () => {
           return { flowId, completedStepId, currentStepId, futureStepId }
         })
 
-      const flowView = await user.query(api.tasks.queries.getFlowView, {
+      const { children } = await user.query(api.tasks.queries.getRelatedWork, {
         id: flowId,
+        today: "2026-06-08",
       })
+      if (children.kind !== "flow") throw new Error("Expected flow")
+      const flowView = children.view
 
       expect(flowView.parent).toEqual({
         taskId: flowId,
-        currentStepId,
         currentStepIndex: 1,
-        totalSteps: 3,
       })
       expect(
         flowView.steps.map(({ task, statusView }) => ({
@@ -219,7 +184,7 @@ describe("Task logic flow", () => {
       ])
     })
 
-    test("getFlowView returns hydrated step details in one query", async () => {
+    test("related work returns hydrated step details in one query", async () => {
       const t = convexTest(schema, modules)
       const { client: user } = await withVolunteerTestClient(t)
       const { flowId, stepId, labelId, ownerId, assigneeId } = await t.run(
@@ -229,7 +194,7 @@ describe("Task logic flow", () => {
             kind: "flow",
             status: "to-do",
           })
-          const stepId = await insertTask(ctx, {
+          const stepId = await insertSeedTask(ctx, {
             name: "Venue booked",
             parent: { type: "tasks", id: flowId },
             order: "a",
@@ -240,8 +205,8 @@ describe("Task logic flow", () => {
             name: "Venue",
             color: "indigo",
           })
-          const ownerId = await insertUser(ctx, "Owner User")
-          const assigneeId = await insertUser(ctx, "Assignee User")
+          const ownerId = await insertTestUser(ctx, "Owner User")
+          const assigneeId = await insertTestUser(ctx, "Assignee User")
           await Promise.all([
             ctx.db.insert("taskLabelAssignments", {
               taskId: stepId,
@@ -258,16 +223,19 @@ describe("Task logic flow", () => {
         }
       )
 
-      const properties = await user.query(api.tasks.queries.getProperties, {
+      const properties = await user.query(api.tasks.queries.getPageRoot, {
         id: stepId,
       })
-      const flowView = await user.query(api.tasks.queries.getFlowView, {
+      const { children } = await user.query(api.tasks.queries.getRelatedWork, {
         id: flowId,
+        today: "2026-06-08",
       })
+      if (children.kind !== "flow") throw new Error("Expected flow")
+      const flowView = children.view
 
       expect(properties.labels.map((label) => label._id)).toEqual([labelId])
       expect(properties.owner?._id).toBe(ownerId)
-      expect(properties.assigneeState.userIds).toEqual([assigneeId])
+      expect(properties.assignees.userIds).toEqual([assigneeId])
 
       const step = flowView.steps[0]
       expect(step.task._id).toBe(stepId)
@@ -295,12 +263,12 @@ describe("Task logic flow", () => {
           kind: "flow",
           status: "to-do",
         })
-        const currentStepId = await insertTask(ctx, {
+        const currentStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "backlog",
@@ -312,9 +280,7 @@ describe("Task logic flow", () => {
         id: flowId,
         status: "backlog",
       })
-      let flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      let flow = await readTaskTreeStatus(user, flowId)
       expect(flow.parentStatusView.effectiveStatus).toBe("backlog")
       expect(flow.subtasks[0].statusView.effectiveStatus).toBe("backlog")
       expect(flow.subtasks[0].statusView.isManuallyEditable).toBe(false)
@@ -329,7 +295,7 @@ describe("Task logic flow", () => {
         id: flowId,
         status: "auto",
       })
-      flow = await user.query(api.tasks.queries.listSubtasks, { id: flowId })
+      flow = await readTaskTreeStatus(user, flowId)
       expect(intentCommand(flow.parentStatusView.statusIntent)).toBe("auto")
       expect(flow.subtasks[0].statusView.effectiveStatus).toBe("to-do")
       expect(flow.subtasks[0].statusView.isManuallyEditable).toBe(true)
@@ -339,13 +305,13 @@ describe("Task logic flow", () => {
       const t = convexTest(schema, modules)
       const { actorId, flowId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const flowId = await seedPhaseTask(ctx, {
           order: "a",
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
@@ -358,9 +324,9 @@ describe("Task logic flow", () => {
         taskId: flowId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const view = await actor.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      const view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: flowId })
+      ).statusView
 
       expect(view.effectiveStatus).toBe("awaiting-review")
       expect(view.flow?.currentStepId).toBe(null)
@@ -380,29 +346,34 @@ describe("Task logic flow", () => {
       const { client: user } = await withVolunteerTestClient(t)
       const { phaseId, standardId, standardChildId, flowId, flowStepId } =
         await t.run(async (ctx) => {
-          const phaseId = await insertPhase(ctx)
-          const standardId = await insertTask(ctx, {
+          const phaseId = await insertCompetitionPhase(
+            ctx,
+            await insertBlankCompetition(ctx),
+            "Setup",
+            "a"
+          )
+          const standardId = await insertSeedTask(ctx, {
             parent: { type: "phases", id: phaseId },
             order: "a",
             status: "backlog",
           })
-          const standardChildId = await insertTask(ctx, {
+          const standardChildId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: standardId },
             order: "a",
             status: "backlog",
           })
-          const flowId = await insertTask(ctx, {
+          const flowId = await insertSeedTask(ctx, {
             parent: { type: "phases", id: phaseId },
             order: "b",
             kind: "flow",
             status: "backlog",
           })
-          const flowStepId = await insertTask(ctx, {
+          const flowStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "backlog",
           })
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "backlog",
@@ -424,9 +395,7 @@ describe("Task logic flow", () => {
           flowStep: flowStep.status,
         }
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
 
       expect(statuses).toEqual({
         standard: "to-do",
@@ -444,7 +413,7 @@ describe("Task logic flow", () => {
       const t = convexTest(schema, modules)
       const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const taskId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
@@ -457,9 +426,9 @@ describe("Task logic flow", () => {
         taskId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const pendingView = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const pendingView = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
       expect(pendingView.statusOptions).toContain("awaiting-review")
       expect(pendingView.statusOptions).not.toContain("done")
       await expect(
@@ -477,9 +446,9 @@ describe("Task logic flow", () => {
         taskId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const approvedView = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const approvedView = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
       expect(intentCommand(approvedView.statusIntent)).toBe("awaiting-review")
       expect(approvedView.effectiveStatus).toBe("done")
     })
@@ -496,18 +465,18 @@ describe("Task logic flow", () => {
         reviewerId,
       } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const reopenedFlowId = await seedPhaseTask(ctx, {
           order: "a",
           kind: "flow",
           status: "in-progress",
         })
-        const completedStepId = await insertTask(ctx, {
+        const completedStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: reopenedFlowId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: reopenedFlowId },
           order: "b",
           status: "in-progress",
@@ -517,12 +486,12 @@ describe("Task logic flow", () => {
           kind: "flow",
           status: "in-progress",
         })
-        const cancelledStepId = await insertTask(ctx, {
+        const cancelledStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: cancelledFlowId },
           order: "a",
           status: "cancelled",
         })
-        const cancelledCurrentStepId = await insertTask(ctx, {
+        const cancelledCurrentStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: cancelledFlowId },
           order: "b",
           status: "in-progress",
@@ -551,9 +520,7 @@ describe("Task logic flow", () => {
         taskId: completedStepId,
         reviewer: { type: "users", id: reviewerId },
       })
-      let flow = await actor.query(api.tasks.queries.listSubtasks, {
-        id: reopenedFlowId,
-      })
+      let flow = await readTaskTreeStatus(actor, reopenedFlowId)
       expect(flow.parentStatusView.flow?.currentStepId).toBe(completedStepId)
       expect(flow.parentStatusView.effectiveStatus).toBe("awaiting-review")
       expect(flow.subtasks[0].statusView.effectiveStatus).toBe(
@@ -564,9 +531,7 @@ describe("Task logic flow", () => {
         taskId: cancelledStepId,
         reviewer: { type: "users", id: reviewerId },
       })
-      flow = await actor.query(api.tasks.queries.listSubtasks, {
-        id: cancelledFlowId,
-      })
+      flow = await readTaskTreeStatus(actor, cancelledFlowId)
       expect(flow.parentStatusView.flow?.currentStepId).toBe(
         cancelledCurrentStepId
       )
@@ -583,7 +548,7 @@ describe("Task logic flow", () => {
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "to-do",
@@ -612,9 +577,9 @@ describe("Task logic flow", () => {
         id: parentId,
         status: "cancelled",
       })
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: parentId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: parentId })
+      ).statusView
       expect(view.effectiveStatus).toBe("cancelled")
     })
 
@@ -628,17 +593,17 @@ describe("Task logic flow", () => {
             kind: "flow",
             status: "in-progress",
           })
-          const aggregateStepId = await insertTask(ctx, {
+          const aggregateStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "done",
           })
-          const childId = await insertTask(ctx, {
+          const childId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: aggregateStepId },
             order: "a",
             status: "done",
           })
-          const laterStepId = await insertTask(ctx, {
+          const laterStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
@@ -651,9 +616,7 @@ describe("Task logic flow", () => {
         id: childId,
         status: "to-do",
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
 
       expect(flow.parentStatusView.flow?.currentStepId).toBe(aggregateStepId)
       expect(
@@ -679,12 +642,12 @@ describe("Task logic flow", () => {
             kind: "flow",
             status: "to-do",
           })
-          const currentStepId = await insertTask(ctx, {
+          const currentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "to-do",
           })
-          const futureStepId = await insertTask(ctx, {
+          const futureStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "backlog",
@@ -693,15 +656,15 @@ describe("Task logic flow", () => {
         }
       )
 
-      const parent = await user.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
-      const current = await user.query(api.tasks.queries.getStatusView, {
-        id: currentStepId,
-      })
-      const future = await user.query(api.tasks.queries.getStatusView, {
-        id: futureStepId,
-      })
+      const parent = (
+        await user.query(api.tasks.queries.getPageRoot, { id: flowId })
+      ).statusView
+      const current = (
+        await user.query(api.tasks.queries.getPageRoot, { id: currentStepId })
+      ).statusView
+      const future = (
+        await user.query(api.tasks.queries.getPageRoot, { id: futureStepId })
+      ).statusView
 
       expect(parent.statusOptions).toEqual(["backlog", "auto", "cancelled"])
       expect(current.statusOptions).not.toContain("backlog")
@@ -727,17 +690,17 @@ describe("Task logic flow", () => {
           kind: "flow",
           status: "in-progress",
         })
-        const aggregateStepId = await insertTask(ctx, {
+        const aggregateStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
         })
-        const childId = await insertTask(ctx, {
+        const childId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: aggregateStepId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "in-progress",
@@ -785,9 +748,9 @@ describe("Regression coverage", () => {
         if (!task) throw new Error("Missing task")
         return task
       })
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: flowId })
+      ).statusView
 
       expect(task.kind).toBe("standard")
       expect(view.kind).toBe("standard")
@@ -808,9 +771,9 @@ describe("Regression coverage", () => {
         id: taskId,
         kind: "flow",
       })
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(view.kind).toBe("standard")
       expect(view.effectiveStatus).toBe("in-progress")
@@ -825,17 +788,17 @@ describe("Regression coverage", () => {
             order: "a",
             status: "in-progress",
           })
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: taskId },
             order: "a",
             status: "done",
           })
-          const currentStepId = await insertTask(ctx, {
+          const currentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: taskId },
             order: "b",
             status: "in-progress",
           })
-          const futureStepId = await insertTask(ctx, {
+          const futureStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: taskId },
             order: "c",
             status: "in-progress",
@@ -848,12 +811,10 @@ describe("Regression coverage", () => {
         id: taskId,
         kind: "flow",
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: taskId,
-      })
-      const futureStep = await user.query(api.tasks.queries.getStatusView, {
-        id: futureStepId,
-      })
+      const flow = await readTaskTreeStatus(user, taskId)
+      const futureStep = (
+        await user.query(api.tasks.queries.getPageRoot, { id: futureStepId })
+      ).statusView
 
       expect(intentCommand(flow.parentStatusView.statusIntent)).toBe("auto")
       expect(flow.parentStatusView.flow?.currentStepId).toBe(currentStepId)
@@ -882,17 +843,17 @@ describe("Regression coverage", () => {
             order: "a",
             status: "backlog",
           })
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: taskId },
             order: "a",
             status: "done",
           })
-          const currentStepId = await insertTask(ctx, {
+          const currentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: taskId },
             order: "b",
             status: "to-do",
           })
-          const futureStepId = await insertTask(ctx, {
+          const futureStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: taskId },
             order: "c",
             status: "in-progress",
@@ -905,9 +866,7 @@ describe("Regression coverage", () => {
         id: taskId,
         kind: "flow",
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: taskId,
-      })
+      const flow = await readTaskTreeStatus(user, taskId)
 
       expect(intentCommand(flow.parentStatusView.statusIntent)).toBe("backlog")
       expect(flow.parentStatusView.effectiveStatus).toBe("backlog")
@@ -946,12 +905,12 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "in-progress",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "backlog",
@@ -959,9 +918,9 @@ describe("Regression coverage", () => {
         return flowId
       })
 
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: flowId })
+      ).statusView
 
       expect(view.effectiveStatus).toBe("in-progress")
       expect(view.statusOptions).toEqual(["backlog", "auto", "cancelled"])
@@ -977,17 +936,17 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "in-progress",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "c",
           status: "to-do",
@@ -995,9 +954,7 @@ describe("Regression coverage", () => {
         return flowId
       })
 
-      const result = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const result = await readTaskTreeStatus(user, flowId)
 
       expect(result.parentStatusView.effectiveStatus).toBe("in-progress")
       expect(result.parentStatusView.flow).toMatchObject({
@@ -1025,17 +982,17 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "to-do",
           })
-          const firstStepId = await insertTask(ctx, {
+          const firstStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "to-do",
           })
-          const secondStepId = await insertTask(ctx, {
+          const secondStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "backlog",
           })
-          const thirdStepId = await insertTask(ctx, {
+          const thirdStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "c",
             status: "backlog",
@@ -1048,9 +1005,7 @@ describe("Regression coverage", () => {
         id: firstStepId,
         status: "done",
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
 
       expect(flow.parentStatusView.flow?.currentStepId).toBe(secondStepId)
       expect(flow.parentStatusView.effectiveStatus).toBe("to-do")
@@ -1075,12 +1030,12 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        const currentStepId = await insertTask(ctx, {
+        const currentStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "backlog",
@@ -1092,9 +1047,7 @@ describe("Regression coverage", () => {
         id: flowId,
         status: "backlog",
       })
-      let flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      let flow = await readTaskTreeStatus(user, flowId)
       expect(flow.parentStatusView.effectiveStatus).toBe("backlog")
       expect(flow.subtasks[0].statusView.effectiveStatus).toBe("backlog")
       expect(flow.subtasks[0].statusView.isManuallyEditable).toBe(false)
@@ -1109,7 +1062,7 @@ describe("Regression coverage", () => {
         id: flowId,
         status: "auto",
       })
-      flow = await user.query(api.tasks.queries.listSubtasks, { id: flowId })
+      flow = await readTaskTreeStatus(user, flowId)
       expect(intentCommand(flow.parentStatusView.statusIntent)).toBe("auto")
       expect(flow.parentStatusView.effectiveStatus).toBe("to-do")
       expect(flow.parentStatusView.flow?.currentStepId).toBe(currentStepId)
@@ -1126,12 +1079,12 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "to-do",
           })
-          const currentStepId = await insertTask(ctx, {
+          const currentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "in-progress",
           })
-          const futureStepId = await insertTask(ctx, {
+          const futureStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "backlog",
@@ -1144,9 +1097,7 @@ describe("Regression coverage", () => {
         id: flowId,
         status: "cancelled",
       })
-      let flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      let flow = await readTaskTreeStatus(user, flowId)
       const cancelledChildren = await t.run(async (ctx) => {
         const currentStep = await ctx.db.get("tasks", currentStepId)
         const futureStep = await ctx.db.get("tasks", futureStepId)
@@ -1166,7 +1117,7 @@ describe("Regression coverage", () => {
         id: flowId,
         status: "auto",
       })
-      flow = await user.query(api.tasks.queries.listSubtasks, { id: flowId })
+      flow = await readTaskTreeStatus(user, flowId)
       expect(flow.parentStatusView.effectiveStatus).toBe("in-progress")
     })
 
@@ -1180,17 +1131,17 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "backlog",
           })
-          const currentStepId = await insertTask(ctx, {
+          const currentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "backlog",
           })
-          const childId = await insertTask(ctx, {
+          const childId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: currentStepId },
             order: "a",
             status: "backlog",
           })
-          const grandchildId = await insertTask(ctx, {
+          const grandchildId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: childId },
             order: "a",
             status: "backlog",
@@ -1235,12 +1186,12 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        const completedStepId = await insertTask(ctx, {
+        const completedStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "to-do",
@@ -1258,9 +1209,7 @@ describe("Regression coverage", () => {
       await user.mutation(api.tasks.mutations.reopenTask, {
         id: completedStepId,
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
       expect(
         flow.subtasks.map(({ statusView }) => statusView.effectiveStatus)
       ).toEqual(["to-do", "backlog"])
@@ -1277,12 +1226,12 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "in-progress",
           })
-          const cancelledStepId = await insertTask(ctx, {
+          const cancelledStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "cancelled",
           })
-          const laterStepId = await insertTask(ctx, {
+          const laterStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
@@ -1294,9 +1243,7 @@ describe("Regression coverage", () => {
       await user.mutation(api.tasks.mutations.reopenTask, {
         id: cancelledStepId,
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
 
       expect(flow.parentStatusView.flow?.currentStepId).toBe(cancelledStepId)
       expect(
@@ -1320,17 +1267,17 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "in-progress",
           })
-          const firstStepId = await insertTask(ctx, {
+          const firstStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "done",
           })
-          const secondStepId = await insertTask(ctx, {
+          const secondStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
           })
-          const cancelledFutureStepId = await insertTask(ctx, {
+          const cancelledFutureStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "c",
             status: "cancelled",
@@ -1341,9 +1288,7 @@ describe("Regression coverage", () => {
       await user.mutation(api.tasks.mutations.reopenTask, {
         id: firstStepId,
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
       const persisted = await t.run(async (ctx) => {
         const secondStep = await ctx.db.get("tasks", secondStepId)
         const cancelledFutureStep = await ctx.db.get(
@@ -1387,7 +1332,7 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
@@ -1395,9 +1340,7 @@ describe("Regression coverage", () => {
         return flowId
       })
 
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
       expect(flow.parentStatusView.effectiveStatus).toBe("done")
       expect(flow.parentStatusView.availableActions).toEqual([])
       expect(flow.subtasks[0].statusView.availableActions).toEqual(["reopen"])
@@ -1415,7 +1358,7 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
@@ -1440,12 +1383,12 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "cancelled",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "to-do",
@@ -1453,9 +1396,9 @@ describe("Regression coverage", () => {
         return flowId
       })
 
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: flowId })
+      ).statusView
       expect(view.effectiveStatus).toBe("to-do")
       expect(view.progress).toMatchObject({
         total: 2,
@@ -1472,18 +1415,18 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, flowId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const flowId = await seedPhaseTask(ctx, {
           order: "a",
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "cancelled",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "cancelled",
@@ -1492,9 +1435,9 @@ describe("Regression coverage", () => {
       })
       const actor = t.withIdentity({ subject: actorId })
 
-      let view = await actor.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      let view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: flowId })
+      ).statusView
       expect(view.effectiveStatus).toBe("done")
       expect(view.flow?.currentStepId).toBe(null)
       expect(view.statusOptions).toEqual(["auto", "cancelled"])
@@ -1503,9 +1446,8 @@ describe("Regression coverage", () => {
         taskId: flowId,
         reviewer: { type: "users", id: reviewerId },
       })
-      view = await actor.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      view = (await actor.query(api.tasks.queries.getPageRoot, { id: flowId }))
+        .statusView
       expect(view.effectiveStatus).toBe("awaiting-review")
       expect(view.statusOptions).toEqual(["auto", "cancelled"])
     })
@@ -1513,37 +1455,41 @@ describe("Regression coverage", () => {
     test("reordering flow steps recomputes current and future step status", async () => {
       const t = convexTest(schema, modules)
       const { client: user } = await withVolunteerTestClient(t)
-      const { flowId, futureStepId } = await t.run(async (ctx) => {
-        const flowId = await seedPhaseTask(ctx, {
-          order: "a",
-          kind: "flow",
-          status: "to-do",
-        })
-        await insertTask(ctx, {
-          parent: { type: "tasks", id: flowId },
-          order: "a",
-          status: "done",
-        })
-        await insertTask(ctx, {
-          parent: { type: "tasks", id: flowId },
-          order: "b",
-          status: "to-do",
-        })
-        const futureStepId = await insertTask(ctx, {
-          parent: { type: "tasks", id: flowId },
-          order: "c",
-          status: "backlog",
-        })
-        return { flowId, futureStepId }
-      })
+      const { flowId, doneId, currentId, futureStepId } = await t.run(
+        async (ctx) => {
+          const flowId = await seedPhaseTask(ctx, {
+            order: "a",
+            kind: "flow",
+            status: "to-do",
+          })
+          const doneId = await insertSeedTask(ctx, {
+            parent: { type: "tasks", id: flowId },
+            order: "a",
+            status: "done",
+          })
+          const currentId = await insertSeedTask(ctx, {
+            parent: { type: "tasks", id: flowId },
+            order: "b",
+            status: "to-do",
+          })
+          const futureStepId = await insertSeedTask(ctx, {
+            parent: { type: "tasks", id: flowId },
+            order: "c",
+            status: "backlog",
+          })
+          return { flowId, doneId, currentId, futureStepId }
+        }
+      )
 
-      await user.mutation(api.tasks.mutations.setTaskOrder, {
-        id: futureStepId,
-        order: "0",
+      await user.mutation(api.tasks.mutations.reorderTaskSections, {
+        sections: [
+          {
+            parent: { type: "tasks", id: flowId },
+            taskIds: [futureStepId, doneId, currentId],
+          },
+        ],
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
 
       expect(flow.parentStatusView.flow?.currentStepId).toBe(futureStepId)
       expect(
@@ -1567,32 +1513,36 @@ describe("Regression coverage", () => {
     test("future flow steps are forced to backlog even if they were already terminal", async () => {
       const t = convexTest(schema, modules)
       const { client: user } = await withVolunteerTestClient(t)
-      const { flowId, staleFutureStepId } = await t.run(async (ctx) => {
-        const flowId = await seedPhaseTask(ctx, {
-          order: "a",
-          kind: "flow",
-          status: "to-do",
-        })
-        await insertTask(ctx, {
-          parent: { type: "tasks", id: flowId },
-          order: "a",
-          status: "to-do",
-        })
-        const staleFutureStepId = await insertTask(ctx, {
-          parent: { type: "tasks", id: flowId },
-          order: "b",
-          status: "done",
-        })
-        return { flowId, staleFutureStepId }
-      })
+      const { flowId, currentId, staleFutureStepId } = await t.run(
+        async (ctx) => {
+          const flowId = await seedPhaseTask(ctx, {
+            order: "a",
+            kind: "flow",
+            status: "to-do",
+          })
+          const currentId = await insertSeedTask(ctx, {
+            parent: { type: "tasks", id: flowId },
+            order: "a",
+            status: "to-do",
+          })
+          const staleFutureStepId = await insertSeedTask(ctx, {
+            parent: { type: "tasks", id: flowId },
+            order: "b",
+            status: "done",
+          })
+          return { flowId, currentId, staleFutureStepId }
+        }
+      )
 
-      await user.mutation(api.tasks.mutations.setTaskOrder, {
-        id: staleFutureStepId,
-        order: "b",
+      await user.mutation(api.tasks.mutations.reorderTaskSections, {
+        sections: [
+          {
+            parent: { type: "tasks", id: flowId },
+            taskIds: [currentId, staleFutureStepId],
+          },
+        ],
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
       const staleFutureStep = await t.run(async (ctx) => {
         const task = await ctx.db.get("tasks", staleFutureStepId)
         if (!task) throw new Error("Missing stale future step")
@@ -1636,23 +1586,23 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "to-do",
           })
-          const nestedFlowId = await insertTask(ctx, {
+          const nestedFlowId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: outerFlowId },
             order: "a",
             kind: "flow",
             status: "to-do",
           })
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: nestedFlowId },
             order: "a",
             status: "done",
           })
-          const nestedFinalStepId = await insertTask(ctx, {
+          const nestedFinalStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: nestedFlowId },
             order: "b",
             status: "to-do",
           })
-          const outerNextStepId = await insertTask(ctx, {
+          const outerNextStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: outerFlowId },
             order: "b",
             status: "backlog",
@@ -1669,12 +1619,8 @@ describe("Regression coverage", () => {
         id: nestedFinalStepId,
         status: "done",
       })
-      const outerFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: outerFlowId,
-      })
-      const nestedFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: nestedFlowId,
-      })
+      const outerFlow = await readTaskTreeStatus(user, outerFlowId)
+      const nestedFlow = await readTaskTreeStatus(user, nestedFlowId)
 
       expect(nestedFlow.parentStatusView.effectiveStatus).toBe("done")
       expect(outerFlow.parentStatusView.effectiveStatus).toBe("to-do")
@@ -1702,18 +1648,18 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "to-do",
           })
-          const nestedFlowId = await insertTask(ctx, {
+          const nestedFlowId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: outerFlowId },
             order: "a",
             kind: "flow",
             status: "to-do",
           })
-          const nestedCurrentStepId = await insertTask(ctx, {
+          const nestedCurrentStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: nestedFlowId },
             order: "a",
             status: "to-do",
           })
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: outerFlowId },
             order: "b",
             status: "backlog",
@@ -1726,9 +1672,7 @@ describe("Regression coverage", () => {
         id: outerFlowId,
         status: "backlog",
       })
-      let nestedFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: nestedFlowId,
-      })
+      let nestedFlow = await readTaskTreeStatus(user, nestedFlowId)
       expect(nestedFlow.parentStatusView.effectiveStatus).toBe("backlog")
       expect(nestedFlow.subtasks[0].statusView.effectiveStatus).toBe("backlog")
       expect(nestedFlow.subtasks[0].statusView.isManuallyEditable).toBe(false)
@@ -1743,12 +1687,8 @@ describe("Regression coverage", () => {
         id: outerFlowId,
         status: "auto",
       })
-      const outerFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: outerFlowId,
-      })
-      nestedFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: nestedFlowId,
-      })
+      const outerFlow = await readTaskTreeStatus(user, outerFlowId)
+      nestedFlow = await readTaskTreeStatus(user, nestedFlowId)
       expect(outerFlow.parentStatusView.effectiveStatus).toBe("to-do")
       expect(nestedFlow.parentStatusView.effectiveStatus).toBe("to-do")
       expect(nestedFlow.subtasks[0].statusView.effectiveStatus).toBe("to-do")
@@ -1763,18 +1703,18 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        const nestedFlowId = await insertTask(ctx, {
+        const nestedFlowId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: outerFlowId },
           order: "a",
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: nestedFlowId },
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: outerFlowId },
           order: "b",
           status: "backlog",
@@ -1796,9 +1736,7 @@ describe("Regression coverage", () => {
         id: outerFlowId,
         status: "auto",
       })
-      const outerFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: outerFlowId,
-      })
+      const outerFlow = await readTaskTreeStatus(user, outerFlowId)
 
       expect(outerFlow.parentStatusView.effectiveStatus).toBe("to-do")
       expect(outerFlow.subtasks[0].statusView.effectiveStatus).toBe("to-do")
@@ -1810,6 +1748,7 @@ describe("Regression coverage", () => {
       const {
         outerFlowId,
         nestedFlowId,
+        nestedDoneId,
         nestedCurrentId,
         nestedFutureId,
         outerFutureId,
@@ -1820,49 +1759,49 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           name: "Already finished outer step",
           parent: { type: "tasks", id: outerFlowId },
           order: "a",
           status: "done",
         })
-        const nestedFlowId = await insertTask(ctx, {
+        const nestedFlowId = await insertSeedTask(ctx, {
           name: "Nested flow step",
           parent: { type: "tasks", id: outerFlowId },
           order: "b",
           kind: "flow",
           status: "in-progress",
         })
-        const outerFutureId = await insertTask(ctx, {
+        const outerFutureId = await insertSeedTask(ctx, {
           name: "Incorrectly active outer future step",
           parent: { type: "tasks", id: outerFlowId },
           order: "c",
           status: "in-progress",
         })
-        await insertTask(ctx, {
+        const nestedDoneId = await insertSeedTask(ctx, {
           name: "Nested finished step",
           parent: { type: "tasks", id: nestedFlowId },
           order: "a",
           status: "done",
         })
-        const nestedCurrentId = await insertTask(ctx, {
+        const nestedCurrentId = await insertSeedTask(ctx, {
           name: "Nested current step with subtasks",
           parent: { type: "tasks", id: nestedFlowId },
           order: "b",
           status: "in-progress",
         })
-        const nestedFutureId = await insertTask(ctx, {
+        const nestedFutureId = await insertSeedTask(ctx, {
           name: "Incorrectly active nested future step",
           parent: { type: "tasks", id: nestedFlowId },
           order: "c",
           status: "in-progress",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: nestedCurrentId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: nestedCurrentId },
           order: "b",
           status: "to-do",
@@ -1871,26 +1810,27 @@ describe("Regression coverage", () => {
         return {
           outerFlowId,
           nestedFlowId,
+          nestedDoneId,
           nestedCurrentId,
           nestedFutureId,
           outerFutureId,
         }
       })
 
-      await user.mutation(api.tasks.mutations.setTaskOrder, {
-        id: nestedFutureId,
-        order: "c",
+      await user.mutation(api.tasks.mutations.reorderTaskSections, {
+        sections: [
+          {
+            parent: { type: "tasks", id: nestedFlowId },
+            taskIds: [nestedDoneId, nestedCurrentId, nestedFutureId],
+          },
+        ],
       })
 
-      const outerFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: outerFlowId,
-      })
-      const nestedFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: nestedFlowId,
-      })
-      const nestedCurrent = await user.query(api.tasks.queries.getStatusView, {
-        id: nestedCurrentId,
-      })
+      const outerFlow = await readTaskTreeStatus(user, outerFlowId)
+      const nestedFlow = await readTaskTreeStatus(user, nestedFlowId)
+      const nestedCurrent = (
+        await user.query(api.tasks.queries.getPageRoot, { id: nestedCurrentId })
+      ).statusView
       const persisted = await t.run(async (ctx) => {
         const nestedFuture = await ctx.db.get("tasks", nestedFutureId)
         const outerFuture = await ctx.db.get("tasks", outerFutureId)
@@ -1967,23 +1907,23 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "to-do",
           })
-          const aggregateStepId = await insertTask(ctx, {
+          const aggregateStepId = await insertSeedTask(ctx, {
             name: "Aggregate standard step",
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "in-progress",
           })
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: aggregateStepId },
             order: "a",
             status: "done",
           })
-          const finalChildId = await insertTask(ctx, {
+          const finalChildId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: aggregateStepId },
             order: "b",
             status: "to-do",
           })
-          const nextStepId = await insertTask(ctx, {
+          const nextStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "backlog",
@@ -2000,12 +1940,10 @@ describe("Regression coverage", () => {
         id: aggregateStepId,
         status: "done",
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
-      const aggregate = await user.query(api.tasks.queries.getStatusView, {
-        id: aggregateStepId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
+      const aggregate = (
+        await user.query(api.tasks.queries.getPageRoot, { id: aggregateStepId })
+      ).statusView
 
       expect(aggregate.effectiveStatus).toBe("done")
       expect(flow.parentStatusView.flow?.currentStepId).toBe(nextStepId)
@@ -2031,23 +1969,23 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "to-do",
           })
-          const nestedFlowId = await insertTask(ctx, {
+          const nestedFlowId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: outerFlowId },
             order: "a",
             kind: "flow",
             status: "done",
           })
-          const nestedFirstStepId = await insertTask(ctx, {
+          const nestedFirstStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: nestedFlowId },
             order: "a",
             status: "done",
           })
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: nestedFlowId },
             order: "b",
             status: "done",
           })
-          const outerNextStepId = await insertTask(ctx, {
+          const outerNextStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: outerFlowId },
             order: "b",
             status: "in-progress",
@@ -2063,15 +2001,11 @@ describe("Regression coverage", () => {
       await user.mutation(api.tasks.mutations.reopenTask, {
         id: nestedFirstStepId,
       })
-      const outerFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: outerFlowId,
-      })
-      const nestedFlow = await user.query(api.tasks.queries.listSubtasks, {
-        id: nestedFlowId,
-      })
-      const outerNextStep = await user.query(api.tasks.queries.getStatusView, {
-        id: outerNextStepId,
-      })
+      const outerFlow = await readTaskTreeStatus(user, outerFlowId)
+      const nestedFlow = await readTaskTreeStatus(user, nestedFlowId)
+      const outerNextStep = (
+        await user.query(api.tasks.queries.getPageRoot, { id: outerNextStepId })
+      ).statusView
 
       expect(outerFlow.parentStatusView.flow?.currentStepId).toBe(nestedFlowId)
       expect(outerFlow.parentStatusView.effectiveStatus).toBe("to-do")
@@ -2112,9 +2046,9 @@ describe("Regression coverage", () => {
         })
       )
 
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(view.review).toMatchObject({
         status: "not-required",
@@ -2122,7 +2056,6 @@ describe("Regression coverage", () => {
         hasPendingReviews: false,
         isApproved: false,
         isOverridden: false,
-        override: null,
       })
       expect(view.statusOptions).toContain("done")
       expect(view.statusOptions).not.toContain("awaiting-review")
@@ -2132,7 +2065,7 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const taskId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
@@ -2145,9 +2078,9 @@ describe("Regression coverage", () => {
         taskId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const view = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(view.review.status).toBe("pending")
       expect(view.statusOptions).toContain("awaiting-review")
@@ -2158,7 +2091,7 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const taskId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
@@ -2181,9 +2114,9 @@ describe("Regression coverage", () => {
         id: taskId,
         status: "awaiting-review",
       })
-      const view = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(intentCommand(view.statusIntent)).toBe("awaiting-review")
       expect(view.effectiveStatus).toBe("awaiting-review")
@@ -2193,7 +2126,7 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const taskId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
@@ -2214,9 +2147,9 @@ describe("Regression coverage", () => {
         taskId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const view = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(intentCommand(view.statusIntent)).toBe("awaiting-review")
       expect(view.effectiveStatus).toBe("done")
@@ -2226,7 +2159,7 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const taskId = await seedPhaseTask(ctx, {
           order: "a",
           status: "done",
@@ -2239,9 +2172,9 @@ describe("Regression coverage", () => {
         taskId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const view = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(intentCommand(view.statusIntent)).toBe("done")
       expect(view.effectiveStatus).toBe("awaiting-review")
@@ -2252,18 +2185,18 @@ describe("Regression coverage", () => {
       const { actorId, flowId, firstStepId, secondStepId, reviewerId } =
         await t.run(async (ctx) => {
           const actorId = await seedVolunteerTestUser(ctx, "Actor")
-          const reviewerId = await insertUser(ctx, "Reviewer")
+          const reviewerId = await insertTestUser(ctx, "Reviewer")
           const flowId = await seedPhaseTask(ctx, {
             order: "a",
             kind: "flow",
             status: "awaiting-review",
           })
-          const firstStepId = await insertTask(ctx, {
+          const firstStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "awaiting-review",
           })
-          const secondStepId = await insertTask(ctx, {
+          const secondStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "backlog",
@@ -2282,9 +2215,7 @@ describe("Regression coverage", () => {
         taskId: firstStepId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const flow = await actor.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(actor, flowId)
 
       expect(flow.parentStatusView.flow?.currentStepId).toBe(secondStepId)
       expect(flow.parentStatusView.effectiveStatus).toBe("to-do")
@@ -2303,7 +2234,7 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const taskId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
@@ -2324,9 +2255,9 @@ describe("Regression coverage", () => {
       await actor.mutation(api.tasks.reviews.mutations.overrideApproval, {
         taskId,
       })
-      const view = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(view.review.isOverridden).toBe(true)
       expect(view.effectiveStatus).toBe("done")
@@ -2337,18 +2268,18 @@ describe("Regression coverage", () => {
       const { actorId, flowId, firstStepId, secondStepId, reviewerId } =
         await t.run(async (ctx) => {
           const actorId = await seedVolunteerTestUser(ctx, "Actor")
-          const reviewerId = await insertUser(ctx, "Reviewer")
+          const reviewerId = await insertTestUser(ctx, "Reviewer")
           const flowId = await seedPhaseTask(ctx, {
             order: "a",
             kind: "flow",
             status: "in-progress",
           })
-          const firstStepId = await insertTask(ctx, {
+          const firstStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "done",
           })
-          const secondStepId = await insertTask(ctx, {
+          const secondStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
@@ -2367,9 +2298,7 @@ describe("Regression coverage", () => {
         taskId: firstStepId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const flow = await actor.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(actor, flowId)
       const secondStep = await t.run(async (ctx) => {
         const task = await ctx.db.get("tasks", secondStepId)
         if (!task) throw new Error("Missing second step")
@@ -2399,18 +2328,18 @@ describe("Regression coverage", () => {
       const { actorId, flowId, firstStepId, secondStepId, reviewerId } =
         await t.run(async (ctx) => {
           const actorId = await seedVolunteerTestUser(ctx, "Actor")
-          const reviewerId = await insertUser(ctx, "Reviewer")
+          const reviewerId = await insertTestUser(ctx, "Reviewer")
           const flowId = await seedPhaseTask(ctx, {
             order: "a",
             kind: "flow",
             status: "in-progress",
           })
-          const firstStepId = await insertTask(ctx, {
+          const firstStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "cancelled",
           })
-          const secondStepId = await insertTask(ctx, {
+          const secondStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
@@ -2439,9 +2368,7 @@ describe("Regression coverage", () => {
         taskId: firstStepId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const flow = await actor.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(actor, flowId)
 
       expect(preview.willReopenFlowStep).toBe(false)
       expect(flow.parentStatusView.flow?.currentStepId).toBe(secondStepId)
@@ -2467,19 +2394,19 @@ describe("Regression coverage", () => {
         newReviewerId,
       } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
-        const newReviewerId = await insertUser(ctx, "New Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
+        const newReviewerId = await insertTestUser(ctx, "New Reviewer")
         const flowId = await seedPhaseTask(ctx, {
           order: "a",
           kind: "flow",
           status: "in-progress",
         })
-        const firstStepId = await insertTask(ctx, {
+        const firstStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
         })
-        const secondStepId = await insertTask(ctx, {
+        const secondStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "to-do",
@@ -2573,18 +2500,18 @@ describe("Regression coverage", () => {
       const { actorId, flowId, firstStepId, secondStepId } = await t.run(
         async (ctx) => {
           const actorId = await seedVolunteerTestUser(ctx, "Actor")
-          const reviewerId = await insertUser(ctx, "Reviewer")
+          const reviewerId = await insertTestUser(ctx, "Reviewer")
           const flowId = await seedPhaseTask(ctx, {
             order: "a",
             kind: "flow",
             status: "in-progress",
           })
-          const firstStepId = await insertTask(ctx, {
+          const firstStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "done",
           })
-          const secondStepId = await insertTask(ctx, {
+          const secondStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
@@ -2622,9 +2549,7 @@ describe("Regression coverage", () => {
       await actor.mutation(api.tasks.reviews.mutations.removeApprovalOverride, {
         taskId: firstStepId,
       })
-      const flow = await actor.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(actor, flowId)
 
       expect(flow.parentStatusView.flow?.currentStepId).toBe(firstStepId)
       expect(flow.parentStatusView.effectiveStatus).toBe("awaiting-review")
@@ -2652,24 +2577,24 @@ describe("Regression coverage", () => {
         reviewerId,
       } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const outerFlowId = await seedPhaseTask(ctx, {
           order: "a",
           kind: "flow",
           status: "in-progress",
         })
-        const nestedFlowId = await insertTask(ctx, {
+        const nestedFlowId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: outerFlowId },
           order: "a",
           kind: "flow",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: nestedFlowId },
           order: "a",
           status: "done",
         })
-        const outerNextStepId = await insertTask(ctx, {
+        const outerNextStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: outerFlowId },
           order: "b",
           status: "in-progress",
@@ -2688,12 +2613,10 @@ describe("Regression coverage", () => {
         taskId: nestedFlowId,
         reviewer: { type: "users", id: reviewerId },
       })
-      const outerFlow = await actor.query(api.tasks.queries.listSubtasks, {
-        id: outerFlowId,
-      })
-      const nestedFlow = await actor.query(api.tasks.queries.getStatusView, {
-        id: nestedFlowId,
-      })
+      const outerFlow = await readTaskTreeStatus(actor, outerFlowId)
+      const nestedFlow = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: nestedFlowId })
+      ).statusView
 
       expect(nestedFlow.effectiveStatus).toBe("awaiting-review")
       expect(outerFlow.parentStatusView.flow?.currentStepId).toBe(nestedFlowId)
@@ -2712,13 +2635,13 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, flowId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const flowId = await seedPhaseTask(ctx, {
           order: "a",
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
@@ -2731,18 +2654,17 @@ describe("Regression coverage", () => {
         taskId: flowId,
         reviewer: { type: "users", id: reviewerId },
       })
-      let view = await actor.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      let view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: flowId })
+      ).statusView
       expect(view.effectiveStatus).toBe("awaiting-review")
 
       await actor.mutation(api.tasks.reviews.mutations.approveReviewer, {
         taskId: flowId,
         reviewer: { type: "users", id: reviewerId },
       })
-      view = await actor.query(api.tasks.queries.getStatusView, {
-        id: flowId,
-      })
+      view = (await actor.query(api.tasks.queries.getPageRoot, { id: flowId }))
+        .statusView
       expect(view.effectiveStatus).toBe("done")
     })
   })
@@ -2757,13 +2679,13 @@ describe("Regression coverage", () => {
           order: "a",
           status: "in-progress",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           name: "Done child",
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           name: "Open child",
           parent: { type: "tasks", id: parentId },
           order: "b",
@@ -2772,9 +2694,9 @@ describe("Regression coverage", () => {
         return parentId
       })
 
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: parentId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: parentId })
+      ).statusView
 
       expect(view.effectiveStatus).toBe("in-progress")
       expect(view.isManuallyEditable).toBe(true)
@@ -2802,7 +2724,7 @@ describe("Regression coverage", () => {
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "to-do",
@@ -2818,9 +2740,9 @@ describe("Regression coverage", () => {
       ).rejects.toThrow(
         "Tasks with incomplete subtasks cannot be marked done or awaiting review"
       )
-      let view = await user.query(api.tasks.queries.getStatusView, {
-        id: parentId,
-      })
+      let view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: parentId })
+      ).statusView
       expect(intentCommand(view.statusIntent)).toBe("to-do")
       expect(view.effectiveStatus).toBe("to-do")
       expect(view.statusOptions).not.toContain("done")
@@ -2834,7 +2756,8 @@ describe("Regression coverage", () => {
       ).rejects.toThrow(
         "Tasks with incomplete subtasks cannot be marked done or awaiting review"
       )
-      view = await user.query(api.tasks.queries.getStatusView, { id: parentId })
+      view = (await user.query(api.tasks.queries.getPageRoot, { id: parentId }))
+        .statusView
       expect(intentCommand(view.statusIntent)).toBe("to-do")
       expect(view.effectiveStatus).toBe("to-do")
 
@@ -2842,7 +2765,8 @@ describe("Regression coverage", () => {
         id: parentId,
         status: "cancelled",
       })
-      view = await user.query(api.tasks.queries.getStatusView, { id: parentId })
+      view = (await user.query(api.tasks.queries.getPageRoot, { id: parentId }))
+        .statusView
       expect(intentCommand(view.statusIntent)).toBe("cancelled")
       expect(view.effectiveStatus).toBe("cancelled")
     })
@@ -2855,12 +2779,12 @@ describe("Regression coverage", () => {
           order: "a",
           status: "in-progress",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "b",
           status: "cancelled",
@@ -2868,9 +2792,9 @@ describe("Regression coverage", () => {
         return parentId
       })
 
-      const before = await user.query(api.tasks.queries.getStatusView, {
-        id: parentId,
-      })
+      const before = (
+        await user.query(api.tasks.queries.getPageRoot, { id: parentId })
+      ).statusView
       expect(before.statusOptions).toContain("done")
       expect(before.statusOptions).not.toContain("awaiting-review")
       expect(before.progress).toMatchObject({
@@ -2886,9 +2810,9 @@ describe("Regression coverage", () => {
         id: parentId,
         status: "done",
       })
-      const after = await user.query(api.tasks.queries.getStatusView, {
-        id: parentId,
-      })
+      const after = (
+        await user.query(api.tasks.queries.getPageRoot, { id: parentId })
+      ).statusView
       expect(after.effectiveStatus).toBe("done")
     })
 
@@ -2900,12 +2824,12 @@ describe("Regression coverage", () => {
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "cancelled",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "b",
           status: "cancelled",
@@ -2913,9 +2837,9 @@ describe("Regression coverage", () => {
         return parentId
       })
 
-      const view = await user.query(api.tasks.queries.getStatusView, {
-        id: parentId,
-      })
+      const view = (
+        await user.query(api.tasks.queries.getPageRoot, { id: parentId })
+      ).statusView
 
       expect(view.effectiveStatus).toBe("to-do")
       expect(view.statusOptions).toContain("done")
@@ -2938,18 +2862,18 @@ describe("Regression coverage", () => {
             kind: "flow",
             status: "in-progress",
           })
-          const aggregateStepId = await insertTask(ctx, {
+          const aggregateStepId = await insertSeedTask(ctx, {
             name: "Completed aggregate step",
             parent: { type: "tasks", id: flowId },
             order: "a",
             status: "done",
           })
-          const childId = await insertTask(ctx, {
+          const childId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: aggregateStepId },
             order: "a",
             status: "done",
           })
-          const laterStepId = await insertTask(ctx, {
+          const laterStepId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: flowId },
             order: "b",
             status: "in-progress",
@@ -2962,15 +2886,13 @@ describe("Regression coverage", () => {
         id: childId,
         status: "to-do",
       })
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
-      const aggregate = await user.query(api.tasks.queries.getStatusView, {
-        id: aggregateStepId,
-      })
-      const laterStep = await user.query(api.tasks.queries.getStatusView, {
-        id: laterStepId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
+      const aggregate = (
+        await user.query(api.tasks.queries.getPageRoot, { id: aggregateStepId })
+      ).statusView
+      const laterStep = (
+        await user.query(api.tasks.queries.getPageRoot, { id: laterStepId })
+      ).statusView
 
       expect(aggregate.effectiveStatus).toBe("in-progress")
       expect(flow.parentStatusView.flow?.currentStepId).toBe(aggregateStepId)
@@ -2991,12 +2913,12 @@ describe("Regression coverage", () => {
       const t = convexTest(schema, modules)
       const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
         const actorId = await seedVolunteerTestUser(ctx, "Actor")
-        const reviewerId = await insertUser(ctx, "Reviewer")
+        const reviewerId = await insertTestUser(ctx, "Reviewer")
         const taskId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: taskId },
           order: "a",
           status: "to-do",
@@ -3015,9 +2937,9 @@ describe("Regression coverage", () => {
           status: "done",
         })
       ).rejects.toThrow("Tasks with incomplete subtasks cannot be marked done")
-      const view = await actor.query(api.tasks.queries.getStatusView, {
-        id: taskId,
-      })
+      const view = (
+        await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+      ).statusView
 
       expect(intentCommand(view.statusIntent)).toBe("to-do")
       expect(view.effectiveStatus).toBe("to-do")
@@ -3054,12 +2976,12 @@ describe("Regression coverage", () => {
           order: "a",
           status: "backlog",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "backlog",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "b",
           status: "backlog",
@@ -3071,9 +2993,7 @@ describe("Regression coverage", () => {
         id: parentId,
         status: "to-do",
       })
-      const result = await user.query(api.tasks.queries.listSubtasks, {
-        id: parentId,
-      })
+      const result = await readTaskTreeStatus(user, parentId)
 
       expect(result.parentStatusView.effectiveStatus).toBe("to-do")
       expect(
@@ -3089,12 +3009,12 @@ describe("Regression coverage", () => {
           order: "a",
           status: "backlog",
         })
-        const childId = await insertTask(ctx, {
+        const childId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "backlog",
         })
-        const grandchildId = await insertTask(ctx, {
+        const grandchildId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: childId },
           order: "a",
           status: "backlog",
@@ -3138,7 +3058,7 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        const stepId = await insertTask(ctx, {
+        const stepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "to-do",
@@ -3152,9 +3072,7 @@ describe("Regression coverage", () => {
           status: "backlog",
         })
       ).rejects.toThrow("Set the parent flow to backlog")
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
       expect(flow.subtasks[0].statusView.effectiveStatus).toBe("to-do")
       expect(flow.subtasks[0].statusView.statusOptions).not.toContain("backlog")
     })
@@ -3168,12 +3086,12 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        const currentStepId = await insertTask(ctx, {
+        const currentStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "to-do",
         })
-        const staleFutureStepId = await insertTask(ctx, {
+        const staleFutureStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "done",
@@ -3198,12 +3116,12 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "to-do",
         })
-        const staleFutureStepId = await insertTask(ctx, {
+        const staleFutureStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "done",
@@ -3218,9 +3136,7 @@ describe("Regression coverage", () => {
         })
       ).rejects.toThrow("Only the current flow step can be edited")
 
-      const flow = await user.query(api.tasks.queries.listSubtasks, {
-        id: flowId,
-      })
+      const flow = await readTaskTreeStatus(user, flowId)
 
       expect(flow.subtasks[1].statusView).toMatchObject({
         effectiveStatus: "backlog",
@@ -3238,17 +3154,17 @@ describe("Regression coverage", () => {
           kind: "flow",
           status: "in-progress",
         })
-        const aggregateStepId = await insertTask(ctx, {
+        const aggregateStepId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "a",
           status: "done",
         })
-        const childId = await insertTask(ctx, {
+        const childId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: aggregateStepId },
           order: "a",
           status: "done",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: flowId },
           order: "b",
           status: "in-progress",
@@ -3296,7 +3212,7 @@ describe("Regression coverage", () => {
           status: "backlog",
         })
         for (let i = 0; i < 200; i += 1) {
-          await insertTask(ctx, {
+          await insertSeedTask(ctx, {
             parent: { type: "tasks", id: parentId },
             order: i.toString().padStart(3, "0"),
             status: "backlog",
@@ -3324,13 +3240,13 @@ describe("Regression coverage", () => {
     })
 
     test("status loader caches child and review reads within a view build", async () => {
-      const t = convexTest(schema, modules)
-      const stats = await t.run(async (ctx) => {
+      const t = convexTest({ schema, modules, transactionLimits: true })
+      await t.run(async (ctx) => {
         const parentId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
         })
-        await insertTask(ctx, {
+        await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "to-do",
@@ -3339,24 +3255,23 @@ describe("Regression coverage", () => {
         if (!parent) throw new Error("Missing parent")
 
         const loader = new TaskStatusLoader(ctx)
-        await buildTaskStatusView(loader, parent)
-        await buildTaskStatusView(loader, parent)
-
-        return loader.stats
+        const first = await buildTaskStatusView(loader, parent)
+        const before = await ctx.meta.getTransactionMetrics()
+        expect(await buildTaskStatusView(loader, parent)).toEqual(first)
+        const after = await ctx.meta.getTransactionMetrics()
+        expect(after.databaseQueries.used).toBe(before.databaseQueries.used)
+        expect(after.documentsRead.used).toBe(before.documentsRead.used)
       })
-
-      expect(stats.childReads).toBe(1)
-      expect(stats.reviewReads).toBe(1)
     })
 
     test("primed status loader builds views without reading the database", async () => {
-      const t = convexTest(schema, modules)
-      const { stats, statusView } = await t.run(async (ctx) => {
+      const t = convexTest({ schema, modules, transactionLimits: true })
+      const statusView = await t.run(async (ctx) => {
         const parentId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
         })
-        const childId = await insertTask(ctx, {
+        const childId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: parentId },
           order: "a",
           status: "done",
@@ -3368,20 +3283,14 @@ describe("Regression coverage", () => {
         const loader = new TaskStatusLoader(ctx)
         loader.primeTasks(tasks)
         loader.primeReviewParts([parentId, childId], [], [])
-        const statusView = await buildTaskStatusViewWithFlowPosition(
-          loader,
-          parent
-        )
-
-        return { stats: loader.stats, statusView }
+        const before = await ctx.meta.getTransactionMetrics()
+        const view = await buildTaskStatusViewWithFlowPosition(loader, parent)
+        const after = await ctx.meta.getTransactionMetrics()
+        expect(after.databaseQueries.used).toBe(before.databaseQueries.used)
+        expect(after.documentsRead.used).toBe(before.documentsRead.used)
+        return view
       })
 
-      expect(stats).toEqual({
-        taskReads: 0,
-        childReads: 0,
-        phaseTaskReads: 0,
-        reviewReads: 0,
-      })
       expect(statusView.progress.total).toBe(1)
       expect(statusView.progress.done).toBe(1)
     })
@@ -3389,12 +3298,12 @@ describe("Regression coverage", () => {
     test("recompute fails loudly instead of looping through a parent cycle", async () => {
       const t = convexTest(schema, modules)
       const { client: user } = await withVolunteerTestClient(t)
-      const secondId = await t.run(async (ctx) => {
+      const { firstId, secondId } = await t.run(async (ctx) => {
         const firstId = await seedPhaseTask(ctx, {
           order: "a",
           status: "to-do",
         })
-        const secondId = await insertTask(ctx, {
+        const secondId = await insertSeedTask(ctx, {
           parent: { type: "tasks", id: firstId },
           order: "a",
           status: "done",
@@ -3402,13 +3311,14 @@ describe("Regression coverage", () => {
         await ctx.db.patch("tasks", firstId, {
           parent: { type: "tasks", id: secondId },
         })
-        return secondId
+        return { firstId, secondId }
       })
 
       await expect(
-        user.mutation(api.tasks.mutations.setTaskOrder, {
-          id: secondId,
-          order: "b",
+        user.mutation(api.tasks.mutations.reorderTaskSections, {
+          sections: [
+            { parent: { type: "tasks", id: firstId }, taskIds: [secondId] },
+          ],
         })
       ).rejects.toThrow("Task status recompute parent cycle detected")
     })
@@ -3422,7 +3332,7 @@ describe("Regression coverage", () => {
             order: "a",
             status: "to-do",
           })
-          const secondId = await insertTask(ctx, {
+          const secondId = await insertSeedTask(ctx, {
             parent: { type: "tasks", id: firstId },
             order: "a",
             status: "done",

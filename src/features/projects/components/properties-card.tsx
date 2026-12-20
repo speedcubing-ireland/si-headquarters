@@ -1,13 +1,13 @@
+import type { ProjectPageData } from "@/features/shared/page-data"
 import { PhasePropertyRow } from "@/features/shared/phase-property-row"
 import { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
 import {
   PROJECT_STATUS_LABELS,
   PROJECT_STATUS_TABS,
 } from "@/features/projects/project-status"
 import { isProjectStatus } from "@/convex/projects/statuses"
 import type { ProjectStatus } from "@/convex/projects/statuses"
-import { useMutation, useQuery } from "convex/react"
+import { useMutation } from "convex/react"
 import { CircleDotIcon, InfoIcon } from "lucide-react"
 import {
   PageCard,
@@ -25,23 +25,14 @@ import {
 } from "@/components/ui/select"
 
 export function ProjectPropertiesCard({
-  canUpdate,
-  projectId,
+  project,
 }: {
-  canUpdate: boolean
-  projectId: Id<"projects">
+  project: ProjectPageData
 }) {
-  const properties = useQuery(api.projects.queries.getProperties, {
-    id: projectId,
-  })
   const setCurrentPhase = useMutation(api.projects.mutations.setCurrentPhase)
   const setStatus = useMutation(api.projects.mutations.setStatus)
 
-  if (properties === undefined) {
-    return null
-  }
-
-  const { project, phase } = properties
+  const { _id: projectId, canUpdate, phase } = project
   const statusOptions = PROJECT_STATUS_TABS.filter(
     (tab): tab is ProjectStatus => tab !== "all"
   )

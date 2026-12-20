@@ -43,23 +43,19 @@ interface RelativeDateExpression {
   offsetDays?: number
 }
 
-type TaskOwnerExpression =
-  | { type: "teamName"; teamName: TeamName }
+type TaskUserExpression =
   | { type: "competitionRole"; role: "compLead" | "leadDelegate" }
   | { type: "variable"; key: string }
-  | null
+
+type TaskParticipantExpression =
+  | TaskUserExpression
+  | { type: "teamName"; teamName: TeamName }
 
 type TaskAssigneesExpression =
   | "assignable"
-  | { type: "competitionRole"; role: "compLead" | "leadDelegate" }
+  | TaskUserExpression
   | { type: "competitionOrganisers" }
-  | { type: "variable"; key: string }
   | null
-
-type ReviewerExpression =
-  | { type: "teamName"; teamName: TeamName }
-  | { type: "competitionRole"; role: "compLead" | "leadDelegate" }
-  | { type: "variable"; key: string }
 
 interface LinkedResourceTemplateSpec {
   resourceType: LinkedResourceType
@@ -74,9 +70,9 @@ export interface CompetitionTemplateTaskSpec {
   kind?: TaskKind
   status?: TaskStatus
   dueDate?: RelativeDateExpression | null
-  owner?: TaskOwnerExpression
+  owner?: TaskParticipantExpression | null
   assignees?: TaskAssigneesExpression
-  reviewers?: readonly ReviewerExpression[]
+  reviewers?: readonly TaskParticipantExpression[]
   labels?: readonly TaskLabelCode[]
   integrationIds?: readonly TaskIntegrationId[]
   blockedBy?: readonly string[]
@@ -87,23 +83,7 @@ interface CompetitionTemplatePhaseSpec {
   key: string
   name: string
   color: Doc<"phases">["color"]
-  /**
-   * Default WCA milestone that advances a competition into this phase. This is
-   * only the default — the live mapping is org-level and editable in
-   * Admin → WCA phases (`wcaPhaseMappings`). Phases without one are never
-   * targeted by the WCA sync and stay under human control.
-   */
   wcaMilestone?: WcaMilestone
-  /**
-   * Template key of a phase whose tasks must all be settled before the WCA sync
-   * may move a competition into this one. Human phase changes are unaffected —
-   * this only constrains the sync.
-   *
-   * The named phase must come earlier in `phases` (asserted in the template
-   * tests). A competition that does not have it — never created from the
-   * template, or deleted since — is treated as complete, so the gate never
-   * strands such a competition.
-   */
   requiresPhaseComplete?: string
   tasks?: readonly CompetitionTemplateTaskSpec[]
 }
@@ -121,11 +101,6 @@ export interface CompetitionTemplateDefinition {
 
 const L = TASK_LABEL_CODES
 
-/**
- * Template key of the competition's Sponsorship task. The sponsor plugin moves
- * its due date to the day after bidding ends once an auction for the
- * competition is scheduled, and restores it if the auction never opens.
- */
 export const SPONSORSHIP_TASK_TEMPLATE_KEY = "sponsorship"
 
 export const standardCompetitionTemplate = {
@@ -162,9 +137,6 @@ export const standardCompetitionTemplate = {
       name: "Pre-Announcement",
       color: "red",
       wcaMilestone: "submitted",
-      // A competition can appear on the WCA while its Concept tasks are still
-      // outstanding; the sync must not move in and strand that work behind the
-      // current phase. `announced` maps further on, so nothing stalls for good.
       requiresPhaseComplete: "concept",
       tasks: [
         {
@@ -348,9 +320,6 @@ export const standardCompetitionTemplate = {
       key: "pre-competition",
       name: "Pre-Competition",
       color: "amber",
-      // Not `registrationClosed`: registrations can still be cancelled and
-      // refunded after registration shuts, so the competitor list and the money
-      // are only settled once the refund window has closed too.
       wcaMilestone: "refundDeadlinePassed",
       tasks: [
         {
@@ -542,11 +511,6 @@ export function getCompetitionTemplate(key: string) {
   return competitionTemplates.find((template) => template.key === key) ?? null
 }
 
-/**
- * The template, or a user-facing error. Every caller that cannot proceed without
- * a template should use this rather than re-spelling the null check, so the same
- * failure surfaces the same way everywhere.
- */
 export function getTemplateOrThrow(
   templateKey: string
 ): CompetitionTemplateDefinition {

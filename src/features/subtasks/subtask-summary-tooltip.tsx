@@ -1,6 +1,6 @@
 import type { TaskViewSubtaskSummary } from "@/convex/tasks/view"
 import { getTaskStatusLabel, TaskStatusIcon } from "@/features/tasks/status"
-import { isTerminalRowStatus } from "@/features/tasks/task-row-status"
+import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { cn } from "@/lib/utils"
 
 export function SubtaskSummaryTooltipContent({
@@ -11,7 +11,7 @@ export function SubtaskSummaryTooltipContent({
   return (
     <ul className="space-y-1.5 text-left">
       {summary.map((subtask) => {
-        const isCompleted = isTerminalRowStatus(subtask.status)
+        const isCompleted = isTerminalComplete(subtask.status)
 
         return (
           <li

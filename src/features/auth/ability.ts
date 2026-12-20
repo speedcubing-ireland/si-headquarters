@@ -1,47 +1,28 @@
 import { createContext, use } from "react"
-import type { Action, Permission, Subject } from "@/convex/permissions/shared"
+import {
+  can,
+  type Action,
+  type Permission,
+  type Subject,
+} from "@/convex/permissions/shared"
 
+import type { FunctionReturnType } from "convex/server"
+import type { api } from "@/convex/_generated/api"
+
+export { can }
 export type { Action, Permission, Subject }
 
-interface AbilityState {
-  isLoading: boolean
-  permissions: Permission[]
-}
+type Session = FunctionReturnType<typeof api.users.queries.currentSession>
+export const SessionContext = createContext<Session | undefined>(undefined)
 
-export const AbilityContext = createContext<AbilityState>({
-  isLoading: true,
-  permissions: [],
-})
-
-function permissionMatches(
-  permission: Permission,
-  action: Action,
-  subject: Subject
-): boolean {
-  return (
-    (permission.action === action || permission.action === "manage") &&
-    (permission.subject === subject || permission.subject === "all")
-  )
-}
-
-export function can(
-  permissions: readonly Permission[],
-  action: Action,
-  subject: Subject
-): boolean {
-  return permissions.some((permission) =>
-    permissionMatches(permission, action, subject)
-  )
-}
-
-export function useAbilityState(): AbilityState {
-  return use(AbilityContext)
+export function useCurrentSession() {
+  return use(SessionContext)
 }
 
 export function useCan(action: Action, subject: Subject) {
-  const { isLoading, permissions } = useAbilityState()
+  const session = useCurrentSession()
   return {
-    allowed: can(permissions, action, subject),
-    isLoading,
+    allowed: session != null && can(session.permissions, action, subject),
+    isLoading: session === undefined,
   }
 }

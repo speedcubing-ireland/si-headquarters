@@ -3,94 +3,39 @@
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
 import { api } from "@/convex/_generated/api"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
-import type { MutationCtx } from "@/convex/_generated/server"
-import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
+import { deriveTaskRootContextFromParent } from "@/convex/tasks/hierarchy"
 import schema from "@/convex/schema"
 import { modules } from "@/convex/test.setup"
 import {
   insertBlankProject,
   insertProjectPhase,
   withVolunteerTestClient,
+  readStandardSubtasks,
+  insertBlankCompetition,
+  insertCompetitionPhase,
+  insertSeedTask,
 } from "@/convex/testHelpers"
 
 const TEST_TODAY = "2026-06-08"
-
-interface TaskSeed {
-  name: string
-  parent: Doc<"tasks">["parent"]
-  order: string
-  status?: Doc<"tasks">["status"]
-}
-
-async function insertCompetition(ctx: MutationCtx) {
-  return await ctx.db.insert("competitions", {
-    name: "Spring Open",
-    description: null,
-    people: {
-      compLead: null,
-      leadDelegate: null,
-      organisers: [],
-    },
-    compDates: {
-      from: null,
-      to: null,
-    },
-    phaseId: null,
-  })
-}
-
-async function insertPhase(
-  ctx: MutationCtx,
-  competitionId: Id<"competitions">,
-  name: string,
-  sortKey: string
-) {
-  return await ctx.db.insert("phases", {
-    name,
-    owner: {
-      type: "competitions",
-      id: competitionId,
-    },
-    sortKey,
-    color: "gray",
-  })
-}
-
-async function insertTask(ctx: MutationCtx, seed: TaskSeed) {
-  const status = seed.status ?? "backlog"
-
-  return await ctx.db.insert("tasks", {
-    name: seed.name,
-    description: null,
-    parent: seed.parent,
-    ...taskRootPatch(await deriveTaskRootContextFromParent(ctx, seed.parent)),
-    order: seed.order,
-    assigneeIds: null,
-    owner: null,
-    dueDate: null,
-    kind: "standard",
-    status,
-    statusIntent: { type: "manual", status },
-  })
-}
 
 describe("task blockers", () => {
   test("addBlocker creates an edge and rejects self-block", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { blockedId, blockingId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const blockedId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const blockedId = await insertSeedTask(ctx, {
         name: "Blocked task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const blockingId = await insertTask(ctx, {
+      const blockingId = await insertSeedTask(ctx, {
         name: "Blocking task",
         parent: { type: "phases", id: phaseId },
         order: "b",
@@ -122,18 +67,58 @@ describe("task blockers", () => {
     ).rejects.toThrow("A task cannot block itself")
   })
 
+  test.each(["incoming", "outgoing"] as const)(
+    "limits %s dependencies without blocking retries",
+    async (direction) => {
+      const t = convexTest(schema, modules)
+      const { client } = await withVolunteerTestClient(t)
+      const { last, extra } = await t.run(async (ctx) => {
+        const phaseId = await insertCompetitionPhase(
+          ctx,
+          await insertBlankCompetition(ctx),
+          "Plan",
+          "a"
+        )
+        const parent = { type: "phases", id: phaseId } as const
+        const hub = await insertSeedTask(ctx, { parent, order: "a" })
+        async function edge(order: string) {
+          const leaf = await insertSeedTask(ctx, { parent, order })
+          return direction === "incoming"
+            ? { blockedTaskId: hub, blockingTaskId: leaf }
+            : { blockedTaskId: leaf, blockingTaskId: hub }
+        }
+        for (let i = 0; i < 49; i++) {
+          await ctx.db.insert("taskBlockers", await edge(String(i)))
+        }
+        return { last: await edge("b"), extra: await edge("c") }
+      })
+      const add = api.tasks.blockers.mutations.addBlocker
+      const id = await client.mutation(add, last)
+      await expect(client.mutation(add, last)).resolves.toBe(id)
+      await expect(client.mutation(add, extra)).rejects.toThrow("at most 50")
+      expect(
+        await t.run((ctx) => ctx.db.query("taskBlockers").collect())
+      ).toHaveLength(50)
+    }
+  )
+
   test("removeBlocker deletes the edge", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { blockedId, blockingId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const blockedId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const blockedId = await insertSeedTask(ctx, {
         name: "Blocked task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const blockingId = await insertTask(ctx, {
+      const blockingId = await insertSeedTask(ctx, {
         name: "Blocking task",
         parent: { type: "phases", id: phaseId },
         order: "b",
@@ -154,9 +139,12 @@ describe("task blockers", () => {
       id: edgeId,
     })
 
-    const blockers = await actor.query(api.tasks.blockers.queries.getForTask, {
-      id: blockedId,
-    })
+    const blockers = (
+      await actor.query(api.tasks.queries.getRelatedWork, {
+        id: blockedId,
+        today: TEST_TODAY,
+      })
+    ).blockers
 
     expect(blockers).toEqual({
       blockingMe: [],
@@ -164,19 +152,24 @@ describe("task blockers", () => {
     })
   })
 
-  test("getForTask returns both directions hydrated", async () => {
+  test("related work returns both directions hydrated", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { blockedId, blockingId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const blockedId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const blockedId = await insertSeedTask(ctx, {
         name: "Blocked task",
         parent: { type: "phases", id: phaseId },
         order: "a",
         status: "to-do",
       })
-      const blockingId = await insertTask(ctx, {
+      const blockingId = await insertSeedTask(ctx, {
         name: "Blocking task",
         parent: { type: "phases", id: phaseId },
         order: "b",
@@ -191,9 +184,12 @@ describe("task blockers", () => {
       blockingTaskId: blockingId,
     })
 
-    const blockers = await actor.query(api.tasks.blockers.queries.getForTask, {
-      id: blockedId,
-    })
+    const blockers = (
+      await actor.query(api.tasks.queries.getRelatedWork, {
+        id: blockedId,
+        today: TEST_TODAY,
+      })
+    ).blockers
 
     expect(blockers.blockingMe).toHaveLength(1)
     expect(blockers.blockingMe[0]?.task).toMatchObject({
@@ -202,27 +198,35 @@ describe("task blockers", () => {
       effectiveStatus: "in-progress",
     })
 
-    const reverse = await actor.query(api.tasks.blockers.queries.getForTask, {
-      id: blockingId,
-    })
+    const reverse = (
+      await actor.query(api.tasks.queries.getRelatedWork, {
+        id: blockingId,
+        today: TEST_TODAY,
+      })
+    ).blockers
 
     expect(reverse.blockedByMe).toHaveLength(1)
     expect(reverse.blockedByMe[0]?.task._id).toBe(blockedId)
   })
 
-  test("getForTask hides completed blocking tasks but keeps the edge", async () => {
+  test("related work hides completed blocking tasks but keeps the edge", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { blockedId, blockingId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const blockedId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const blockedId = await insertSeedTask(ctx, {
         name: "Blocked task",
         parent: { type: "phases", id: phaseId },
         order: "a",
         status: "to-do",
       })
-      const blockingId = await insertTask(ctx, {
+      const blockingId = await insertSeedTask(ctx, {
         name: "Blocking task",
         parent: { type: "phases", id: phaseId },
         order: "b",
@@ -237,12 +241,12 @@ describe("task blockers", () => {
       return { blockedId, blockingId }
     })
 
-    const beforeDone = await actor.query(
-      api.tasks.blockers.queries.getForTask,
-      {
+    const beforeDone = (
+      await actor.query(api.tasks.queries.getRelatedWork, {
         id: blockedId,
-      }
-    )
+        today: TEST_TODAY,
+      })
+    ).blockers
     expect(beforeDone.blockingMe).toHaveLength(1)
 
     await t.run(async (ctx) => {
@@ -252,9 +256,12 @@ describe("task blockers", () => {
       })
     })
 
-    const afterDone = await actor.query(api.tasks.blockers.queries.getForTask, {
-      id: blockedId,
-    })
+    const afterDone = (
+      await actor.query(api.tasks.queries.getRelatedWork, {
+        id: blockedId,
+        today: TEST_TODAY,
+      })
+    ).blockers
     expect(afterDone.blockingMe).toEqual([])
 
     const edgeCount = await t.run(async (ctx) => {
@@ -273,19 +280,24 @@ describe("task blockers", () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { blockedId, blockingId, otherId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const blockedId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const blockedId = await insertSeedTask(ctx, {
         name: "Blocked task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const blockingId = await insertTask(ctx, {
+      const blockingId = await insertSeedTask(ctx, {
         name: "Blocking task",
         parent: { type: "phases", id: phaseId },
         order: "b",
       })
-      const otherId = await insertTask(ctx, {
+      const otherId = await insertSeedTask(ctx, {
         name: "Other task",
         parent: { type: "phases", id: phaseId },
         order: "c",
@@ -307,23 +319,28 @@ describe("task blockers", () => {
     expect(potential.map((task) => task._id)).toEqual([otherId])
   })
 
-  test("subtask view rows include blocker counts that track blocker status", async () => {
+  test("subtask view rows include only open blockers", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { parentId, childId, blockingId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const parentId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const parentId = await insertSeedTask(ctx, {
         name: "Parent task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const childId = await insertTask(ctx, {
+      const childId = await insertSeedTask(ctx, {
         name: "Child task",
         parent: { type: "tasks", id: parentId },
         order: "a",
       })
-      const blockingId = await insertTask(ctx, {
+      const blockingId = await insertSeedTask(ctx, {
         name: "Blocking task",
         parent: { type: "phases", id: phaseId },
         order: "b",
@@ -338,21 +355,12 @@ describe("task blockers", () => {
       return { parentId, childId, blockingId }
     })
 
-    const initial = await actor.query(api.tasks.queries.getSubtaskView, {
-      owner: { type: "tasks", id: parentId },
-      today: TEST_TODAY,
-    })
+    const initial = await readStandardSubtasks(actor, parentId, TEST_TODAY)
 
     const childRow = initial.sections[0]?.rows.find(
       (row) => row.task._id === childId
     )
-    expect(childRow?.blockers).toEqual({
-      count: 1,
-      openCount: 1,
-      blockingCount: 0,
-      blockedBy: [{ name: "Blocking task", isOpen: true }],
-    })
-    expect(childRow?.dependencyStatuses).toEqual(["blocked"])
+    expect(childRow?.openBlockers).toEqual(["Blocking task"])
 
     await t.run(async (ctx) => {
       await ctx.db.patch("tasks", blockingId, {
@@ -361,41 +369,37 @@ describe("task blockers", () => {
       })
     })
 
-    const afterDone = await actor.query(api.tasks.queries.getSubtaskView, {
-      owner: { type: "tasks", id: parentId },
-      today: TEST_TODAY,
-    })
+    const afterDone = await readStandardSubtasks(actor, parentId, TEST_TODAY)
 
     const updatedRow = afterDone.sections[0]?.rows.find(
       (row) => row.task._id === childId
     )
-    expect(updatedRow?.blockers).toEqual({
-      count: 1,
-      openCount: 0,
-      blockingCount: 0,
-      blockedBy: [{ name: "Blocking task", isOpen: false }],
-    })
-    expect(updatedRow?.dependencyStatuses).toEqual(["no-dependencies"])
+    expect(updatedRow?.openBlockers).toEqual([])
   })
 
   test("listPotentialBlockers excludes terminal-complete tasks", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { blockedId, openId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const blockedId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const blockedId = await insertSeedTask(ctx, {
         name: "Blocked task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      await insertTask(ctx, {
+      await insertSeedTask(ctx, {
         name: "Done task",
         parent: { type: "phases", id: phaseId },
         order: "b",
         status: "done",
       })
-      const openId = await insertTask(ctx, {
+      const openId = await insertSeedTask(ctx, {
         name: "Open task",
         parent: { type: "phases", id: phaseId },
         order: "c",
@@ -413,29 +417,34 @@ describe("task blockers", () => {
     expect(potential.map((task) => task._id)).toEqual([openId])
   })
 
-  test("blocker counts reflect multiple blockers with mixed status", async () => {
+  test("closed blockers are omitted when other blockers are open", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { parentId, childId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const parentId = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const parentId = await insertSeedTask(ctx, {
         name: "Parent task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const childId = await insertTask(ctx, {
+      const childId = await insertSeedTask(ctx, {
         name: "Child task",
         parent: { type: "tasks", id: parentId },
         order: "a",
       })
-      const doneBlockerId = await insertTask(ctx, {
+      const doneBlockerId = await insertSeedTask(ctx, {
         name: "Done blocker",
         parent: { type: "phases", id: phaseId },
         order: "b",
         status: "done",
       })
-      const openBlockerId = await insertTask(ctx, {
+      const openBlockerId = await insertSeedTask(ctx, {
         name: "Open blocker",
         parent: { type: "phases", id: phaseId },
         order: "c",
@@ -456,30 +465,31 @@ describe("task blockers", () => {
       return { parentId, childId }
     })
 
-    const view = await actor.query(api.tasks.queries.getSubtaskView, {
-      owner: { type: "tasks", id: parentId },
-      today: TEST_TODAY,
-    })
+    const view = await readStandardSubtasks(actor, parentId, TEST_TODAY)
 
     const childRow = view.sections[0]?.rows.find(
       (row) => row.task._id === childId
     )
-    expect(childRow?.blockers).toMatchObject({ count: 2, openCount: 1 })
-    expect(childRow?.blockers.blockedBy).toHaveLength(2)
+    expect(childRow?.openBlockers).toEqual(["Open blocker"])
   })
 
   test("deriveTaskRootContextFromParent copies root from task parent", async () => {
     const t = convexTest(schema, modules)
 
     const root = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const taskA = await insertTask(ctx, {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const taskA = await insertSeedTask(ctx, {
         name: "Task A",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const taskB = await insertTask(ctx, {
+      const taskB = await insertSeedTask(ctx, {
         name: "Task B",
         parent: { type: "tasks", id: taskA },
         order: "a",
@@ -501,17 +511,17 @@ describe("task blockers", () => {
     const { blockedId, blockingId, otherId } = await t.run(async (ctx) => {
       const projectId = await insertBlankProject(ctx)
       const phaseId = await insertProjectPhase(ctx, projectId, "Setup", "a")
-      const blockedId = await insertTask(ctx, {
+      const blockedId = await insertSeedTask(ctx, {
         name: "Blocked task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const blockingId = await insertTask(ctx, {
+      const blockingId = await insertSeedTask(ctx, {
         name: "Blocking task",
         parent: { type: "phases", id: phaseId },
         order: "b",
       })
-      const otherId = await insertTask(ctx, {
+      const otherId = await insertSeedTask(ctx, {
         name: "Other task",
         parent: { type: "phases", id: phaseId },
         order: "c",
@@ -537,14 +547,14 @@ describe("task blockers", () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
     const { competitionTaskId, projectTaskId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const competitionPhaseId = await insertPhase(
+      const competitionId = await insertBlankCompetition(ctx)
+      const competitionPhaseId = await insertCompetitionPhase(
         ctx,
         competitionId,
         "Setup",
         "a"
       )
-      const competitionTaskId = await insertTask(ctx, {
+      const competitionTaskId = await insertSeedTask(ctx, {
         name: "Competition task",
         parent: { type: "phases", id: competitionPhaseId },
         order: "a",
@@ -557,7 +567,7 @@ describe("task blockers", () => {
         "Setup",
         "a"
       )
-      const projectTaskId = await insertTask(ctx, {
+      const projectTaskId = await insertSeedTask(ctx, {
         name: "Project task",
         parent: { type: "phases", id: projectPhaseId },
         order: "a",
@@ -574,96 +584,87 @@ describe("task blockers", () => {
     ).rejects.toThrow("Blockers must belong to the same competition or project")
   })
 
-  test("blockingCount reflects outgoing blocker edges on the blocking task", async () => {
+  test("board filters distinguish blocked tasks from blocking tasks", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
-    const { parentId, blockedChildId, blockingTaskId } = await t.run(
-      async (ctx) => {
-        const competitionId = await insertCompetition(ctx)
-        const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-        const parentId = await insertTask(ctx, {
-          name: "Parent task",
-          parent: { type: "phases", id: phaseId },
-          order: "a",
-        })
-        const blockedChildId = await insertTask(ctx, {
-          name: "Blocked child",
-          parent: { type: "tasks", id: parentId },
-          order: "a",
-          status: "to-do",
-        })
-        const blockingTaskId = await insertTask(ctx, {
-          name: "Blocking task",
-          parent: { type: "tasks", id: parentId },
-          order: "b",
-          status: "in-progress",
-        })
+    const { blockedChildId, blockingTaskId } = await t.run(async (ctx) => {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const parentId = await insertSeedTask(ctx, {
+        name: "Parent task",
+        parent: { type: "phases", id: phaseId },
+        order: "a",
+      })
+      const blockedChildId = await insertSeedTask(ctx, {
+        name: "Blocked child",
+        parent: { type: "tasks", id: parentId },
+        order: "a",
+        status: "to-do",
+      })
+      const blockingTaskId = await insertSeedTask(ctx, {
+        name: "Blocking task",
+        parent: { type: "tasks", id: parentId },
+        order: "b",
+        status: "in-progress",
+      })
 
-        await ctx.db.insert("taskBlockers", {
-          blockedTaskId: blockedChildId,
-          blockingTaskId,
-        })
+      await ctx.db.insert("taskBlockers", {
+        blockedTaskId: blockedChildId,
+        blockingTaskId,
+      })
 
-        return { parentId, blockedChildId, blockingTaskId }
-      }
-    )
-
-    const view = await actor.query(api.tasks.queries.getSubtaskView, {
-      owner: { type: "tasks", id: parentId },
-      today: TEST_TODAY,
+      return { blockedChildId, blockingTaskId }
     })
 
-    const blockedRow = view.sections[0]?.rows.find(
-      (row) => row.task._id === blockedChildId
-    )
-    const blockingRow = view.sections[0]?.rows.find(
-      (row) => row.task._id === blockingTaskId
-    )
-
-    expect(blockedRow?.blockers).toMatchObject({
-      openCount: 1,
-      blockingCount: 0,
-    })
-    expect(blockedRow?.dependencyStatuses).toEqual(["blocked"])
-
-    expect(blockingRow?.blockers).toMatchObject({
-      openCount: 0,
-      blockingCount: 1,
-    })
-    expect(blockingRow?.dependencyStatuses).toEqual(["blocking"])
+    const rows = await actor.query(api.tasks.board.listForBoard, {})
+    expect(
+      rows.find((row) => row.task._id === blockedChildId)?.dependencyStatuses
+    ).toEqual(["blocked"])
+    expect(
+      rows.find((row) => row.task._id === blockingTaskId)?.dependencyStatuses
+    ).toEqual(["blocking"])
   })
 
   test("dependencyStatuses returns both blocked and blocking for a task in both roles", async () => {
     const t = convexTest(schema, modules)
     const { client: actor } = await withVolunteerTestClient(t)
-    const { parentId, middleId } = await t.run(async (ctx) => {
-      const competitionId = await insertCompetition(ctx)
-      const phaseId = await insertPhase(ctx, competitionId, "Setup", "a")
-      const parentId = await insertTask(ctx, {
+    const middleId = await t.run(async (ctx) => {
+      const competitionId = await insertBlankCompetition(ctx)
+      const phaseId = await insertCompetitionPhase(
+        ctx,
+        competitionId,
+        "Setup",
+        "a"
+      )
+      const parentId = await insertSeedTask(ctx, {
         name: "Parent task",
         parent: { type: "phases", id: phaseId },
         order: "a",
       })
-      const upstreamId = await insertTask(ctx, {
+      const upstreamId = await insertSeedTask(ctx, {
         name: "Upstream task",
         parent: { type: "tasks", id: parentId },
         order: "a",
         status: "in-progress",
       })
-      const middleId = await insertTask(ctx, {
+      const middleId = await insertSeedTask(ctx, {
         name: "Middle task",
         parent: { type: "tasks", id: parentId },
         order: "b",
         status: "to-do",
       })
-      const downstreamId = await insertTask(ctx, {
+      const downstreamId = await insertSeedTask(ctx, {
         name: "Downstream task",
         parent: { type: "tasks", id: parentId },
         order: "c",
         status: "to-do",
       })
 
-      // upstream blocks middle, middle blocks downstream
       await Promise.all([
         ctx.db.insert("taskBlockers", {
           blockedTaskId: middleId,
@@ -675,22 +676,12 @@ describe("task blockers", () => {
         }),
       ])
 
-      return { parentId, middleId }
+      return middleId
     })
 
-    const view = await actor.query(api.tasks.queries.getSubtaskView, {
-      owner: { type: "tasks", id: parentId },
-      today: TEST_TODAY,
-    })
-
-    const middleRow = view.sections[0]?.rows.find(
-      (row) => row.task._id === middleId
-    )
-
-    expect(middleRow?.blockers).toMatchObject({
-      openCount: 1,
-      blockingCount: 1,
-    })
-    expect(middleRow?.dependencyStatuses).toEqual(["blocked", "blocking"])
+    const rows = await actor.query(api.tasks.board.listForBoard, {})
+    expect(
+      rows.find((row) => row.task._id === middleId)?.dependencyStatuses
+    ).toEqual(["blocked", "blocking"])
   })
 })

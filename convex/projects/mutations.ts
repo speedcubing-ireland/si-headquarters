@@ -1,3 +1,4 @@
+import { tasksByRoot } from "@/convex/tasks/readIndex"
 import { ConvexError } from "convex/values"
 import { mutation } from "@/convex/_generated/server"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
@@ -38,12 +39,10 @@ async function hasProjectRootTasks(
   ctx: MutationCtx,
   projectId: Id<"projects">
 ) {
-  const tasks = await ctx.db
-    .query("tasks")
-    .withIndex("by_root_type_and_root_id", (q) =>
-      q.eq("root.type", "projects").eq("root.id", projectId)
-    )
-    .take(1)
+  const tasks = await tasksByRoot(ctx, {
+    type: "projects",
+    id: projectId,
+  }).take(1)
   return tasks.length > 0
 }
 

@@ -4,14 +4,15 @@ import {
   scheduleTaskStatusNotifications,
 } from "@/convex/notifications/events"
 import {
+  reviewerMatchesPrincipal,
   getTaskReviewer,
+  insertTaskReviewers,
   getTaskReviewOverride,
 } from "@/convex/tasks/reviews/reviewState"
 import { taskReviewerRef } from "@/convex/tasks/reviews/validators"
 import { recomputeRelatedTaskStatuses } from "@/convex/tasks/status/recompute"
 import {
-  canManageTask,
-  isReviewerRefForPrincipal,
+  canManageTaskWithRoots,
   requireTaskManageAccess,
   requireTaskReadAccess,
 } from "@/convex/tasks/access"
@@ -24,7 +25,7 @@ export const addReviewer = mutation({
     reviewer: taskReviewerRef,
   },
   handler: async (ctx, args) => {
-    const { principal } = await requireTaskManageAccess(ctx, args.taskId)
+    const { principal, task } = await requireTaskManageAccess(ctx, args.taskId)
     const existingReviewer = await getTaskReviewer(
       ctx,
       args.taskId,
@@ -32,12 +33,7 @@ export const addReviewer = mutation({
     )
     if (existingReviewer) return
 
-    await ctx.db.insert("taskReviewers", {
-      taskId: args.taskId,
-      reviewer: args.reviewer,
-      approvedAt: null,
-      approvedBy: null,
-    })
+    await insertTaskReviewers(ctx, task._id, task.rootPhase.id, [args.reviewer])
     const result = await recomputeRelatedTaskStatuses(ctx, args.taskId)
     await scheduleTaskStatusNotifications(ctx, result, principal.userId)
     await scheduleNotificationEvent(ctx, {
@@ -79,13 +75,17 @@ export const approveReviewer = mutation({
     reviewer: taskReviewerRef,
   },
   handler: async (ctx, args) => {
-    const { principal, task } = await requireTaskReadAccess(ctx, args.taskId)
+    const access = await requireTaskReadAccess(ctx, args.taskId)
+    const { principal } = access
     const reviewer = await getTaskReviewer(ctx, args.taskId, args.reviewer)
     if (!reviewer) throw new Error("Task reviewer not found")
 
     const canApprove =
-      (await canManageTask(ctx, task, principal)) ||
-      (await isReviewerRefForPrincipal(ctx, args.reviewer, principal))
+      reviewerMatchesPrincipal(
+        args.reviewer,
+        principal.userId,
+        principal.teamIds
+      ) || (await canManageTaskWithRoots(ctx, principal, access))
     if (!canApprove) {
       throw new Error("Only the designated reviewer can approve this task")
     }
@@ -141,6 +141,7 @@ export const overrideApproval = mutation({
 
     const existingOverride = await getTaskReviewOverride(ctx, args.taskId)
     const override = {
+      phaseId: task.rootPhase.id,
       taskId: args.taskId,
       overriddenAt: Date.now(),
       overriddenBy: principal.userId,

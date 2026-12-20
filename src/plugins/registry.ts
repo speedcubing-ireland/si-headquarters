@@ -1,54 +1,65 @@
-import type { LucideIcon } from "lucide-react"
-import type { ComponentType } from "react"
-import type { Id } from "@/convex/_generated/dataModel"
-import type { Action, Subject } from "@/features/auth/ability"
-import { eventsPlugin } from "@/plugins/events"
-import { refundsPlugin } from "@/plugins/refunds"
-import { sponsorPlugin } from "@/plugins/sponsor"
-import { socialMediaPlugin } from "@/plugins/social-media"
-import { wca2faPlugin } from "@/plugins/wca-2fa"
-import { wcaPlugin } from "@/plugins/wca/plugin"
+import {
+  CalendarDaysIcon,
+  GavelIcon,
+  MegaphoneIcon,
+  ReceiptIcon,
+  ShieldCheckIcon,
+  type LucideIcon,
+} from "lucide-react"
+import type { Subject } from "@/features/auth/ability"
 import { isFeatureEnabled, type FeatureId } from "@/config/lib/organisation"
 
-export interface SidebarEntry {
+const entries = [
+  {
+    feature: "events",
+    label: "Events",
+    to: "/events",
+    icon: CalendarDaysIcon,
+    subject: "EventsDashboard",
+  },
+  {
+    feature: "refunds",
+    label: "Refunds",
+    to: "/admin/refunds",
+    icon: ReceiptIcon,
+    subject: "RefundsDashboard",
+  },
+  {
+    feature: "wca2fa",
+    label: "WCA 2FA",
+    to: "/plugins/wca-2fa",
+    icon: ShieldCheckIcon,
+    subject: "Wca2fa",
+  },
+  {
+    feature: "socialMedia",
+    label: "Social Media",
+    to: "/plugins/social-media",
+    icon: MegaphoneIcon,
+    subject: "SocialMediaDashboard",
+  },
+  {
+    feature: "sponsors",
+    label: "Sponsorship",
+    to: "/plugins/sponsorship",
+    icon: GavelIcon,
+    subject: "SponsorPortalAdmin",
+  },
+] as const satisfies readonly {
+  feature: FeatureId
   label: string
   to: string
   icon: LucideIcon
-  ability?: {
-    action: Action
-    subject: Subject
-  }
-}
+  subject: Subject
+}[]
 
-export interface Plugin {
-  id: string
-  feature: FeatureId
-  nav: SidebarEntry[]
-  competitionProperties: ComponentType<{
-    competitionId: Id<"competitions">
-  }>[]
-}
-
-const ALL_PLUGINS: Plugin[] = [
-  eventsPlugin,
-  refundsPlugin,
-  wcaPlugin,
-  wca2faPlugin,
-  socialMediaPlugin,
-  sponsorPlugin,
-]
-
-export const PLUGINS: Plugin[] = ALL_PLUGINS.filter((plugin) =>
-  isFeatureEnabled(plugin.feature)
+export const pluginNavigation = entries.filter((entry) =>
+  isFeatureEnabled(entry.feature)
 )
 
 export function featureForPluginPath(pathname: string): FeatureId | null {
-  for (const plugin of ALL_PLUGINS) {
-    for (const entry of plugin.nav) {
-      if (pathname === entry.to || pathname.startsWith(`${entry.to}/`)) {
-        return plugin.feature
-      }
-    }
-  }
-  return null
+  return (
+    entries.find(({ to }) => pathname === to || pathname.startsWith(`${to}/`))
+      ?.feature ?? null
+  )
 }

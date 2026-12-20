@@ -4,7 +4,7 @@ import { insertTestCompetition } from "@/convex/plugins/sponsor/testing/testHelp
 import {
   createSponsorTestHarness,
   seedSponsorSession,
-} from "@/convex/plugins/sponsor/testing/sponsorHarness.test"
+} from "@/convex/plugins/sponsor/testing/sponsorHarness.testSupport"
 
 describe("sponsor portal sponsorships", () => {
   test("includes manual sponsor assignments without an auction", async () => {

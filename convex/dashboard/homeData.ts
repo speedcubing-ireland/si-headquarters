@@ -1,125 +1,167 @@
 import { collectAll } from "@/convex/utils"
 import type { QueryCtx } from "@/convex/_generated/server"
-import { canPerform, type Principal } from "@/convex/permissions/principal"
+import type { Principal } from "@/convex/permissions/principal"
 import {
   isCompetitionCancelled,
   isCompetitionComplete,
 } from "@/convex/competitions/lifecycle"
 import { listPhasesForOwnerBounded } from "@/convex/phases/model"
-import { createTaskReadAccess } from "@/convex/tasks/access"
-import { listTasksForRoots } from "@/convex/tasks/boardData"
+import { loadBoardAccess } from "@/convex/tasks/access"
+import type { Doc, Id } from "@/convex/_generated/dataModel"
+import {
+  tasksByRoot,
+  tasksByPhase,
+  taskIndexesReady,
+  loadStatusRelations,
+  loadPhaseStatusRelations,
+} from "@/convex/tasks/readIndex"
+import {
+  type TaskReadAccess,
+  selectTaskTrees,
+  listRootAndParticipantTasks,
+} from "@/convex/tasks/boardData"
 
-/** Load complete status context, while keeping task and root visibility separate. */
+// Equal index bounds prove every task in this phase is undated manual backlog.
+async function futureTemplateTasks(ctx: QueryCtx, phaseId: Id<"phases">) {
+  const edge = (order: "asc" | "desc") =>
+    tasksByPhase(ctx, phaseId).order(order).first()
+  const bounds = await Promise.all([edge("asc"), edge("desc")])
+  if (
+    bounds.every(
+      (task) =>
+        task === null ||
+        (task.status === "backlog" &&
+          task.statusIntent.type === "manual" &&
+          task.statusIntent.status === "backlog" &&
+          task.dueDate === null)
+    )
+  )
+    return []
+  return await tasksByPhase(ctx, phaseId).collect()
+}
+
+async function liveCompetitions(ctx: QueryCtx) {
+  const competitions = (await collectAll(ctx, "competitions")).filter(
+    (competition) => !isCompetitionCancelled(competition)
+  )
+  const ids = new Set(
+    competitions.flatMap((competition) =>
+      competition.phaseId ? [competition.phaseId] : []
+    )
+  )
+  const phases = await Promise.all(
+    [...ids].map((id) => ctx.db.get("phases", id))
+  )
+  const currentPhases = new Map(
+    phases.filter((phase) => phase !== null).map((phase) => [phase._id, phase])
+  )
+  return {
+    competitions: competitions.filter(
+      (competition) => !isCompetitionComplete(competition, currentPhases)
+    ),
+    currentPhases,
+  }
+}
+
+async function homeCandidates(
+  ctx: QueryCtx,
+  principal: Principal,
+  currentPhases: ReadonlyMap<Id<"phases">, Doc<"phases">>,
+  access: TaskReadAccess
+) {
+  async function competitionTasks(competition: Doc<"competitions">) {
+    const owner = { type: "competitions", id: competition._id } as const
+    const current =
+      competition.phaseId && currentPhases.get(competition.phaseId)
+    if (
+      current?.templateKey === undefined ||
+      current.owner.id !== competition._id
+    )
+      return { tasks: await tasksByRoot(ctx, owner).collect(), phases: [] }
+    const phases = await listPhasesForOwnerBounded(ctx, owner)
+    const tasks = await Promise.all(
+      phases.map((phase) =>
+        phase.templateKey !== undefined && phase.sortKey > current.sortKey
+          ? futureTemplateTasks(ctx, phase._id)
+          : tasksByPhase(ctx, phase._id).collect()
+      )
+    )
+    return { tasks: tasks.flat(), phases }
+  }
+
+  if (!access.canReadAllTasks && !(await taskIndexesReady(ctx))) {
+    const [tasks, relations] = await Promise.all([
+      collectAll(ctx, "tasks"),
+      loadStatusRelations(ctx),
+    ])
+    return {
+      tasks,
+      relations,
+      loadedPhases: new Map<
+        Id<"competitions"> | Id<"projects">,
+        Doc<"phases">[]
+      >(),
+    }
+  }
+  const [{ tasks, loadedPhases }, globalRelations] = await Promise.all([
+    listRootAndParticipantTasks(ctx, principal, access, competitionTasks),
+    access.canReadAllTasks ? loadStatusRelations(ctx) : null,
+  ])
+  const relations =
+    globalRelations ??
+    (await loadPhaseStatusRelations(
+      ctx,
+      new Set(tasks.map((task) => task.rootPhase.id))
+    ))
+  return { tasks, loadedPhases, relations }
+}
+
 export async function loadHomeTaskData(ctx: QueryCtx, principal: Principal) {
-  const [
-    allCompetitions,
-    allProjects,
-    taskReviewOverrides,
-    taskReviewers,
-    taskBlockers,
-    subscriptions,
-  ] = await Promise.all([
-    collectAll(ctx, "competitions"),
-    collectAll(ctx, "projects"),
-    collectAll(ctx, "taskReviewOverrides"),
-    collectAll(ctx, "taskReviewers"),
-    collectAll(ctx, "taskBlockers"),
-    ctx.db
-      .query("subscriptions")
-      .withIndex("by_userId_and_object_type_and_object_id", (q) =>
-        q.eq("userId", principal.userId).eq("object.type", "tasks")
-      )
-      .collect(),
+  const [{ competitions, currentPhases }, projects, subscriptions] =
+    await Promise.all([
+      liveCompetitions(ctx),
+      collectAll(ctx, "projects"),
+      ctx.db
+        .query("subscriptions")
+        .withIndex("by_userId_and_object_type_and_object_id", (q) =>
+          q.eq("userId", principal.userId).eq("object.type", "tasks")
+        )
+        .collect(),
+    ])
+  const access = await loadBoardAccess(ctx, principal, {
+    competitions,
+    projects,
+  })
+  const [{ tasks, loadedPhases, relations }, readable] = await Promise.all([
+    homeCandidates(ctx, principal, currentPhases, access),
+    access.getReadableRoots(),
   ])
-  const currentPhaseIds = new Set(
-    allCompetitions.flatMap((competition) =>
-      competition.phaseId === null ? [] : [competition.phaseId]
+  const { selected, reviews } = access.select(tasks, relations.taskReviewers)
+  const owners = new Map(selected.map((task) => [task.root.id, task.root]))
+  const phases = await Promise.all(
+    [...owners.values()].map(
+      async (owner) =>
+        loadedPhases.get(owner.id) ??
+        (await listPhasesForOwnerBounded(ctx, owner))
     )
-  )
-  const [access, currentPhases] = await Promise.all([
-    createTaskReadAccess(ctx, principal, {
-      competitions: allCompetitions,
-      projects: allProjects,
-      taskReviewers,
-    }),
-    Promise.all([...currentPhaseIds].map((id) => ctx.db.get("phases", id))),
-  ])
-  const currentPhaseById = new Map(
-    currentPhases
-      .filter((phase) => phase !== null)
-      .map((phase) => [phase._id, phase])
-  )
-  const competitions = allCompetitions.filter(
-    (competition) =>
-      !isCompetitionCancelled(competition) &&
-      !isCompetitionComplete(competition, currentPhaseById)
-  )
-  const liveCompetitionIds = new Set(
-    competitions.map((competition) => competition._id)
-  )
-  const projectIds = new Set(allProjects.map((project) => project._id))
-  // Assignees are stored in arrays without a membership index. Participants
-  // need one scan to discover private tasks; managers can use live-root indexes.
-  const candidateTasks = canPerform(principal, "manage", "Task")
-    ? await listTasksForRoots(ctx, [...liveCompetitionIds], [...projectIds])
-    : (await collectAll(ctx, "tasks")).filter((task) =>
-        task.root.type === "competitions"
-          ? liveCompetitionIds.has(task.root.id)
-          : projectIds.has(task.root.id)
-      )
-  const selectedTasks = candidateTasks.filter(access.canRead)
-  const selectedTaskIds = new Set(selectedTasks.map((task) => task._id))
-  const selectedCompetitionIds = new Set(
-    selectedTasks.flatMap((task) =>
-      task.root.type === "competitions" ? [task.root.id] : []
-    )
-  )
-  const selectedProjectIds = new Set(
-    selectedTasks.flatMap((task) =>
-      task.root.type === "projects" ? [task.root.id] : []
-    )
-  )
-  const tasks = candidateTasks.filter((task) =>
-    task.root.type === "competitions"
-      ? selectedCompetitionIds.has(task.root.id)
-      : selectedProjectIds.has(task.root.id)
-  )
-  const ownerPhases = await Promise.all([
-    ...competitions
-      .filter((competition) => selectedCompetitionIds.has(competition._id))
-      .map((competition) =>
-        listPhasesForOwnerBounded(ctx, {
-          type: "competitions",
-          id: competition._id,
-        })
-      ),
-    ...allProjects
-      .filter((project) => selectedProjectIds.has(project._id))
-      .map((project) =>
-        listPhasesForOwnerBounded(ctx, { type: "projects", id: project._id })
-      ),
-  ])
-  const phases = ownerPhases.flat()
-  const readableCompetitions = competitions.filter((competition) =>
-    access.readableCompetitionIds.has(competition._id)
-  )
-  const readableProjects = allProjects.filter((project) =>
-    access.readableProjectIds.has(project._id)
   )
   return {
     boardData: {
-      selectedTaskIds,
-      tasks,
+      ...selectTaskTrees(tasks, selected),
       competitions,
-      projects: allProjects,
-      phases,
-      taskReviewers,
-      taskReviewOverrides,
-      taskBlockers,
+      projects,
+      phases: phases.flat(),
+      ...relations,
     },
-    teamIds: access.teamIds,
-    readableCompetitions,
-    readableProjects,
-    subscriptions,
+    readableCompetitions: readable.competitions,
+    readableProjects: readable.projects,
+    subscribedTaskIds: new Set(
+      subscriptions.flatMap(({ object }) =>
+        object.type === "tasks" ? [object.id] : []
+      )
+    ),
+    pendingReviewTaskIds: new Set(
+      reviews.filter((row) => row.approvedAt === null).map((row) => row.taskId)
+    ),
   }
 }

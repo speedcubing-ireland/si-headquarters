@@ -1,7 +1,10 @@
+import { ObjectPageGrid } from "@/features/shared/object-page-grid"
 import { Page, PAGE_CONTENT_PADDING_SCROLL } from "@/components/layout/page"
 import { TaskIntegrationsSection } from "@/features/integrations/task-integrations-section"
 import { FlowView } from "@/features/subtasks/flow-view"
-import { SubtaskView } from "@/features/subtasks/subtask-view"
+import { useChildQuery } from "@/hooks/convex/use-child-query"
+import { useConfiguredToday } from "@/hooks/use-configured-today"
+import { SubtaskViewContent } from "@/features/subtasks/subtask-view"
 import { TaskBlockersCard } from "@/features/tasks/components/task-blockers-card"
 import { TaskDetailsCard } from "@/features/tasks/components/task-details-card"
 import { TaskPendingReminders } from "@/features/tasks/components/task-reminders"
@@ -22,8 +25,20 @@ export function Task({ taskId }: { taskId: Id<"tasks"> }) {
     id: taskId,
   })
 
-  const taskDetails = useQuery(api.tasks.queries.getDetails, { id: taskId })
-  const properties = useQuery(api.tasks.queries.getProperties, { id: taskId })
+  const target = { type: "tasks", id: taskId } as const
+  const comments = useChildQuery(api.comments.queries.list, { target }, root)
+
+  const today = useConfiguredToday()
+  const related = useChildQuery(
+    api.tasks.queries.getRelatedWork,
+    { id: taskId, today },
+    root
+  )
+  const integrations = useChildQuery(
+    api.integrations.taskIntegrations.queries.listForTask,
+    { taskId },
+    root
+  )
 
   const breadcrumbs = root?.breadcrumbs
   const header =
@@ -55,19 +70,22 @@ export function Task({ taskId }: { taskId: Id<"tasks"> }) {
           emptyMessage="Task not found."
         >
           {(root) => (
-            <div className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-6 @sm/main:grid-cols-2">
-              <TaskPendingReminders taskId={taskId} />
-              <TaskDetailsCard taskId={taskId} taskDetails={taskDetails} />
-              <TaskIntegrationsSection taskId={taskId} />
-              <TaskPropertiesCard taskId={taskId} properties={properties} />
-              <TaskBlockersCard taskId={taskId} />
-              <TaskReviewCard taskId={taskId} />
-              {root.kind === "flow" ? (
-                <FlowView taskId={taskId} />
+            <ObjectPageGrid>
+              <TaskPendingReminders reminders={root.reminders} />
+              <TaskDetailsCard taskDetails={root} />
+              <TaskIntegrationsSection integrations={integrations} />
+              <TaskPropertiesCard properties={root} />
+              <TaskBlockersCard taskId={taskId} blockers={related?.blockers} />
+              <TaskReviewCard
+                taskReviewDetails={root.reviewDetails}
+                taskId={taskId}
+              />
+              {related?.children.kind === "flow" ? (
+                <FlowView flow={related.children.view} />
               ) : (
-                <SubtaskView owner={{ type: "tasks", id: taskId }} />
+                <SubtaskViewContent view={related?.children.view} />
               )}
-              <CommentsCardContainer target={{ type: "tasks", id: taskId }} />
+              <CommentsCardContainer target={target} data={comments} />
               {root.canDelete ? (
                 <DeleteObjectBar
                   objectLabel="task"
@@ -80,7 +98,7 @@ export function Task({ taskId }: { taskId: Id<"tasks"> }) {
                   }}
                 />
               ) : null}
-            </div>
+            </ObjectPageGrid>
           )}
         </Page.EntityState>
       </Page.Content>

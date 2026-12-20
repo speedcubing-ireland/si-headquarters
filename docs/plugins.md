@@ -7,7 +7,8 @@ individual plugin folders.
 ## Registries
 
 - `convex/plugins/registry.ts` wires backend integrations, workflow plugins, and plugin-owned tables.
-- `src/plugins/registry.ts` wires frontend sidebar entries and competition property rows.
+- `src/plugins/registry.ts` maps sidebar entries to routes, features and permissions.
+- `src/plugins/competition-properties.tsx` loads plugin property rows with the competition page.
 - `src/plugins/integrations/registry.ts` wires linked resource UI, task integration cards, and plugin-specific display metadata.
 
 ## Import Direction

@@ -12,7 +12,8 @@ import { TaskRootLink } from "@/features/tasks/components/task-root-link"
 import { cn } from "@/lib/utils"
 import { useConfiguredToday } from "@/hooks/use-configured-today"
 import { Link } from "@tanstack/react-router"
-import { useMutation, useQuery } from "convex/react"
+import { useMutation } from "convex/react"
+import { useQuery } from "convex-helpers/react/cache"
 import type { FunctionReturnType } from "convex/server"
 import {
   ArrowRightIcon,
@@ -34,12 +35,8 @@ const ACTION_LABELS = {
   complete: "Complete",
 } satisfies Record<TaskAction["primaryAction"], string>
 
-function taskUrlParams(task: TaskAction["task"]) {
-  return { id: task.path.taskTitleId }
-}
-
 function taskActionKey(action: TaskAction) {
-  return `${action.reason}:${action.task.task._id}`
+  return `${action.reason}:${action.task._id}`
 }
 
 function HomeSectionHeader({
@@ -87,7 +84,7 @@ function TaskActionButton({ item }: { item: TaskAction }) {
         asChild
         className="w-full @md/main:w-auto @md/main:min-w-24"
       >
-        <Link to="/tasks/$id" params={taskUrlParams(item.task)}>
+        <Link to="/tasks/$id" params={{ id: item.task._id }}>
           {label}
         </Link>
       </Button>
@@ -98,11 +95,11 @@ function TaskActionButton({ item }: { item: TaskAction }) {
     setPending(true)
     try {
       if (action === "claim") {
-        await claimTask({ id: item.task.task._id })
+        await claimTask({ id: item.task._id })
       } else if (action === "start") {
-        await setTaskStatus({ id: item.task.task._id, status: "in-progress" })
+        await setTaskStatus({ id: item.task._id, status: "in-progress" })
       } else if (action === "complete") {
-        await setTaskStatus({ id: item.task.task._id, status: "done" })
+        await setTaskStatus({ id: item.task._id, status: "done" })
       }
     } finally {
       setPending(false)
@@ -125,28 +122,26 @@ function TaskActionButton({ item }: { item: TaskAction }) {
 }
 
 function TaskContextLine({ item }: { item: TaskAction }) {
-  const row = item.task
-  const parentId = row.path.subtaskTitleId
-  const hasParent = parentId !== null && row.path.subtaskTitle.length > 0
-  const showDueDate = item.reason === "overdue" && row.task.dueDate !== null
+  const { parent, root, dueDate } = item.task
+  const showDueDate = item.reason === "overdue" && dueDate !== null
 
   return (
     <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-      {hasParent ? (
+      {parent && parent.name.length > 0 ? (
         <Link
           to="/tasks/$id"
-          params={{ id: parentId }}
-          title={row.path.subtaskTitle}
+          params={{ id: parent.id }}
+          title={parent.name}
           className="inline-flex max-w-full min-w-0 items-center gap-1 hover:text-foreground hover:underline"
         >
           <CornerDownRightIcon className="size-3 shrink-0" />
-          <span className="truncate">{row.path.subtaskTitle}</span>
+          <span className="truncate">{parent.name}</span>
         </Link>
       ) : null}
-      <TaskRootLink row={row} className="h-6 px-1.5 text-[10px]" />
+      <TaskRootLink root={root} className="h-6 px-1.5 text-[10px]" />
       {showDueDate ? (
         <Badge variant="outline" className="font-mono">
-          Due {row.task.dueDate}
+          Due {dueDate}
         </Badge>
       ) : null}
     </div>
@@ -176,11 +171,11 @@ function TaskActionRow({
             </Badge>
             <Link
               to="/tasks/$id"
-              params={taskUrlParams(item.task)}
-              title={item.task.path.taskTitle}
+              params={{ id: item.task._id }}
+              title={item.task.name}
               className="line-clamp-2 min-w-0 text-sm leading-snug font-medium hover:underline"
             >
-              {item.task.path.taskTitle}
+              {item.task.name}
             </Link>
           </div>
           {compact ? null : (

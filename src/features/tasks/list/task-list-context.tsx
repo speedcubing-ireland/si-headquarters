@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react"
 import type { Id } from "@/convex/_generated/dataModel"
-import { api } from "@/convex/_generated/api"
 import type {
   DateRangeFilter,
   DisplaySettings,
@@ -48,7 +47,7 @@ import {
 } from "@/features/tasks/list/task-list-storage"
 import { shouldShowTaskMatchModeToggle } from "@/features/tasks/list/task-list-types"
 import { useTaskSavedViews } from "@/features/tasks/list/use-task-saved-views"
-import { useQuery } from "convex/react"
+import { useCurrentSession } from "@/features/auth/ability"
 
 const EMPTY_HIDDEN_FILTER_KEYS: readonly TaskFilterKey[] = []
 const TEAM_HIDDEN_FILTER_KEYS: readonly TaskFilterKey[] = ["owner"]
@@ -97,7 +96,7 @@ export interface TaskListContextValue {
 export const TaskListContext = createContext<TaskListContextValue | null>(null)
 
 function useTaskListState(config: TaskListPageConfig): TaskListContextValue {
-  const currentUser = useQuery(api.users.queries.currentUser)
+  const currentUser = useCurrentSession()?.user
   const userId = currentUser?._id ?? null
 
   const storedSnapshot = useMemo(

@@ -1,6 +1,8 @@
+import type { Id } from "@/convex/_generated/dataModel"
 import { describe, expect, it } from "vitest"
 import {
   collectFilterEntityIds,
+  unresolvedFilterIds,
   filterTaskRowsForListPage,
   filterTaskRows,
   type TaskRowFilterInput,
@@ -9,7 +11,7 @@ import {
   emptyTasksFilters,
   type TasksFilters,
 } from "@/features/tasks/list/task-list-types"
-import type { TaskBoardRow } from "@/features/tasks/task-inline-row"
+import type { TaskBoardRow } from "@/convex/tasks/boardReader"
 
 function filtersWith(overrides: Partial<TasksFilters>): TasksFilters {
   return { ...emptyTasksFilters, ...overrides }
@@ -29,15 +31,18 @@ function row(
       mode: "none",
       userIds: [],
       users: [],
-      primaryUser: null,
     },
     owner,
     labels: [],
-    competitionId: null,
-    phaseId: null,
+    root: {
+      type: "projects",
+      id: "project" as Id<"projects">,
+      name: "Project",
+    },
+    phaseId: "phase" as Id<"phases">,
     dependencyStatuses: [],
     pendingReviewerTeams,
-  } as unknown as TaskRowFilterInput
+  }
 }
 
 const rows = [
@@ -63,8 +68,8 @@ describe("filterTaskRows match mode", () => {
 })
 
 describe("pendingTeamApproval filter", () => {
-  const teamA = { _id: "teamA" as never, name: "Events" }
-  const teamB = { _id: "teamB" as never, name: "Tech" }
+  const teamA = { _id: "teamA" as Id<"teams">, name: "Events" }
+  const teamB = { _id: "teamB" as Id<"teams">, name: "Tech" }
 
   const rowWithTeams = (teams: (typeof teamA)[]) =>
     row("to-do", "standard", null, null, teams)
@@ -122,7 +127,6 @@ describe("filterTaskRowsForListPage", () => {
     expect(
       filterTaskRowsForListPage({
         rows,
-        scope: { type: "global" },
         viewFilters,
         viewMatchMode: "any",
         overlayFilters,
@@ -141,40 +145,12 @@ describe("filterTaskRowsForListPage", () => {
     expect(
       filterTaskRowsForListPage({
         rows,
-        scope: { type: "global" },
         viewFilters,
         viewMatchMode: "any",
         overlayFilters: emptyTasksFilters,
         overlayMatchMode: "all",
       })
     ).toEqual(rows)
-  })
-
-  it("applies team scope without requiring the overlay to know about owner filters", () => {
-    const teamId = "team123"
-    const teamRows = [
-      row("to-do", "standard", null, {
-        type: "teams",
-        _id: teamId,
-        name: "Events",
-      } as TaskRowFilterInput["owner"]),
-      row("to-do", "standard", null, {
-        type: "teams",
-        _id: "other-team",
-        name: "Other",
-      } as TaskRowFilterInput["owner"]),
-    ]
-
-    expect(
-      filterTaskRowsForListPage({
-        rows: teamRows,
-        scope: { type: "team", teamId: teamId as never },
-        viewFilters: emptyTasksFilters,
-        viewMatchMode: "all",
-        overlayFilters: emptyTasksFilters,
-        overlayMatchMode: "all",
-      })
-    ).toEqual([teamRows[0]])
   })
 })
 
@@ -227,4 +203,28 @@ describe("collectFilterEntityIds", () => {
       phaseIds: [],
     })
   })
+})
+
+it("skips known filter choices and only requests missing entities", () => {
+  const id = "team" as Id<"teams">
+  const phase = "phase" as Id<"phases">
+  const lookup = {
+    users: [],
+    teams: [],
+    pendingTeamApprovals: [{ _id: id, name: "Team" }],
+    competitions: [],
+    phases: [{ _id: phase, name: "Phase" }],
+    labels: [],
+  }
+  const ids = {
+    userIds: [],
+    teamIds: [id],
+    labelIds: [],
+    phaseIds: [phase],
+    competitionIds: [],
+  }
+  expect(unresolvedFilterIds(ids, lookup)).toBe("skip")
+  expect(
+    unresolvedFilterIds({ ...ids, phaseIds: [phase, "other"] }, lookup)
+  ).toEqual({ ...ids, teamIds: [], phaseIds: ["other"] })
 })

@@ -1,3 +1,6 @@
+export const MAX_TASK_LABELS = 20
+export const TASK_LABEL_LIMIT_MESSAGE = `A task can have at most ${String(MAX_TASK_LABELS)} labels`
+
 export const TASK_LABEL_COLORS = [
   "slate",
   "rose",
@@ -10,8 +13,6 @@ export const TASK_LABEL_COLORS = [
 ] as const
 
 export type TaskLabelColor = (typeof TASK_LABEL_COLORS)[number]
-
-export const DEFAULT_TASK_LABEL_COLOR = "slate" satisfies TaskLabelColor
 
 export const TASK_LABEL_CODES = {
   budget: "budget",
@@ -34,7 +35,7 @@ export interface TaskLabelSpec {
   color: TaskLabelColor
 }
 
-export const DEFAULT_TASK_LABEL_BY_CODE = {
+const DEFAULT_TASK_LABEL_BY_CODE = {
   [TASK_LABEL_CODES.budget]: {
     code: TASK_LABEL_CODES.budget,
     name: "Budget",
@@ -83,14 +84,6 @@ export const DEFAULT_TASK_LABEL_BY_CODE = {
 } as const satisfies Record<TaskLabelCode, TaskLabelSpec>
 
 export const DEFAULT_TASK_LABELS = Object.values(DEFAULT_TASK_LABEL_BY_CODE)
-
-export function getDefaultTaskLabelSpec(code: TaskLabelCode): TaskLabelSpec {
-  return DEFAULT_TASK_LABEL_BY_CODE[code]
-}
-
-export function getDefaultTaskLabelName(code: TaskLabelCode): string {
-  return getDefaultTaskLabelSpec(code).name
-}
 
 export function normalizeTaskLabelCode(code: string): string {
   return code

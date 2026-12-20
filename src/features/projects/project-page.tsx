@@ -1,12 +1,10 @@
+import { useObjectActivity } from "@/features/shared/object-activity"
 import { Page, PAGE_CONTENT_PADDING_SCROLL } from "@/components/layout/page"
 import { ProjectDetailsCard } from "@/features/projects/components/details-card"
 import { ProjectPeopleCard } from "@/features/projects/components/people-card"
-import { EditPhasesButton } from "@/features/phases/edit-phases-dialog"
 import { ProjectPropertiesCard } from "@/features/projects/components/properties-card"
 import { ProjectWorkflowsCard } from "@/features/projects/components/workflows-card"
-import { SubtaskView } from "@/features/subtasks/subtask-view"
-import { CurrentUpdateCard } from "@/features/updates/current-update-card"
-import { CommentsCardContainer } from "@/features/comments/comments-card-container"
+import { useChildQuery } from "@/hooks/convex/use-child-query"
 import { ObjectPageGrid } from "@/features/shared/object-page-grid"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -14,6 +12,14 @@ import { useQuery } from "convex/react"
 
 export function ProjectPage({ projectId }: { projectId: Id<"projects"> }) {
   const project = useQuery(api.projects.queries.getPageRoot, { id: projectId })
+
+  const target = { type: "projects", id: projectId } as const
+  const workflows = useChildQuery(
+    api.projectWorkflows.queries.listForProject,
+    { projectId },
+    project
+  )
+  const activity = useObjectActivity(target, project)
 
   return (
     <Page.Shell
@@ -27,32 +33,18 @@ export function ProjectPage({ projectId }: { projectId: Id<"projects"> }) {
       >
         {(project) => (
           <ObjectPageGrid>
-            <ProjectDetailsCard project={project} projectId={projectId} />
-            <ProjectPropertiesCard
-              canUpdate={project.canUpdate}
-              projectId={projectId}
+            <ProjectDetailsCard
+              workflows={workflows}
+              progress={activity.progress}
+              project={project}
             />
-            <ProjectPeopleCard
-              canUpdate={project.canUpdate}
-              projectId={projectId}
-            />
+            <ProjectPropertiesCard project={project} />
+            <ProjectPeopleCard project={project} />
             <ProjectWorkflowsCard
               canUpdate={project.canUpdate}
-              projectId={projectId}
+              installed={workflows}
             />
-            <CurrentUpdateCard
-              object={{ type: "projects", id: projectId }}
-              title="Project update"
-            />
-            <SubtaskView
-              owner={{ type: "projects", id: projectId }}
-              toolbarActions={
-                <EditPhasesButton owner={{ type: "projects", id: projectId }} />
-              }
-            />
-            <CommentsCardContainer
-              target={{ type: "projects", id: projectId }}
-            />
+            {activity.cards}
           </ObjectPageGrid>
         )}
       </Page.EntityState>

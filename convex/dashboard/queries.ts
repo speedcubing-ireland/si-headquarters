@@ -5,30 +5,21 @@ import { competitionPrimaryStart } from "@/convex/competitions/dates"
 import { phaseSnapshot, phaseSnapshotValidator } from "@/convex/phases/progress"
 import {
   isCompetitionSteward,
-  requirePrincipal,
-  type Principal,
+  requirePrincipalContext,
 } from "@/convex/permissions/principal"
 import { isProjectLead } from "@/convex/projects/access"
 import {
   createTaskBoardReader,
   type TaskBoardSummary,
-  taskBoardRow,
+  taskBoardRoot,
 } from "@/convex/tasks/boardReader"
+import { inlineParent } from "@/convex/tasks/inlineRow"
 import { loadHomeTaskData } from "@/convex/dashboard/homeData"
-import {
-  buildOwnerPhaseScanContext,
-  currentPhaseIdForOwner,
-  isTaskOverdue,
-  type OwnerPhaseScanContext,
-} from "@/convex/tasks/overdue"
-import { pendingReviewTaskIdsForPrincipal } from "@/convex/tasks/reviews/reviewState"
-import type { TaskStatusCommand } from "@/convex/tasks/status/rules"
+import { buildPhaseSortKeyById, isTaskOverdue } from "@/convex/tasks/overdue"
+import { concreteAssigneeIds } from "@/convex/tasks/assignees"
+import type { TaskReader } from "@/convex/tasks/view"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { TASK_STATUSES } from "@/convex/tasks/status/validators"
-import {
-  buildTaskWatcherIdsByTaskId,
-  isTaskWatcher,
-} from "@/convex/tasks/watchers"
 import { v, type Infer } from "convex/values"
 
 const COMPETITION_LIMIT = 6
@@ -58,219 +49,173 @@ const taskActionValidator = v.object({
   reasonLabel: v.string(),
   primaryAction: taskPrimaryActionValidator,
   explanation: v.string(),
-  task: taskBoardRow,
+  task: v.object({
+    _id: v.id("tasks"),
+    name: v.string(),
+    dueDate: v.nullable(v.string()),
+    parent: inlineParent,
+    root: taskBoardRoot,
+  }),
 })
 
 type TaskActionReason = Infer<typeof taskActionReasonValidator>
 type TaskPrimaryAction = Infer<typeof taskPrimaryActionValidator>
 type TaskActionDetails = Omit<Infer<typeof taskActionValidator>, "task">
-type TaskActionSummary = TaskActionDetails & {
-  task: TaskBoardSummary
+type TaskAction = Infer<typeof taskActionValidator>
+type OwnerId = CompetitionOrProjectRef["id"]
+
+const workSummary = {
+  name: v.string(),
+  phase: phaseSnapshotValidator,
+  activeTaskCount: v.number(),
+  blockedTaskCount: v.number(),
+  overdueTaskCount: v.number(),
 }
 
 const competitionWorkSummaryValidator = v.object({
+  ...workSummary,
   _id: v.id("competitions"),
-  name: v.string(),
   compDates: v.object({
     from: v.nullable(v.string()),
     to: v.nullable(v.string()),
   }),
-  phase: phaseSnapshotValidator,
-  activeTaskCount: v.number(),
-  blockedTaskCount: v.number(),
-  overdueTaskCount: v.number(),
 })
 
 const projectWorkSummaryValidator = v.object({
+  ...workSummary,
   _id: v.id("projects"),
-  name: v.string(),
-  phase: phaseSnapshotValidator,
-  activeTaskCount: v.number(),
-  blockedTaskCount: v.number(),
-  overdueTaskCount: v.number(),
 })
 
-function isNonBacklogOpenTask(row: TaskBoardSummary) {
+interface WorkCounts {
+  activeTaskCount: number
+  blockedTaskCount: number
+  overdueTaskCount: number
+}
+
+function compareWork(
+  left: WorkCounts & { name: string },
+  right: WorkCounts & { name: string }
+) {
+  const risk = (work: WorkCounts) =>
+    work.blockedTaskCount + work.overdueTaskCount
   return (
-    !isTerminalComplete(row.statusView.effectiveStatus) &&
-    row.statusView.effectiveStatus !== "backlog"
+    risk(right) - risk(left) ||
+    right.activeTaskCount - left.activeTaskCount ||
+    left.name.localeCompare(right.name)
   )
 }
 
-function isInOwnerCurrentPhase(
-  row: TaskBoardSummary,
-  ownerId: Id<"competitions"> | Id<"projects">,
-  ownerType: CompetitionOrProjectRef["type"],
-  currentPhaseId: Id<"phases"> | null
-) {
-  if (currentPhaseId === null) return false
-  if (ownerType === "competitions") {
-    return row.competitionId === ownerId && row.phaseId === currentPhaseId
-  }
-  return row.projectId === ownerId && row.phaseId === currentPhaseId
-}
-
-function rowOwnerRef(row: TaskBoardSummary): CompetitionOrProjectRef | null {
-  if (row.competitionId !== null) {
-    return { type: "competitions", id: row.competitionId }
-  }
-  if (row.projectId !== null) {
-    return { type: "projects", id: row.projectId }
-  }
-  return null
-}
-
-function isOverdueOpenTask(row: TaskBoardSummary, context: HomePhaseContext) {
-  const owner = rowOwnerRef(row)
-  return isTaskOverdue({
-    effectiveStatus: row.statusView.effectiveStatus,
-    dueDate: row.task.dueDate,
-    phaseId: row.phaseId,
-    subtaskTitleId: row.path.subtaskTitleId,
-    competitionId: row.competitionId,
-    projectId: row.projectId,
-    ownerCurrentPhaseId:
-      owner === null
-        ? null
-        : currentPhaseIdForOwner(
-            owner,
-            context.competitionPhaseById,
-            context.projectPhaseById
-          ),
-    phaseSortKeyById: context.phaseSortKeyById,
-    today: context.today,
-  })
-}
-
-function isTaskRowSteward(
-  principal: Principal,
-  row: TaskBoardSummary,
-  competitionById: Map<Id<"competitions">, Doc<"competitions">>,
-  projectById: Map<Id<"projects">, Doc<"projects">>
-) {
-  if (row.competitionId !== null) {
-    return isCompetitionSteward(
-      principal,
-      competitionById.get(row.competitionId)
-    )
-  }
-  if (row.projectId !== null) {
-    const project = projectById.get(row.projectId)
-    return project !== undefined && isProjectLead(principal, project)
-  }
-  return false
-}
-
-function countOwnerPhaseWork<
-  OwnerId extends Id<"competitions"> | Id<"projects">,
->(
-  owners: { _id: OwnerId; phaseId: Id<"phases"> | null }[],
+async function summarizeWork(
   rows: TaskBoardSummary[],
-  ownerType: CompetitionOrProjectRef["type"],
-  context: HomePhaseContext
+  data: Awaited<ReturnType<typeof loadHomeTaskData>>,
+  overdue: ReadonlySet<Id<"tasks">>,
+  getOpenBlockers: TaskReader["getOpenBlockers"]
 ) {
-  const activeTaskCounts = new Map<OwnerId, number>()
-  const blockedTaskCounts = new Map<OwnerId, number>()
-  const overdueTaskCounts = new Map<OwnerId, number>()
-
-  const rowsByOwnerId = new Map<
-    Id<"competitions"> | Id<"projects">,
-    TaskBoardSummary[]
-  >()
-  for (const row of rows) {
-    const ownerId =
-      ownerType === "competitions" ? row.competitionId : row.projectId
-    if (ownerId === null) continue
-    const ownerRows = rowsByOwnerId.get(ownerId) ?? []
-    ownerRows.push(row)
-    rowsByOwnerId.set(ownerId, ownerRows)
-  }
-
-  for (const owner of owners) {
-    if (owner.phaseId === null) continue
-
-    let active = 0
-    let blocked = 0
-    let overdue = 0
-
-    for (const row of rowsByOwnerId.get(owner._id) ?? []) {
-      if (isOverdueOpenTask(row, context)) {
-        overdue += 1
+  const { readableCompetitions, readableProjects, boardData } = data
+  const phaseById = new Map(boardData.phases.map((phase) => [phase._id, phase]))
+  const counts = new Map<OwnerId, WorkCounts>()
+  const current = new Map(
+    [...readableCompetitions, ...readableProjects].map((root) => [
+      root._id,
+      root.phaseId,
+    ])
+  )
+  await Promise.all(
+    rows.map(async (row) => {
+      const id = row.task.root.id
+      const phaseId = current.get(id)
+      if (!phaseId) return
+      const work = counts.get(id) ?? {
+        activeTaskCount: 0,
+        blockedTaskCount: 0,
+        overdueTaskCount: 0,
       }
-      if (!isInOwnerCurrentPhase(row, owner._id, ownerType, owner.phaseId)) {
-        continue
-      }
-      if (!isNonBacklogOpenTask(row)) continue
-      active += 1
-      if (row.blockers.openCount > 0) blocked += 1
+      counts.set(id, work)
+      if (overdue.has(row.task._id)) work.overdueTaskCount++
+      if (
+        row.phaseId !== phaseId ||
+        row.statusView.effectiveStatus === "backlog"
+      )
+        return
+      work.activeTaskCount++
+      const blockers = await getOpenBlockers(row.task._id)
+      if (blockers.length > 0) work.blockedTaskCount++
+    })
+  )
+
+  function summary(root: Doc<"competitions"> | Doc<"projects">) {
+    const work = counts.get(root._id)
+    if (!work || work.activeTaskCount === 0) return null
+    return {
+      name: root.name,
+      phase: phaseSnapshot(root.phaseId ? phaseById.get(root.phaseId) : null),
+      ...work,
     }
-
-    if (active === 0) continue
-
-    activeTaskCounts.set(owner._id, active)
-    blockedTaskCounts.set(owner._id, blocked)
-    overdueTaskCounts.set(owner._id, overdue)
   }
 
-  return { activeTaskCounts, blockedTaskCounts, overdueTaskCounts }
-}
-
-function isAssignedToUser(row: TaskBoardSummary, userId: Id<"users">) {
-  return row.assignees.userIds.includes(userId)
+  return {
+    competitionsWithWork: readableCompetitions
+      .flatMap((competition) => {
+        const work = summary(competition)
+        return work
+          ? [
+              {
+                _id: competition._id,
+                compDates: competition.compDates,
+                ...work,
+              },
+            ]
+          : []
+      })
+      .sort((left, right) => {
+        const a = competitionPrimaryStart(left.compDates) ?? "9999-12-31"
+        const b = competitionPrimaryStart(right.compDates) ?? "9999-12-31"
+        return a.localeCompare(b) || compareWork(left, right)
+      })
+      .slice(0, COMPETITION_LIMIT),
+    projectsWithWork: readableProjects
+      .flatMap((project) => {
+        const work = summary(project)
+        return work ? [{ _id: project._id, ...work }] : []
+      })
+      .sort(compareWork)
+      .slice(0, PROJECT_LIMIT),
+  }
 }
 
 function blockedActiveTasksByBlockingTask(
   blockers: Doc<"taskBlockers">[],
-  activeRowByTaskId: Map<Id<"tasks">, TaskBoardSummary>
+  rows: TaskBoardSummary[]
 ) {
-  const blockedTasks = new Map<
-    Id<"tasks">,
-    { _id: Id<"tasks">; name: string }[]
-  >()
-  for (const blocker of blockers) {
-    const blockedRow = activeRowByTaskId.get(blocker.blockedTaskId)
-    if (!blockedRow) continue
-    const entries = blockedTasks.get(blocker.blockingTaskId) ?? []
-    entries.push({
-      _id: blockedRow.task._id,
-      name: blockedRow.path.taskTitle,
-    })
-    blockedTasks.set(blocker.blockingTaskId, entries)
+  const active = new Map(
+    rows
+      .filter((row) => row.statusView.effectiveStatus !== "backlog")
+      .map((row) => [row.task._id, row.task.name])
+  )
+  const blockedTasks = new Map<Id<"tasks">, string[]>()
+  for (const { blockedTaskId, blockingTaskId } of blockers) {
+    const name = active.get(blockedTaskId)
+    if (name === undefined) continue
+    const entries = blockedTasks.get(blockingTaskId) ?? []
+    entries.push(name)
+    blockedTasks.set(blockingTaskId, entries)
   }
   return blockedTasks
-}
-
-function hasStatusOption(
-  row: TaskBoardSummary,
-  status: TaskStatusCommand
-): boolean {
-  return row.statusView.statusOptions.includes(status)
-}
-
-function isOwnedByUserOrTeam(
-  row: TaskBoardSummary,
-  userId: Id<"users">,
-  teamIds: ReadonlySet<Id<"teams">>
-) {
-  if (row.owner === null) return false
-  if (row.owner.type === "users") return row.owner._id === userId
-  return teamIds.has(row.owner._id)
 }
 
 function primaryActionForBlockingTask(
   row: TaskBoardSummary
 ): TaskPrimaryAction {
   if (
-    (row.statusView.effectiveStatus === "to-do" ||
-      row.statusView.effectiveStatus === "backlog") &&
-    hasStatusOption(row, "in-progress")
+    row.statusView.effectiveStatus === "to-do" &&
+    row.statusView.statusOptions.includes("in-progress")
   ) {
     return "start"
   }
 
   if (
     row.statusView.effectiveStatus === "in-progress" &&
-    hasStatusOption(row, "done")
+    row.statusView.statusOptions.includes("done")
   ) {
     return "complete"
   }
@@ -278,24 +223,15 @@ function primaryActionForBlockingTask(
   return "open-task"
 }
 
-function formatBlockedTaskExplanation(blockedTasks: { name: string }[]) {
-  if (blockedTasks.length === 0) return "Blocking other active work."
-  if (blockedTasks.length === 1) return `Blocking ${blockedTasks[0].name}.`
+function formatBlockedTaskExplanation(blockedTasks: string[]) {
+  if (blockedTasks.length === 1) return `Blocking ${blockedTasks[0]}.`
   const [first, second] = blockedTasks
   if (blockedTasks.length === 2) {
-    return `Blocking ${first.name} and ${second.name}.`
+    return `Blocking ${first} and ${second}.`
   }
-  return `Blocking ${first.name}, ${second.name}, and ${String(
+  return `Blocking ${first}, ${second}, and ${String(
     blockedTasks.length - 2
   )} more.`
-}
-
-function ownerLabel(row: TaskBoardSummary, userId: Id<"users">) {
-  if (row.owner === null) return "No owner"
-  if (row.owner.type === "users") {
-    return row.owner._id === userId ? "You" : (row.owner.name ?? "Someone")
-  }
-  return row.owner.name
 }
 
 function overdueExplanation(row: TaskBoardSummary) {
@@ -314,17 +250,13 @@ function overdueTaskAction(row: TaskBoardSummary): TaskActionDetails {
   }
 }
 
-interface HomePhaseContext extends OwnerPhaseScanContext {
-  today: string
-}
-
 interface HomeActionContext {
   userId: Id<"users">
-  teamIds: ReadonlySet<Id<"teams">>
+  teamNames: ReadonlyMap<Id<"teams">, string>
   pendingReviewTaskIds: ReadonlySet<Id<"tasks">>
-  blockedActiveTasks: Map<Id<"tasks">, { _id: Id<"tasks">; name: string }[]>
-  watcherIdsByTaskId: Map<Id<"tasks">, Set<Id<"users">>>
-  phases: HomePhaseContext
+  blockedActiveTasks: ReadonlyMap<Id<"tasks">, string[]>
+  subscribedTaskIds: ReadonlySet<Id<"tasks">>
+  overdue: ReadonlySet<Id<"tasks">>
 }
 
 function classifyTaskAction(
@@ -333,13 +265,17 @@ function classifyTaskAction(
 ): TaskActionDetails | null {
   const {
     userId,
-    teamIds,
+    teamNames,
     pendingReviewTaskIds,
     blockedActiveTasks,
-    watcherIdsByTaskId,
+    subscribedTaskIds,
+    overdue,
   } = context
-  const assignedToUser = isAssignedToUser(row, userId)
-  const ownedByUserOrTeam = isOwnedByUserOrTeam(row, userId, teamIds)
+  const { owner, assigneeIds } = row.task
+  const assignedToUser = concreteAssigneeIds(assigneeIds).includes(userId)
+  const ownerTeam =
+    owner?.type === "teams" ? teamNames.get(owner.id) : undefined
+  const ownedByUserOrTeam = owner?.id === userId || ownerTeam !== undefined
   const mine = assignedToUser || ownedByUserOrTeam
   const blockedTasks = blockedActiveTasks.get(row.task._id) ?? []
 
@@ -369,35 +305,35 @@ function classifyTaskAction(
   }
 
   if (
-    isTaskWatcher(watcherIdsByTaskId, row.task._id, userId) &&
-    isOverdueOpenTask(row, context.phases)
+    (assignedToUser || subscribedTaskIds.has(row.task._id)) &&
+    overdue.has(row.task._id)
   ) {
     return overdueTaskAction(row)
   }
 
   if (
     ownedByUserOrTeam &&
-    row.assignees.mode === "assignable" &&
+    assigneeIds === "assignable" &&
     row.statusView.effectiveStatus !== "backlog"
   ) {
-    const label = ownerLabel(row, userId)
     return {
       reason: "unassigned-owned",
       reasonLabel: "Needs assignee",
       primaryAction: "claim",
       explanation:
-        label === "You"
+        ownerTeam === undefined
           ? "You own this, no assignee."
-          : `${label} owns this, no assignee.`,
+          : `${ownerTeam} owns this, no assignee.`,
     }
   }
 
   if (assignedToUser && row.statusView.effectiveStatus === "in-progress") {
+    const canComplete = row.statusView.statusOptions.includes("done")
     return {
       reason: "in-progress",
       reasonLabel: "In progress",
-      primaryAction: hasStatusOption(row, "done") ? "complete" : "open-task",
-      explanation: hasStatusOption(row, "done")
+      primaryAction: canComplete ? "complete" : "open-task",
+      explanation: canComplete
         ? "Ready to finish from here."
         : "Continue this task.",
     }
@@ -434,21 +370,21 @@ const TASK_ACTION_PRIORITY = {
   "assigned-open": 6,
 } satisfies Record<TaskActionReason, number>
 
-function sortTaskActions(actions: TaskActionSummary[]): TaskActionSummary[] {
+function sortTaskActions(actions: TaskAction[]): TaskAction[] {
   return [...actions].sort((left, right) => {
     const reasonRank =
       TASK_ACTION_PRIORITY[left.reason] - TASK_ACTION_PRIORITY[right.reason]
     if (reasonRank !== 0) return reasonRank
 
-    const leftDue = left.task.task.dueDate ?? "9999-12-31"
-    const rightDue = right.task.task.dueDate ?? "9999-12-31"
+    const leftDue = left.task.dueDate ?? "9999-12-31"
+    const rightDue = right.task.dueDate ?? "9999-12-31"
     if (leftDue !== rightDue) return leftDue.localeCompare(rightDue)
 
-    return left.task.path.taskTitle.localeCompare(right.task.path.taskTitle)
+    return left.task.name.localeCompare(right.task.name)
   })
 }
 
-function isActionNeeded(action: TaskActionSummary) {
+function isActionNeeded(action: TaskAction) {
   return (
     action.reason === "review" ||
     action.reason === "blocking" ||
@@ -457,94 +393,19 @@ function isActionNeeded(action: TaskActionSummary) {
   )
 }
 
-function sortCompetitionsWithWork(
-  competitions: Doc<"competitions">[],
-  blockedTaskCounts: Map<Id<"competitions">, number>,
-  overdueTaskCounts: Map<Id<"competitions">, number>,
-  activeTaskCounts: Map<Id<"competitions">, number>
-) {
-  return [...competitions].sort((left, right) => {
-    const leftDate = competitionPrimaryStart(left.compDates) ?? "9999-12-31"
-    const rightDate = competitionPrimaryStart(right.compDates) ?? "9999-12-31"
-    if (leftDate !== rightDate) return leftDate.localeCompare(rightDate)
-
-    const leftRisk =
-      (blockedTaskCounts.get(left._id) ?? 0) +
-      (overdueTaskCounts.get(left._id) ?? 0)
-    const rightRisk =
-      (blockedTaskCounts.get(right._id) ?? 0) +
-      (overdueTaskCounts.get(right._id) ?? 0)
-    if (leftRisk !== rightRisk) return rightRisk - leftRisk
-
-    const activeDelta =
-      (activeTaskCounts.get(right._id) ?? 0) -
-      (activeTaskCounts.get(left._id) ?? 0)
-    if (activeDelta !== 0) return activeDelta
-
-    return left.name.localeCompare(right.name)
-  })
-}
-
-function sortProjectsWithWork(
-  projects: Doc<"projects">[],
-  blockedTaskCounts: Map<Id<"projects">, number>,
-  overdueTaskCounts: Map<Id<"projects">, number>,
-  activeTaskCounts: Map<Id<"projects">, number>
-) {
-  return [...projects].sort((left, right) => {
-    const leftRisk =
-      (blockedTaskCounts.get(left._id) ?? 0) +
-      (overdueTaskCounts.get(left._id) ?? 0)
-    const rightRisk =
-      (blockedTaskCounts.get(right._id) ?? 0) +
-      (overdueTaskCounts.get(right._id) ?? 0)
-    if (leftRisk !== rightRisk) return rightRisk - leftRisk
-
-    const activeDelta =
-      (activeTaskCounts.get(right._id) ?? 0) -
-      (activeTaskCounts.get(left._id) ?? 0)
-    if (activeDelta !== 0) return activeDelta
-
-    return left.name.localeCompare(right.name)
-  })
-}
-
-function buildProjectWorkSummary(
-  project: Doc<"projects">,
-  phaseById: Map<Id<"phases">, Doc<"phases">>,
-  activeTaskCounts: Map<Id<"projects">, number>,
-  blockedTaskCounts: Map<Id<"projects">, number>,
-  overdueTaskCounts: Map<Id<"projects">, number>
-) {
+function toHomeAction(
+  row: TaskBoardSummary,
+  action: TaskActionDetails
+): TaskAction {
   return {
-    _id: project._id,
-    name: project.name,
-    phase: phaseSnapshot(
-      project.phaseId ? phaseById.get(project.phaseId) : null
-    ),
-    activeTaskCount: activeTaskCounts.get(project._id) ?? 0,
-    blockedTaskCount: blockedTaskCounts.get(project._id) ?? 0,
-    overdueTaskCount: overdueTaskCounts.get(project._id) ?? 0,
-  }
-}
-
-function buildCompetitionWorkSummary(
-  competition: Doc<"competitions">,
-  phaseById: Map<Id<"phases">, Doc<"phases">>,
-  activeTaskCounts: Map<Id<"competitions">, number>,
-  blockedTaskCounts: Map<Id<"competitions">, number>,
-  overdueTaskCounts: Map<Id<"competitions">, number>
-) {
-  return {
-    _id: competition._id,
-    name: competition.name,
-    compDates: competition.compDates,
-    phase: phaseSnapshot(
-      competition.phaseId ? phaseById.get(competition.phaseId) : null
-    ),
-    activeTaskCount: activeTaskCounts.get(competition._id) ?? 0,
-    blockedTaskCount: blockedTaskCounts.get(competition._id) ?? 0,
-    overdueTaskCount: overdueTaskCounts.get(competition._id) ?? 0,
+    ...action,
+    task: {
+      _id: row.task._id,
+      name: row.task.name,
+      dueDate: row.task.dueDate,
+      parent: row.parent,
+      root: row.root,
+    },
   }
 }
 
@@ -560,183 +421,86 @@ export const getHome = query({
     projectsWithWork: v.array(projectWorkSummaryValidator),
   }),
   handler: async (ctx, args) => {
-    const principal = await requirePrincipal(ctx)
+    const { principal, teams } = await requirePrincipalContext(ctx)
+    const data = await loadHomeTaskData(ctx, principal)
     const {
       boardData,
-      teamIds,
       readableCompetitions,
       readableProjects,
-      subscriptions,
-    } = await loadHomeTaskData(ctx, principal)
-    const {
-      tasks,
-      competitions,
-      projects,
-      phases,
-      taskReviewers,
-      taskBlockers,
-    } = boardData
-    const phaseById = new Map(phases.map((phase) => [phase._id, phase]))
-    if (tasks.length === 0) {
-      return {
-        actionNeeded: [],
-        assignedWork: [],
-        stewardOverdue: [],
-        competitionsWithWork: [],
-        projectsWithWork: [],
-      }
-    }
-    const boardReader = await createTaskBoardReader(ctx, boardData)
-    // Classify/count first; only tasks shown on home need labels and subtask summaries.
-    const openRows = await boardReader.getSummaries({
+      subscribedTaskIds,
+      pendingReviewTaskIds,
+    } = data
+    const reader = createTaskBoardReader(ctx, boardData)
+    const openRows = await reader.getSummaries({
       effectiveStatuses: TASK_STATUSES.filter(
         (status) => !isTerminalComplete(status)
       ),
     })
-    const phaseContext: HomePhaseContext = {
-      ...buildOwnerPhaseScanContext(competitions, projects, phases),
-      today: args.today,
-    }
-    const competitionById = new Map(
-      readableCompetitions.map((competition) => [competition._id, competition])
+    const { competitions, projects, phases, taskBlockers } = boardData
+    const currentPhase = new Map(
+      [...competitions, ...projects].map((root) => [root._id, root.phaseId])
     )
-    const projectById = new Map(
-      readableProjects.map((project) => [project._id, project])
-    )
-    const watcherIdsByTaskId = buildTaskWatcherIdsByTaskId(tasks, subscriptions)
-
-    const activeRows = openRows.filter(isNonBacklogOpenTask)
-    const activeRowByTaskId = new Map(
-      activeRows.map((row) => [row.task._id, row])
-    )
-    const pendingReviewTaskIds = pendingReviewTaskIdsForPrincipal(
-      taskReviewers,
-      principal.userId,
-      teamIds
-    )
-    const blockedActiveTasks = blockedActiveTasksByBlockingTask(
-      taskBlockers,
-      activeRowByTaskId
-    )
-
-    const actionContext: HomeActionContext = {
-      userId: principal.userId,
-      teamIds,
-      pendingReviewTaskIds,
-      blockedActiveTasks,
-      watcherIdsByTaskId,
-      phases: phaseContext,
-    }
-    const taskActions = sortTaskActions(
-      openRows.flatMap((row) => {
-        const action = classifyTaskAction(row, actionContext)
-        if (action === null) return []
-        return [{ ...action, task: row }]
-      })
-    )
-    const actionNeeded = taskActions.filter(isActionNeeded)
-    const assignedWork = taskActions.filter(
-      (action) =>
-        isAssignedToUser(action.task, principal.userId) &&
-        !isActionNeeded(action)
-    )
-    const actionNeededTaskIds = new Set(
-      actionNeeded.map((action) => action.task.task._id)
-    )
-    const stewardOverdue = sortTaskActions(
-      openRows.flatMap((row) => {
-        if (actionNeededTaskIds.has(row.task._id)) return []
-        if (!isTaskRowSteward(principal, row, competitionById, projectById)) {
-          return []
-        }
-        if (!isOverdueOpenTask(row, phaseContext)) {
-          return []
-        }
-        return [{ ...overdueTaskAction(row), task: row }]
-      })
-    ).slice(0, STEWARD_OVERDUE_LIMIT)
-
-    const { activeTaskCounts, blockedTaskCounts, overdueTaskCounts } =
-      countOwnerPhaseWork(
-        readableCompetitions,
-        openRows,
-        "competitions",
-        phaseContext
-      )
-    const {
-      activeTaskCounts: projectActiveTaskCounts,
-      blockedTaskCounts: projectBlockedTaskCounts,
-      overdueTaskCounts: projectOverdueTaskCounts,
-    } = countOwnerPhaseWork(
-      readableProjects,
-      openRows,
-      "projects",
-      phaseContext
-    )
-    const competitionsWithWork = sortCompetitionsWithWork(
-      readableCompetitions.filter(
-        (competition) => (activeTaskCounts.get(competition._id) ?? 0) > 0
-      ),
-      blockedTaskCounts,
-      overdueTaskCounts,
-      activeTaskCounts
-    )
-      .slice(0, COMPETITION_LIMIT)
-      .map((competition) =>
-        buildCompetitionWorkSummary(
-          competition,
-          phaseById,
-          activeTaskCounts,
-          blockedTaskCounts,
-          overdueTaskCounts
+    const phaseSortKeyById = buildPhaseSortKeyById(phases)
+    const overdue = new Set(
+      openRows
+        .filter((row) =>
+          isTaskOverdue({
+            effectiveStatus: row.statusView.effectiveStatus,
+            dueDate: row.task.dueDate,
+            directPhaseId:
+              row.task.parent.type === "phases" ? row.task.parent.id : null,
+            ownerCurrentPhaseId: currentPhase.get(row.task.root.id) ?? null,
+            phaseSortKeyById,
+            today: args.today,
+          })
         )
-      )
-
-    const projectsWithWork = sortProjectsWithWork(
-      readableProjects.filter(
-        (project) => (projectActiveTaskCounts.get(project._id) ?? 0) > 0
-      ),
-      projectBlockedTaskCounts,
-      projectOverdueTaskCounts,
-      projectActiveTaskCounts
+        .map((row) => row.task._id)
     )
-      .slice(0, PROJECT_LIMIT)
-      .map((project) =>
-        buildProjectWorkSummary(
-          project,
-          phaseById,
-          projectActiveTaskCounts,
-          projectBlockedTaskCounts,
-          projectOverdueTaskCounts
-        )
-      )
-
-    const displayedActions = [
-      ...actionNeeded,
-      ...assignedWork,
-      ...stewardOverdue,
-    ]
-    const displayedRows = new Map(
-      displayedActions.map((action) => [action.task.task._id, action.task])
-    )
-    const hydratedRows = await boardReader.hydrateRows([
-      ...displayedRows.values(),
+    const stewardRoots = new Set<OwnerId>([
+      ...readableCompetitions
+        .filter((root) => isCompetitionSteward(principal, root))
+        .map((root) => root._id),
+      ...readableProjects
+        .filter((root) => isProjectLead(principal, root))
+        .map((root) => root._id),
     ])
-    const hydratedById = new Map(hydratedRows.map((row) => [row.task._id, row]))
-    const hydrateActions = (actions: TaskActionSummary[]) =>
-      actions.map((action) => {
-        const task = hydratedById.get(action.task.task._id)
-        if (!task)
-          throw new Error("Displayed task missing from hydrated Home rows")
-        return { ...action, task }
-      })
+    const context: HomeActionContext = {
+      userId: principal.userId,
+      teamNames: new Map(teams.map((team) => [team._id, team.name])),
+      pendingReviewTaskIds,
+      blockedActiveTasks: blockedActiveTasksByBlockingTask(
+        taskBlockers,
+        openRows
+      ),
+      subscribedTaskIds,
+      overdue,
+    }
+    const actionNeeded: TaskAction[] = []
+    const assignedWork: TaskAction[] = []
+    const stewardOverdue: TaskAction[] = []
+    for (const row of openRows) {
+      const details = classifyTaskAction(row, context)
+      if (details) {
+        const action = toHomeAction(row, details)
+        if (isActionNeeded(action)) {
+          actionNeeded.push(action)
+          continue
+        }
+        assignedWork.push(action)
+      }
+      if (overdue.has(row.task._id) && stewardRoots.has(row.task.root.id)) {
+        stewardOverdue.push(toHomeAction(row, overdueTaskAction(row)))
+      }
+    }
 
     return {
-      actionNeeded: hydrateActions(actionNeeded),
-      assignedWork: hydrateActions(assignedWork),
-      stewardOverdue: hydrateActions(stewardOverdue),
-      competitionsWithWork,
-      projectsWithWork,
+      actionNeeded: sortTaskActions(actionNeeded),
+      assignedWork: sortTaskActions(assignedWork),
+      stewardOverdue: sortTaskActions(stewardOverdue).slice(
+        0,
+        STEWARD_OVERDUE_LIMIT
+      ),
+      ...(await summarizeWork(openRows, data, overdue, reader.getOpenBlockers)),
     }
   },
 })

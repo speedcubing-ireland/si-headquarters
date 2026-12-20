@@ -10,20 +10,15 @@ import type { Action } from "@/convex/permissions/shared"
 
 type DbCtx = QueryCtx | MutationCtx
 
-export async function getCompetitionOrNull(
-  ctx: DbCtx,
-  id: Id<"competitions">
-): Promise<Doc<"competitions"> | null> {
-  return await ctx.db.get("competitions", id)
-}
-
 async function requireCompetitionForAction(
   ctx: DbCtx,
   id: Id<"competitions">,
   action: Action
 ): Promise<{ principal: Principal; competition: Doc<"competitions"> }> {
-  const principal = await requirePrincipal(ctx)
-  const competition = await getCompetitionOrNull(ctx, id)
+  const [principal, competition] = await Promise.all([
+    requirePrincipal(ctx),
+    ctx.db.get("competitions", id),
+  ])
   if (competition === null) {
     throwNotFound("Competition not found")
   }

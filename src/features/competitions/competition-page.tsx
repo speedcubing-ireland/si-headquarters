@@ -1,13 +1,8 @@
-import { useChildQuery } from "@/hooks/convex/use-child-query"
-import { useConfiguredToday } from "@/hooks/use-configured-today"
+import { useObjectActivity } from "@/features/shared/object-activity"
 import { Page, PAGE_CONTENT_PADDING_SCROLL } from "@/components/layout/page"
 import { CompetitionDetailsCard } from "@/features/competitions/components/details-card"
 import { CompetitionPeopleCard } from "@/features/competitions/components/people-card"
 import { CompetitionPropertiesCard } from "@/features/competitions/components/properties-card"
-import { EditPhasesButton } from "@/features/phases/edit-phases-dialog"
-import { SubtaskViewContent } from "@/features/subtasks/subtask-view"
-import { CurrentUpdateCard } from "@/features/updates/current-update-card"
-import { CommentsCardContainer } from "@/features/comments/comments-card-container"
 import { ObjectPageGrid } from "@/features/shared/object-page-grid"
 import { DeleteObjectBar } from "@/features/shared/delete-object-bar"
 import { api } from "@/convex/_generated/api"
@@ -21,7 +16,6 @@ export function CompetitionPage({
 }: {
   competitionId: Id<"competitions">
 }) {
-  const today = useConfiguredToday()
   const navigate = useNavigate()
   const deleteCompetition = useMutation(
     api.competitions.mutations.deleteCompetition
@@ -30,29 +24,8 @@ export function CompetitionPage({
     id: competitionId,
   })
 
-  const subtaskView = useChildQuery(
-    api.tasks.queries.getSubtaskView,
-    {
-      owner: { type: "competitions", id: competitionId },
-      today,
-    },
-    comp
-  )
-
-  const properties = useChildQuery(
-    api.competitions.queries.getProperties,
-    {
-      id: competitionId,
-    },
-    comp
-  )
-  const peopleDetails = useChildQuery(
-    api.competitions.queries.getPeople,
-    {
-      id: competitionId,
-    },
-    comp
-  )
+  const target = { type: "competitions", id: competitionId } as const
+  const activity = useObjectActivity(target, comp)
 
   return (
     <Page.Shell
@@ -66,31 +39,10 @@ export function CompetitionPage({
       >
         {(comp) => (
           <ObjectPageGrid>
-            <CompetitionDetailsCard comp={comp} competitionId={competitionId} />
-            <CompetitionPropertiesCard
-              competitionId={competitionId}
-              properties={properties}
-            />
-            <CompetitionPeopleCard
-              competitionId={competitionId}
-              peopleDetails={peopleDetails}
-            />
-            <CurrentUpdateCard
-              object={{ type: "competitions", id: competitionId }}
-              title="Competition update"
-            />
-            <SubtaskViewContent
-              view={subtaskView}
-              owner={{ type: "competitions", id: competitionId }}
-              toolbarActions={
-                <EditPhasesButton
-                  owner={{ type: "competitions", id: competitionId }}
-                />
-              }
-            />
-            <CommentsCardContainer
-              target={{ type: "competitions", id: competitionId }}
-            />
+            <CompetitionDetailsCard progress={activity.progress} comp={comp} />
+            <CompetitionPropertiesCard comp={comp} />
+            <CompetitionPeopleCard comp={comp} />
+            {activity.cards}
             {comp.canDelete ? (
               <DeleteObjectBar
                 objectLabel="competition"

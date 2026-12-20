@@ -19,6 +19,7 @@ export function ObjectDetailsCard({
   phaseProgress,
   editDialog,
   watchObject,
+  isWatching,
   footer,
 }: {
   name: string
@@ -38,6 +39,7 @@ export function ObjectDetailsCard({
     }) => Promise<null> | undefined
   }
   watchObject: CompetitionOrProjectRef
+  isWatching: boolean
   footer?: ReactNode
 }) {
   const iconUrl = `https://api.dicebear.com/9.x/glass/svg?seed=${name}`
@@ -68,7 +70,7 @@ export function ObjectDetailsCard({
         {phaseProgress}
       </CardContent>
       <CardFooter className="flex flex-wrap gap-2">
-        <ObjectWatchButton object={watchObject} />
+        <ObjectWatchButton isWatching={isWatching} object={watchObject} />
         {footer}
       </CardFooter>
     </Card>

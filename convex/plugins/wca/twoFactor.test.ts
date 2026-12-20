@@ -170,16 +170,16 @@ describe("wca2fa permissions", () => {
     const [director, delegate, competitions, finance] = await Promise.all([
       t
         .withIdentity({ subject: ids.directorId })
-        .query(api.permissions.queries.currentPermissions, {}),
+        .query(api.users.queries.currentSession, {}),
       t
         .withIdentity({ subject: ids.delegateId })
-        .query(api.permissions.queries.currentPermissions, {}),
+        .query(api.users.queries.currentSession, {}),
       t
         .withIdentity({ subject: ids.competitionTeamId })
-        .query(api.permissions.queries.currentPermissions, {}),
+        .query(api.users.queries.currentSession, {}),
       t
         .withIdentity({ subject: ids.financeId })
-        .query(api.permissions.queries.currentPermissions, {}),
+        .query(api.users.queries.currentSession, {}),
     ])
 
     const hasWca2fa = (permissions: { action: string; subject: string }[]) =>
@@ -188,11 +188,11 @@ describe("wca2fa permissions", () => {
           permission.action === "access" && permission.subject === "Wca2fa"
       )
 
-    expect(director.permissions.map(permissionKey)).toEqual(
+    expect(director?.permissions.map(permissionKey)).toEqual(
       expect.arrayContaining(["manage:all"])
     )
-    expect(hasWca2fa(delegate.permissions)).toBe(true)
-    expect(hasWca2fa(competitions.permissions)).toBe(true)
-    expect(hasWca2fa(finance.permissions)).toBe(false)
+    expect(hasWca2fa(delegate?.permissions ?? [])).toBe(true)
+    expect(hasWca2fa(competitions?.permissions ?? [])).toBe(true)
+    expect(hasWca2fa(finance?.permissions ?? [])).toBe(false)
   })
 })

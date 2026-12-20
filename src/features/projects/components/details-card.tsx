@@ -1,22 +1,28 @@
+import type { ProjectPageData } from "@/features/shared/page-data"
 import { Badge } from "@/components/ui/badge"
 import { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
-import type { FunctionReturnType } from "convex/server"
-import { PhaseProgressTrackerForOwner } from "@/features/phases/phase-progress-tracker"
-import { ProjectWorkflowButton } from "@/features/projects/components/workflows-card"
+import {
+  PhaseProgressTracker,
+  type PhaseProgressData,
+} from "@/features/phases/phase-progress-tracker"
+import {
+  ProjectWorkflowButton,
+  type InstalledWorkflows,
+} from "@/features/projects/components/workflows-card"
 import { PROJECT_STATUS_LABELS } from "@/features/projects/project-status"
 import { ObjectDetailsCard } from "@/features/shared/object-details-card"
 import { useMutation } from "convex/react"
 
 export function ProjectDetailsCard({
   project,
-  projectId,
+  progress,
+  workflows,
 }: {
-  project: NonNullable<
-    FunctionReturnType<typeof api.projects.queries.getPageRoot>
-  >
-  projectId: Id<"projects">
+  workflows: InstalledWorkflows | undefined
+  progress: PhaseProgressData | undefined
+  project: ProjectPageData
 }) {
+  const projectId = project._id
   const updateDetails = useMutation(api.projects.mutations.setDetails)
 
   return (
@@ -26,11 +32,7 @@ export function ProjectDetailsCard({
       metadata={
         <Badge variant="outline">{PROJECT_STATUS_LABELS[project.status]}</Badge>
       }
-      phaseProgress={
-        <PhaseProgressTrackerForOwner
-          owner={{ type: "projects", id: projectId }}
-        />
-      }
+      phaseProgress={<PhaseProgressTracker data={progress} />}
       editDialog={
         project.canUpdate
           ? {
@@ -46,10 +48,11 @@ export function ProjectDetailsCard({
             }
           : undefined
       }
+      isWatching={project.isWatching}
       watchObject={{ type: "projects", id: projectId }}
       footer={
         project.canUpdate ? (
-          <ProjectWorkflowButton projectId={projectId} />
+          <ProjectWorkflowButton installed={workflows} projectId={projectId} />
         ) : null
       }
     />

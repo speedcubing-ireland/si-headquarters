@@ -14,21 +14,16 @@ import {
 import { hasDateRangeValue } from "@/features/list-views/types"
 import type { MatchMode } from "@/features/list-views/types"
 import {
-  emptyOverlayFilters,
-  hasOverlayFilters,
-  mergeScopeFilters,
-  type TaskListScope,
-} from "@/features/tasks/list/task-list-config"
-import {
   TASK_FILTER_ARRAY_KEYS,
   type TaskFilterKey,
   type TasksFilters,
 } from "@/features/tasks/list/task-list-types"
-import type { TaskBoardRow } from "@/features/tasks/task-inline-row"
+import type { TaskBoardRow } from "@/convex/tasks/boardReader"
 import { isTaskStatus } from "@/convex/tasks/status/validators"
 import { api } from "@/convex/_generated/api"
-import type { Doc } from "@/convex/_generated/dataModel"
+import type { FunctionArgs, FunctionReturnType } from "convex/server"
 import type { PublicUser } from "@/convex/users/validators"
+import { useCurrentSession } from "@/features/auth/ability"
 import { useQuery } from "convex/react"
 import {
   BanIcon,
@@ -43,22 +38,19 @@ import {
 } from "lucide-react"
 import { useMemo, type ReactNode } from "react"
 
-type UserListEntry = PublicUser
-
 export type TaskRowFilterInput = Pick<
   TaskBoardRow,
-  | "statusView"
-  | "task"
   | "assignees"
   | "owner"
   | "labels"
   | "dependencyStatuses"
   | "pendingReviewerTeams"
-  | "competitionId"
-  | "competitionName"
+  | "root"
   | "phaseId"
-  | "phaseName"
->
+> & {
+  statusView: Pick<TaskBoardRow["statusView"], "effectiveStatus">
+  task: Pick<TaskBoardRow["task"], "kind" | "dueDate">
+}
 
 interface TaskFilterFieldConfig {
   id: TaskFilterKey
@@ -109,13 +101,13 @@ export const TASK_FILTER_FIELDS: TaskFilterFieldConfig[] = [
     label: "Competition",
     icon: TrophyIcon,
     getRowValues: (row) =>
-      row.competitionId !== null ? [row.competitionId] : [],
+      row.root.type === "competitions" ? [row.root.id] : [],
   },
   {
     id: "phase",
     label: "Phase",
     icon: CircleDotIcon,
-    getRowValues: (row) => (row.phaseId !== null ? [row.phaseId] : []),
+    getRowValues: (row) => [row.phaseId],
   },
   {
     id: "dependency",
@@ -148,7 +140,7 @@ const DEPENDENCY_OPTIONS: FilterOption[] = [
   { value: "no-dependencies", label: "No dependencies", icon: CircleDotIcon },
 ]
 
-function userToFilterOption(user: UserListEntry): FilterOption {
+function userToFilterOption(user: PublicUser): FilterOption {
   return {
     value: user._id,
     label: user.name ?? "Unknown",
@@ -163,15 +155,18 @@ function sortByName(left: { name: string }, right: { name: string }) {
 function uniqueLookupValues(
   rows: TaskBoardRow[] | undefined
 ): TaskFilterLookup {
-  const users = new Map<string, UserListEntry>()
-  const teams = new Map<string, { _id: string; name: string }>()
-  const labels = new Map<
+  const users = new Map<string, PublicUser>()
+  const teams = new Map<string, TaskFilterLookup["teams"][number]>()
+  const labels = new Map<string, TaskFilterLookup["labels"][number]>()
+  const competitions = new Map<
     string,
-    Pick<Doc<"taskLabels">, "_id" | "code" | "name" | "color">
+    TaskFilterLookup["competitions"][number]
   >()
-  const competitions = new Map<string, { _id: string; name: string }>()
-  const phases = new Map<string, { _id: string; name: string }>()
-  const pendingTeamApprovals = new Map<string, { _id: string; name: string }>()
+  const phases = new Map<string, TaskFilterLookup["phases"][number]>()
+  const pendingTeamApprovals = new Map<
+    string,
+    TaskFilterLookup["teams"][number]
+  >()
 
   for (const row of rows ?? []) {
     for (const user of row.assignees.users) {
@@ -186,15 +181,10 @@ function uniqueLookupValues(
     for (const label of row.labels) {
       labels.set(label._id, label)
     }
-    if (row.competitionId !== null && row.competitionName !== null) {
-      competitions.set(row.competitionId, {
-        _id: row.competitionId,
-        name: row.competitionName,
-      })
+    if (row.root.type === "competitions") {
+      competitions.set(row.root.id, { _id: row.root.id, name: row.root.name })
     }
-    if (row.phaseId !== null && row.phaseName !== null) {
-      phases.set(row.phaseId, { _id: row.phaseId, name: row.phaseName })
-    }
+    phases.set(row.phaseId, { _id: row.phaseId, name: row.phaseName })
     for (const team of row.pendingReviewerTeams) {
       pendingTeamApprovals.set(team._id, team)
     }
@@ -243,52 +233,31 @@ export function filterTaskRows<TRow extends TaskRowFilterInput>(
 
 export function filterTaskRowsForListPage<TRow extends TaskRowFilterInput>({
   rows,
-  scope,
   viewFilters,
   viewMatchMode,
   overlayFilters,
   overlayMatchMode,
 }: {
   rows: TRow[]
-  scope: TaskListScope
   viewFilters: TasksFilters
   viewMatchMode: MatchMode
   overlayFilters: TasksFilters
   overlayMatchMode: MatchMode
 }): TRow[] {
-  const scoped = filterTaskRows(
-    rows,
-    mergeScopeFilters(scope, emptyOverlayFilters()),
-    "all"
-  )
-  const viewRows = filterTaskRows(scoped, viewFilters, viewMatchMode)
-  return hasOverlayFilters(overlayFilters)
-    ? filterTaskRows(viewRows, overlayFilters, overlayMatchMode)
-    : viewRows
+  const viewRows = filterTaskRows(rows, viewFilters, viewMatchMode)
+  return filterTaskRows(viewRows, overlayFilters, overlayMatchMode)
 }
 
-export interface TaskFilterLookup {
-  users: UserListEntry[]
-  teams: { _id: string; name: string }[]
-  labels: Pick<Doc<"taskLabels">, "_id" | "code" | "name" | "color">[]
-  competitions: { _id: string; name: string }[]
-  phases: { _id: string; name: string }[]
-  pendingTeamApprovals: { _id: string; name: string }[]
+type ResolvedFilterEntities = FunctionReturnType<
+  typeof api.tasks.filterChips.resolveEntities
+>
+export type TaskFilterLookup = ResolvedFilterEntities & {
+  pendingTeamApprovals: ResolvedFilterEntities["teams"]
 }
+export type FilterChipEntityIds = FunctionArgs<
+  typeof api.tasks.filterChips.resolveEntities
+>
 
-export interface FilterChipEntityIds {
-  userIds: string[]
-  teamIds: string[]
-  labelIds: string[]
-  competitionIds: string[]
-  phaseIds: string[]
-}
-
-/**
- * Collects the entity ids referenced by the active filter chips so they can be
- * resolved to display names independently of the loaded rows. Only entity-typed
- * keys are gathered; static/enum keys (status, kind, dependency) need no lookup.
- */
 export function collectFilterEntityIds(
   filterSets: TasksFilters[]
 ): FilterChipEntityIds {
@@ -344,19 +313,6 @@ export function collectFilterEntityIds(
   }
 }
 
-interface ResolvedFilterEntities {
-  users: UserListEntry[]
-  teams: { _id: string; name: string }[]
-  labels: Pick<Doc<"taskLabels">, "_id" | "code" | "name" | "color">[]
-  competitions: { _id: string; name: string }[]
-  phases: { _id: string; name: string }[]
-}
-
-/**
- * Merges row-derived lookup entries with entities resolved by the backend,
- * preferring the row-derived entry when an id is present in both (so chips for
- * loaded rows resolve instantly with no flash of the raw id).
- */
 function mergeById<T extends { _id: string }>(base: T[], extra: T[]): T[] {
   const seen = new Set(base.map((entry) => entry._id))
   const merged = [...base]
@@ -380,7 +336,6 @@ function mergeLookupWithResolved(
     labels: mergeById(lookup.labels, resolved.labels),
     competitions: mergeById(lookup.competitions, resolved.competitions),
     phases: mergeById(lookup.phases, resolved.phases),
-    // Pending-team-approval chips resolve from the same team docs.
     pendingTeamApprovals: mergeById(
       lookup.pendingTeamApprovals,
       resolved.teams
@@ -422,7 +377,11 @@ function renderTaskFilterValue(
       if (type === "users") {
         return lookup.users.find((entry) => entry._id === id)?.name ?? value
       }
-      return lookup.teams.find((entry) => entry._id === id)?.name ?? value
+      return (
+        lookup.teams.find((entry) => entry._id === id)?.name ??
+        lookup.pendingTeamApprovals.find((entry) => entry._id === id)?.name ??
+        value
+      )
     }
     case "labels": {
       const label = lookup.labels.find((entry) => entry._id === value)
@@ -442,6 +401,7 @@ function renderTaskFilterValue(
     case "pendingTeamApproval":
       return (
         lookup.pendingTeamApprovals.find((team) => team._id === value)?.name ??
+        lookup.teams.find((team) => team._id === value)?.name ??
         value
       )
     default:
@@ -449,32 +409,49 @@ function renderTaskFilterValue(
   }
 }
 
+export function unresolvedFilterIds(
+  ids: FilterChipEntityIds,
+  lookup: TaskFilterLookup
+) {
+  function missing(values: string[], known: { _id: string }[]) {
+    if (!values.length) return []
+    const keys = new Set(known.map((item) => item._id))
+    return values.filter((id) => !keys.has(id))
+  }
+  const remaining = {
+    userIds: missing(ids.userIds, lookup.users),
+    teamIds: missing(ids.teamIds, [
+      ...lookup.teams,
+      ...lookup.pendingTeamApprovals,
+    ]),
+    labelIds: missing(ids.labelIds, lookup.labels),
+    competitionIds: missing(ids.competitionIds, lookup.competitions),
+    phaseIds: missing(ids.phaseIds, lookup.phases),
+  }
+  return Object.values(remaining).some((values) => values.length)
+    ? remaining
+    : "skip"
+}
+
 export function useTaskFilters(
   rows: TaskBoardRow[] | undefined,
-  resolveFilters?: TasksFilters[]
+  filters: TasksFilters[]
 ) {
-  const rowLookup = useMemo<TaskFilterLookup>(
-    () => uniqueLookupValues(rows),
-    [rows]
+  const viewer = useCurrentSession()?.user
+  const filterIds = useMemo(() => collectFilterEntityIds(filters), [filters])
+  const rowLookup = useMemo(() => uniqueLookupValues(rows), [rows])
+  const known = useMemo(() => {
+    if (!viewer || !filterIds.userIds.includes(viewer._id)) return rowLookup
+    return { ...rowLookup, users: mergeById(rowLookup.users, [viewer]) }
+  }, [rowLookup, viewer, filterIds])
+  const queryArgs = useMemo(
+    () => (rows === undefined ? "skip" : unresolvedFilterIds(filterIds, known)),
+    [rows, filterIds, known]
   )
-
-  const queryArgs = useMemo(() => {
-    if (resolveFilters === undefined) return "skip" as const
-    const ids = collectFilterEntityIds(resolveFilters)
-    const hasIds =
-      ids.userIds.length > 0 ||
-      ids.teamIds.length > 0 ||
-      ids.labelIds.length > 0 ||
-      ids.competitionIds.length > 0 ||
-      ids.phaseIds.length > 0
-    return hasIds ? ids : ("skip" as const)
-  }, [resolveFilters])
-
   const resolved = useQuery(api.tasks.filterChips.resolveEntities, queryArgs)
-
-  const lookup = useMemo<TaskFilterLookup>(
-    () => mergeLookupWithResolved(rowLookup, resolved),
-    [rowLookup, resolved]
+  const lookup = useMemo(
+    () => mergeLookupWithResolved(known, resolved),
+    [known, resolved]
   )
 
   const assigneeOptions = useMemo<FilterOption[]>(
@@ -561,5 +538,5 @@ export function useTaskFilters(
     [lookup]
   )
 
-  return { filterTypes, optionsByKey, chipDefs, lookup }
+  return { filterTypes, optionsByKey, chipDefs }
 }

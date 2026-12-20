@@ -37,8 +37,9 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { api } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
-import type { TaskSubtaskView } from "@/convex/tasks/queries"
-import type { TaskInlineRow } from "@/features/tasks/task-inline-row"
+import type { TaskSubtaskView } from "@/convex/tasks/subtaskView"
+import type { TaskInlineRow } from "@/convex/tasks/inlineRow"
+import { getTaskStatusLabel } from "@/features/tasks/status"
 import { cn } from "@/lib/utils"
 import {
   closestCorners,
@@ -75,7 +76,7 @@ import { createPortal } from "react-dom"
 import { toast } from "sonner"
 
 type SubtaskViewSection = TaskSubtaskView["sections"][number]
-type TaskParentRef = NonNullable<SubtaskViewSection["parent"]>
+type TaskParentRef = SubtaskViewSection["parent"]
 
 interface EditableTaskRow {
   id: Id<"tasks">
@@ -99,39 +100,25 @@ function toEditableTaskRow(row: TaskInlineRow): EditableTaskRow {
     id: row.task._id,
     name: row.task.name,
     kind: row.task.kind,
-    status: row.task.status,
+    status: row.statusView.effectiveStatus,
     subtaskCount: row.statusView.progress.total,
   }
 }
 
-function isDirectTaskRow(row: TaskInlineRow) {
-  return row.path.depth === 0
-}
-
 function buildEditableSections(sections: SubtaskViewSection[]) {
-  return sections.flatMap((section) => {
-    if (section.parent === null) return []
-    return [
-      {
-        id: section.id,
-        title: section.title,
-        parent: section.parent,
-        rows: section.rows.filter(isDirectTaskRow).map(toEditableTaskRow),
-      },
-    ]
-  })
+  return sections.map((section) => ({
+    id: section.id,
+    title: section.title,
+    parent: section.parent,
+    rows: section.rows
+      .filter((row) => row.parent === null)
+      .map(toEditableTaskRow),
+  }))
 }
 
 function sameOrder(left: EditableTaskRow[], right: EditableTaskRow[]) {
   if (left.length !== right.length) return false
   return left.every((row, index) => row.id === right[index]?.id)
-}
-
-function statusLabel(status: Doc<"tasks">["status"]) {
-  return status
-    .split("-")
-    .map((word) => word[0]?.toUpperCase() + word.slice(1))
-    .join(" ")
 }
 
 function sectionDragId(sectionId: string) {
@@ -253,7 +240,7 @@ function TaskRowBody({ row }: { row: EditableTaskRow }) {
           <span className="truncate">{row.name}</span>
         </ItemTitle>
         <ItemDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>{statusLabel(row.status)}</span>
+          <span>{getTaskStatusLabel(row.status)}</span>
           <span aria-hidden="true">/</span>
           <span>{row.kind === "flow" ? "Flow" : "Standard"}</span>
           {row.subtaskCount > 0 && (

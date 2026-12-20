@@ -1,8 +1,11 @@
-import { mutation } from "@/convex/_generated/server"
 import {
-  assignTaskAndNotify,
-  scheduleTaskStatusNotifications,
-} from "@/convex/notifications/events"
+  insertTaskLabels,
+  requireTaskLabels,
+} from "@/convex/tasks/labels/model"
+import { listDirectTasks } from "@/convex/tasks/readIndex"
+import { assignTask, insertTask, reindexTask } from "@/convex/tasks/model"
+import { mutation } from "@/convex/_generated/server"
+import { scheduleTaskStatusNotifications } from "@/convex/notifications/events"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { taskKindType } from "@/convex/tasks/kind"
@@ -23,7 +26,6 @@ import {
   requestTaskStatusChange,
   recomputeRelatedTaskStatuses,
   setTaskKindAndRecompute,
-  setTaskOrderAndRecompute,
 } from "@/convex/tasks/status/recompute"
 import {
   requireTaskCreationParentAccess,
@@ -32,12 +34,11 @@ import {
 import { requireTaskManagement } from "@/convex/permissions/principal"
 import {
   deriveTaskRootContextFromParent,
-  getLastTaskOrder,
-  taskRootPatch,
+  getNextTaskOrder,
   type TaskRootContext,
 } from "@/convex/tasks/hierarchy"
 import {
-  requireValidCreationParent,
+  type SubtaskViewOwner,
   subtaskViewOwner,
 } from "@/convex/tasks/subtaskView"
 import {
@@ -49,43 +50,13 @@ import {
   createDeletionBudget,
   requireDeletionHeadroom,
 } from "@/convex/deletion/budget"
-import { objectRefKey } from "@/convex/utils"
+import { normalizeNullableText, objectRefKey } from "@/convex/utils"
 import { v } from "convex/values"
-import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing"
+import { generateNKeysBetween } from "fractional-indexing"
 
 const MAX_TASK_TREE_MUTATION_SIZE = 200
 const MAX_TASK_REORDER_ITEMS = 200
 const MAX_TASK_REORDER_SECTIONS = 50
-
-async function getNextTaskOrder(ctx: MutationCtx, parent: TaskParentRef) {
-  return generateKeyBetween(await getLastTaskOrder(ctx, parent), null)
-}
-
-async function requireExistingTaskParent(
-  ctx: MutationCtx,
-  parent: TaskParentRef
-) {
-  const parentDoc =
-    parent.type === "phases"
-      ? await ctx.db.get("phases", parent.id)
-      : await ctx.db.get("tasks", parent.id)
-
-  if (parentDoc === null) {
-    throw new Error("Task parent not found")
-  }
-}
-
-async function requireExistingLabels(
-  ctx: MutationCtx,
-  labelIds: Id<"taskLabels">[]
-) {
-  for (const labelId of labelIds) {
-    const label = await ctx.db.get("taskLabels", labelId)
-    if (label === null) {
-      throw new Error("Task label not found")
-    }
-  }
-}
 
 function parentsMatch(left: TaskParentRef, right: TaskParentRef) {
   return left.type === right.type && left.id === right.id
@@ -113,53 +84,11 @@ async function assertTaskCanMoveToParent(
   }
 }
 
-async function getDirectTaskChildren(
-  ctx: MutationCtx,
-  taskId: Id<"tasks">,
-  limit = MAX_TASK_REORDER_ITEMS
-) {
-  const children = await ctx.db
-    .query("tasks")
-    .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
-      q.eq("parent.type", "tasks").eq("parent.id", taskId)
-    )
-    .order("asc")
-    .take(limit + 1)
-
-  if (children.length > limit) {
-    throw new Error(`Task has more than ${String(limit)} direct subtasks`)
-  }
-
-  return children
-}
-
-async function getDirectParentChildren(
-  ctx: MutationCtx,
-  parent: TaskParentRef,
-  limit = MAX_TASK_REORDER_ITEMS
-) {
-  const children =
-    parent.type === "phases"
-      ? await ctx.db
-          .query("tasks")
-          .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
-            q.eq("parent.type", "phases").eq("parent.id", parent.id)
-          )
-          .order("asc")
-          .take(limit + 1)
-      : await getDirectTaskChildren(ctx, parent.id, limit)
-
-  if (children.length > limit) {
-    throw new Error(`Task parent has more than ${String(limit)} direct tasks`)
-  }
-
-  return children
-}
-
 async function patchDescendantRootContext(
   ctx: MutationCtx,
   rootTaskId: Id<"tasks">,
-  root: TaskRootContext
+  root: TaskRootContext,
+  siblingsById: Map<Id<"tasks">, Doc<"tasks">>
 ) {
   const stack = [rootTaskId]
   const visited = new Set<Id<"tasks">>()
@@ -176,16 +105,31 @@ async function patchDescendantRootContext(
       )
     }
 
-    const children = await getDirectTaskChildren(
-      ctx,
-      taskId,
-      MAX_TASK_TREE_MUTATION_SIZE
-    )
+    const children = await listDirectTasks(ctx, { type: "tasks", id: taskId })
     for (const child of children) {
-      await ctx.db.patch("tasks", child._id, taskRootPatch(root))
+      await ctx.db.patch("tasks", child._id, root)
+      if (child.rootPhase.id !== root.rootPhase.id) {
+        await reindexTask(ctx, child, root.rootPhase.id)
+        // The same reorder can later move a child out of this subtree.
+        if (siblingsById.has(child._id))
+          siblingsById.set(child._id, { ...child, ...root })
+      }
       stack.push(child._id)
     }
   }
+}
+
+function isCreationParentInScope(
+  scope: SubtaskViewOwner,
+  root: TaskRootContext["root"],
+  parentTask: Doc<"tasks"> | null
+) {
+  if (scope.type === "tasks") {
+    return parentTask?._id === scope.id || parentTask?.parent.id === scope.id
+  }
+  return (
+    scope.id === root.id && (!parentTask || parentTask.parent.type === "phases")
+  )
 }
 
 export const createTask = mutation({
@@ -204,49 +148,37 @@ export const createTask = mutation({
   handler: async (ctx, args) => {
     const name = args.name.trim()
     if (name.length === 0) throw new Error("Task name is required")
-    await requireValidCreationParent(ctx, args.scope, args.parent)
-    const principal = await requireTaskCreationParentAccess(ctx, args.parent)
+    const { principal, parentTask, ...root } =
+      await requireTaskCreationParentAccess(ctx, args.parent)
 
-    await requireExistingTaskParent(ctx, args.parent)
-    const labelIds = Array.from(new Set(args.labelIds))
-    await requireExistingLabels(ctx, labelIds)
-    const assigneeIds = Array.isArray(args.assigneeIds)
-      ? Array.from(new Set(args.assigneeIds))
-      : args.assigneeIds
-
-    const descTrim = args.description?.trim()
-    const description =
-      descTrim !== undefined && descTrim.length > 0 ? descTrim : null
+    if (!isCreationParentInScope(args.scope, root.root, parentTask)) {
+      throw new Error("Task parent is not available in this view")
+    }
+    const [labelIds, order] = await Promise.all([
+      requireTaskLabels(ctx, args.labelIds),
+      getNextTaskOrder(ctx, args.parent),
+    ])
+    const description = normalizeNullableText(args.description)
     const status = args.initialStatus ?? "backlog"
-    const root = await deriveTaskRootContextFromParent(ctx, args.parent)
-    const taskId = await ctx.db.insert("tasks", {
-      name,
-      description,
-      parent: args.parent,
-      ...taskRootPatch(root),
-      order: await getNextTaskOrder(ctx, args.parent),
-      assigneeIds: null,
-      owner: args.owner,
-      dueDate: args.dueDate,
-      kind: "standard",
-      status,
-      statusIntent: { type: "manual", status },
-    })
+    const taskId = await insertTask(
+      ctx,
+      {
+        name,
+        description,
+        parent: args.parent,
+        ...root,
+        order,
+        assigneeIds: args.assigneeIds,
+        owner: args.owner,
+        dueDate: args.dueDate,
+        kind: "standard",
+        status,
+        statusIntent: { type: "manual", status },
+      },
+      principal.userId
+    )
 
-    if (assigneeIds !== null) {
-      await assignTaskAndNotify(ctx, {
-        taskId,
-        actorId: principal.userId,
-        assigneeIds,
-      })
-    }
-
-    for (const labelId of labelIds) {
-      await ctx.db.insert("taskLabelAssignments", {
-        taskId,
-        labelId,
-      })
-    }
+    await insertTaskLabels(ctx, taskId, root.rootPhase.id, labelIds)
 
     await scheduleTaskStatusNotifications(
       ctx,
@@ -269,9 +201,7 @@ export const setTaskDetails = mutation({
     const name = args.name.trim()
     if (name.length === 0) throw new Error("Task name is required")
 
-    const descTrim = args.description?.trim()
-    const description =
-      descTrim !== undefined && descTrim.length > 0 ? descTrim : null
+    const description = normalizeNullableText(args.description)
 
     await ctx.db.patch("tasks", args.id, { name, description })
   },
@@ -312,67 +242,6 @@ export const setTaskKind = mutation({
   },
 })
 
-export const setTaskOrder = mutation({
-  args: {
-    id: v.id("tasks"),
-    order: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const { principal } = await requireTaskManageAccess(ctx, args.id)
-    const result = await setTaskOrderAndRecompute(ctx, args.id, args.order)
-    await scheduleTaskStatusNotifications(ctx, result, principal.userId)
-  },
-})
-
-export const reorderTasks = mutation({
-  args: {
-    parent: taskParentRef,
-    taskIds: v.array(v.id("tasks")),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const principal = await requireTaskCreationParentAccess(ctx, args.parent)
-    if (args.taskIds.length > MAX_TASK_REORDER_ITEMS) {
-      throw new Error(
-        `Cannot reorder more than ${String(MAX_TASK_REORDER_ITEMS)} tasks`
-      )
-    }
-
-    const uniqueTaskIds = new Set(args.taskIds)
-    if (uniqueTaskIds.size !== args.taskIds.length) {
-      throw new Error("Task reorder contains duplicate tasks")
-    }
-
-    await requireExistingTaskParent(ctx, args.parent)
-    const siblings = await getDirectParentChildren(ctx, args.parent)
-    if (siblings.length !== args.taskIds.length) {
-      throw new Error("Task list changed. Refresh and try again.")
-    }
-
-    const siblingById = new Map(siblings.map((task) => [task._id, task]))
-    for (const taskId of args.taskIds) {
-      const task = siblingById.get(taskId)
-      if (task === undefined || !parentsMatch(task.parent, args.parent)) {
-        throw new Error("Task does not belong to this parent")
-      }
-    }
-
-    const orderKeys = generateNKeysBetween(null, null, args.taskIds.length)
-    for (const [index, taskId] of args.taskIds.entries()) {
-      const task = siblingById.get(taskId)
-      if (task?.order === orderKeys[index]) continue
-      await ctx.db.patch("tasks", taskId, { order: orderKeys[index] })
-    }
-
-    if (args.parent.type === "tasks") {
-      const result = await recomputeRelatedTaskStatuses(ctx, args.parent.id)
-      await scheduleTaskStatusNotifications(ctx, result, principal.userId)
-    }
-
-    return null
-  },
-})
-
 export const reorderTaskSections = mutation({
   args: {
     sections: v.array(
@@ -393,7 +262,7 @@ export const reorderTaskSections = mutation({
       await requireTaskManagement(ctx)
       return null
     }
-    const principal = await requireTaskCreationParentAccess(
+    const { principal } = await requireTaskCreationParentAccess(
       ctx,
       args.sections[0].parent
     )
@@ -424,23 +293,19 @@ export const reorderTaskSections = mutation({
       }
     }
 
-    for (const section of args.sections) {
-      await requireTaskCreationParentAccess(ctx, section.parent)
-    }
+    await Promise.all(
+      args.sections
+        .slice(1)
+        .map((section) => requireTaskCreationParentAccess(ctx, section.parent))
+    )
 
-    const siblingsById = new Map<
-      Id<"tasks">,
-      Awaited<ReturnType<typeof getDirectParentChildren>>[number]
-    >()
+    const siblingsById = new Map<Id<"tasks">, Doc<"tasks">>()
     const affectedParentTaskIds = new Set<Id<"tasks">>()
 
-    for (const section of args.sections) {
-      await requireExistingTaskParent(ctx, section.parent)
-      if (section.parent.type === "tasks") {
-        affectedParentTaskIds.add(section.parent.id)
-      }
-
-      const siblings = await getDirectParentChildren(ctx, section.parent)
+    const groups = await Promise.all(
+      args.sections.map(({ parent }) => listDirectTasks(ctx, parent))
+    )
+    for (const siblings of groups) {
       for (const sibling of siblings) {
         if (siblingsById.has(sibling._id)) {
           throw new Error("Task list contains duplicate existing tasks")
@@ -453,17 +318,9 @@ export const reorderTaskSections = mutation({
       throw new Error("Task list changed. Refresh and try again.")
     }
 
-    for (const taskId of submittedTaskIds) {
-      const task = siblingsById.get(taskId)
-      if (task === undefined) {
-        throw new Error("Task does not belong to a reordered parent")
-      }
-      if (task.parent.type === "tasks") {
-        affectedParentTaskIds.add(task.parent.id)
-      }
-    }
-
     for (const section of args.sections) {
+      if (section.parent.type === "tasks")
+        affectedParentTaskIds.add(section.parent.id)
       const orderKeys =
         section.taskIds.length > 0
           ? generateNKeysBetween(null, null, section.taskIds.length)
@@ -474,25 +331,30 @@ export const reorderTaskSections = mutation({
         if (task === undefined) {
           throw new Error("Task does not belong to a reordered parent")
         }
-        await assertTaskCanMoveToParent(ctx, taskId, section.parent)
         const order = orderKeys[index]
-        if (parentsMatch(task.parent, section.parent) && task.order === order) {
+        if (parentsMatch(task.parent, section.parent)) {
+          if (task.order !== order)
+            await ctx.db.patch("tasks", taskId, { order })
           continue
         }
+        await assertTaskCanMoveToParent(ctx, taskId, section.parent)
         const root = await deriveTaskRootContextFromParent(ctx, section.parent)
         await ctx.db.patch("tasks", taskId, {
           parent: section.parent,
-          ...taskRootPatch(root),
+          ...root,
           order,
         })
-        if (!parentsMatch(task.parent, section.parent)) {
-          await patchDescendantRootContext(ctx, taskId, root)
+        if (task.rootPhase.id !== root.rootPhase.id) {
+          await reindexTask(ctx, task, root.rootPhase.id)
+          await patchDescendantRootContext(ctx, taskId, root, siblingsById)
         }
       }
     }
 
-    for (const parentTaskId of affectedParentTaskIds) {
-      const result = await recomputeRelatedTaskStatuses(ctx, parentTaskId)
+    if (affectedParentTaskIds.size) {
+      const result = await recomputeRelatedTaskStatuses(ctx, [
+        ...affectedParentTaskIds,
+      ])
       await scheduleTaskStatusNotifications(ctx, result, principal.userId)
     }
 
@@ -533,7 +395,7 @@ export const activatePhaseTasks = mutation({
     phaseId: v.id("phases"),
   },
   handler: async (ctx, args) => {
-    const principal = await requireTaskCreationParentAccess(ctx, {
+    const { principal } = await requireTaskCreationParentAccess(ctx, {
       type: "phases",
       id: args.phaseId,
     })
@@ -560,16 +422,8 @@ export const setTaskAssignees = mutation({
     assigneeIds: assigneesType,
   },
   handler: async (ctx, args) => {
-    const { principal } = await requireTaskManageAccess(ctx, args.id)
-    const nextAssigneeIds = Array.isArray(args.assigneeIds)
-      ? Array.from(new Set(args.assigneeIds))
-      : args.assigneeIds
-
-    await assignTaskAndNotify(ctx, {
-      taskId: args.id,
-      actorId: principal.userId,
-      assigneeIds: nextAssigneeIds,
-    })
+    const { principal, task } = await requireTaskManageAccess(ctx, args.id)
+    await assignTask(ctx, task, args.assigneeIds, principal.userId)
   },
 })
 
@@ -582,11 +436,7 @@ export const claimTask = mutation({
     if (!isClaimableAssigneeIds(task.assigneeIds)) {
       throw new Error("Task is already assigned")
     }
-    await assignTaskAndNotify(ctx, {
-      taskId: args.id,
-      actorId: principal.userId,
-      assigneeIds: [principal.userId],
-    })
+    await assignTask(ctx, task, [principal.userId], principal.userId)
   },
 })
 
@@ -607,34 +457,18 @@ export const setTaskLabels = mutation({
     labelIds: v.array(v.id("taskLabels")),
   },
   handler: async (ctx, args) => {
-    await requireTaskManageAccess(ctx, args.id)
-    const labelIds = new Set(args.labelIds)
-    const existingAssignments = await ctx.db
-      .query("taskLabelAssignments")
-      .withIndex("by_taskId_and_labelId", (q) => q.eq("taskId", args.id))
-      .collect()
-
-    const existingLabelIds = new Set(
-      existingAssignments.map((assignment) => assignment.labelId)
-    )
-
-    const deletePromises = existingAssignments
-      .filter((assignment) => !labelIds.has(assignment.labelId))
-      .map((assignment) =>
-        ctx.db.delete("taskLabelAssignments", assignment._id)
-      )
-
-    const insertPromises = []
-    for (const labelId of labelIds) {
-      if (existingLabelIds.has(labelId)) continue
-      insertPromises.push(
-        ctx.db.insert("taskLabelAssignments", {
-          taskId: args.id,
-          labelId,
-        })
-      )
+    const { task } = await requireTaskManageAccess(ctx, args.id)
+    const [remaining, existing] = await Promise.all([
+      requireTaskLabels(ctx, args.labelIds),
+      ctx.db
+        .query("taskLabelAssignments")
+        .withIndex("by_taskId_and_labelId", (q) => q.eq("taskId", args.id))
+        .collect(),
+    ])
+    for (const row of existing) {
+      if (!remaining.delete(row.labelId))
+        await ctx.db.delete("taskLabelAssignments", row._id)
     }
-
-    await Promise.all([...insertPromises, ...deletePromises])
+    await insertTaskLabels(ctx, task._id, task.rootPhase.id, remaining)
   },
 })

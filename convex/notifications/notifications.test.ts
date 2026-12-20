@@ -623,8 +623,6 @@ describe("due notifications", () => {
       )
       await ctx.db.patch("competitions", competitionId, {
         phaseId,
-        // A cancelled competition is not live work, so its overdue tasks must
-        // not keep nagging.
         cancelledAt: nowMs,
       })
       const overdueTaskId = await insertSeedTask(ctx, {
@@ -1442,7 +1440,7 @@ describe("status and review notifications", () => {
 })
 
 describe("nudge", () => {
-  test("getEligibility returns claimed when actor is the sole assignee", async () => {
+  test("task page returns claimed when actor is the sole assignee", async () => {
     const t = convexTest(schema, modules)
     const { taskId, actorId } = await t.run(async (ctx) => {
       const { taskId } = await seedTaskInCompetition(ctx)
@@ -1451,14 +1449,14 @@ describe("nudge", () => {
       return { taskId, actorId }
     })
 
-    const eligibility = await t
+    const { nudgeEligibility: eligibility } = await t
       .withIdentity({ subject: actorId })
-      .query(api.notifications.nudge.getEligibility, { taskId })
+      .query(api.tasks.queries.getPageRoot, { id: taskId })
 
     expect(eligibility).toEqual({ canNudge: false, reason: "claimed" })
   })
 
-  test("getEligibility allows nudging another assignee", async () => {
+  test("task page allows nudging another assignee", async () => {
     const t = convexTest(schema, modules)
     const { taskId, actorId } = await t.run(async (ctx) => {
       const { taskId } = await seedTaskInCompetition(ctx)
@@ -1472,9 +1470,9 @@ describe("nudge", () => {
       return { taskId, actorId }
     })
 
-    const eligibility = await t
+    const { nudgeEligibility: eligibility } = await t
       .withIdentity({ subject: actorId })
-      .query(api.notifications.nudge.getEligibility, { taskId })
+      .query(api.tasks.queries.getPageRoot, { id: taskId })
 
     expect(eligibility).toEqual({
       canNudge: true,
@@ -1520,9 +1518,9 @@ describe("nudge", () => {
 
     await client.mutation(api.notifications.nudge.nudgeTask, { taskId })
 
-    const eligibility = await client.query(
-      api.notifications.nudge.getEligibility,
-      { taskId }
+    const { nudgeEligibility: eligibility } = await client.query(
+      api.tasks.queries.getPageRoot,
+      { id: taskId }
     )
     expect(eligibility).toEqual({ canNudge: false, reason: "cooldown" })
   })

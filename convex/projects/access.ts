@@ -2,23 +2,15 @@ import type { Doc, Id } from "@/convex/_generated/dataModel"
 import { throwForbidden, throwNotFound } from "@/convex/errors"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import {
+  isDirector,
   requirePrincipal,
   type Principal,
 } from "@/convex/permissions/principal"
 import { TEAM_NAMES } from "@/convex/permissions/shared"
-import { isTeamMember } from "@/convex/teams/model"
 
 type DbCtx = QueryCtx | MutationCtx
 type ProjectScope = Doc<"projects">["scope"]
 const MAX_PROJECT_MEMBERS_FOR_ACCESS = 100
-
-function isDirector(principal: Principal): boolean {
-  return principal.teamNames.includes(TEAM_NAMES.DIRECTORS)
-}
-
-function isVolunteer(principal: Principal): boolean {
-  return principal.teamNames.includes(TEAM_NAMES.VOLUNTEER)
-}
 
 export function isProjectLead(
   principal: Principal,
@@ -27,11 +19,10 @@ export function isProjectLead(
   return project.leadUserId === principal.userId
 }
 
-async function isProjectMember(
+export async function listProjectMembers(
   ctx: DbCtx,
-  projectId: Id<"projects">,
-  principal: Principal
-): Promise<boolean> {
+  projectId: Id<"projects">
+) {
   const rows = await ctx.db
     .query("projectMembers")
     .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
@@ -41,35 +32,34 @@ async function isProjectMember(
     throw new Error("Project has too many members to authorize.")
   }
 
-  for (const row of rows) {
-    if (row.member.type === "users" && row.member.id === principal.userId) {
-      return true
-    }
-    if (
-      row.member.type === "teams" &&
-      (await isTeamMember(ctx, row.member.id, principal.userId))
-    ) {
-      return true
-    }
-  }
-
-  return false
+  return rows
 }
 
-export async function canCreateProjectForScope(
-  ctx: DbCtx,
+function hasScopeAccess(principal: Principal, scope: ProjectScope) {
+  return (
+    isDirector(principal) ||
+    (scope.type === "global"
+      ? principal.teamNames.includes(TEAM_NAMES.VOLUNTEER)
+      : principal.teamIds.has(scope.id))
+  )
+}
+
+export function projectAccess(
   principal: Principal,
-  scope: ProjectScope
-): Promise<boolean> {
-  if (isDirector(principal)) {
-    return true
+  project: Doc<"projects">,
+  members: Doc<"projectMembers">[]
+) {
+  const canUpdate =
+    canManageProject(principal, project) ||
+    members.some(({ member }) =>
+      member.type === "users"
+        ? member.id === principal.userId
+        : principal.teamIds.has(member.id)
+    )
+  return {
+    canUpdate,
+    canRead: canUpdate || hasScopeAccess(principal, project.scope),
   }
-
-  if (scope.type === "global") {
-    return isVolunteer(principal)
-  }
-
-  return await isTeamMember(ctx, scope.id, principal.userId)
 }
 
 export async function canReadProject(
@@ -77,30 +67,8 @@ export async function canReadProject(
   principal: Principal,
   project: Doc<"projects">
 ): Promise<boolean> {
-  if (isDirector(principal)) {
-    return true
-  }
-
-  if (isProjectLead(principal, project)) {
-    return true
-  }
-
-  if (project.scope.type === "global" && isVolunteer(principal)) {
-    return true
-  }
-
-  if (await isProjectMember(ctx, project._id, principal)) {
-    return true
-  }
-
-  if (
-    project.scope.type === "teams" &&
-    (await isTeamMember(ctx, project.scope.id, principal.userId))
-  ) {
-    return true
-  }
-
-  return false
+  if (hasScopeAccess(principal, project.scope)) return true
+  return await canUpdateProject(ctx, principal, project)
 }
 
 export async function canUpdateProject(
@@ -108,15 +76,12 @@ export async function canUpdateProject(
   principal: Principal,
   project: Doc<"projects">
 ): Promise<boolean> {
-  if (isDirector(principal)) {
-    return true
-  }
-
-  if (isProjectLead(principal, project)) {
-    return true
-  }
-
-  return await isProjectMember(ctx, project._id, principal)
+  if (canManageProject(principal, project)) return true
+  return projectAccess(
+    principal,
+    project,
+    await listProjectMembers(ctx, project._id)
+  ).canUpdate
 }
 
 export function canManageProject(
@@ -126,62 +91,36 @@ export function canManageProject(
   return isDirector(principal) || isProjectLead(principal, project)
 }
 
-export async function getProjectOrNull(
+async function requireProject(
   ctx: DbCtx,
-  id: Id<"projects">
-): Promise<Doc<"projects"> | null> {
-  return await ctx.db.get("projects", id)
-}
-
-export async function requireProjectForRead(
-  ctx: DbCtx,
-  id: Id<"projects">
-): Promise<{ principal: Principal; project: Doc<"projects"> }> {
-  const principal = await requirePrincipal(ctx)
-  const project = await getProjectOrNull(ctx, id)
-  if (project === null) {
-    throwNotFound("Project not found")
-  }
-
-  if (!(await canReadProject(ctx, principal, project))) {
-    throwForbidden()
-  }
-
+  id: Id<"projects">,
+  allowed: (
+    ctx: DbCtx,
+    principal: Principal,
+    project: Doc<"projects">
+  ) => boolean | Promise<boolean>
+) {
+  const [principal, project] = await Promise.all([
+    requirePrincipal(ctx),
+    ctx.db.get("projects", id),
+  ])
+  if (!project) throwNotFound("Project not found")
+  if (!(await allowed(ctx, principal, project))) throwForbidden()
   return { principal, project }
 }
 
-export async function requireProjectForUpdate(
-  ctx: DbCtx,
-  id: Id<"projects">
-): Promise<{ principal: Principal; project: Doc<"projects"> }> {
-  const principal = await requirePrincipal(ctx)
-  const project = await getProjectOrNull(ctx, id)
-  if (project === null) {
-    throwNotFound("Project not found")
-  }
-
-  if (!(await canUpdateProject(ctx, principal, project))) {
-    throwForbidden()
-  }
-
-  return { principal, project }
+export function requireProjectForRead(ctx: DbCtx, id: Id<"projects">) {
+  return requireProject(ctx, id, canReadProject)
 }
 
-export async function requireProjectForManage(
-  ctx: DbCtx,
-  id: Id<"projects">
-): Promise<{ principal: Principal; project: Doc<"projects"> }> {
-  const principal = await requirePrincipal(ctx)
-  const project = await getProjectOrNull(ctx, id)
-  if (project === null) {
-    throwNotFound("Project not found")
-  }
+export function requireProjectForUpdate(ctx: DbCtx, id: Id<"projects">) {
+  return requireProject(ctx, id, canUpdateProject)
+}
 
-  if (!canManageProject(principal, project)) {
-    throwForbidden()
-  }
-
-  return { principal, project }
+export function requireProjectForManage(ctx: DbCtx, id: Id<"projects">) {
+  return requireProject(ctx, id, (_, principal, project) =>
+    canManageProject(principal, project)
+  )
 }
 
 export async function requireProjectCreateForScope(
@@ -189,7 +128,7 @@ export async function requireProjectCreateForScope(
   scope: ProjectScope
 ): Promise<Principal> {
   const principal = await requirePrincipal(ctx)
-  if (!(await canCreateProjectForScope(ctx, principal, scope))) {
+  if (!hasScopeAccess(principal, scope)) {
     throwForbidden("You do not have permission to create this project.")
   }
   return principal

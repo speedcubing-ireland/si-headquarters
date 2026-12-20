@@ -11,6 +11,8 @@ import {
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { PotentialBlockerTask } from "@/convex/tasks/blockers/validators"
+import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
+import { toast } from "sonner"
 import { useMutation, useQuery } from "convex/react"
 import { ArrowLeftToLineIcon, ArrowRightToLineIcon } from "lucide-react"
 import { type ComponentProps, useState } from "react"
@@ -65,18 +67,16 @@ export function AddTaskBlockerButton({
   const addBlocker = useMutation(api.tasks.blockers.mutations.addBlocker)
 
   const linkBlocker = async (otherTaskId: Id<"tasks">) => {
-    if (mode === "add-blocker") {
-      await addBlocker({
-        blockedTaskId: taskId,
-        blockingTaskId: otherTaskId,
-      })
-    } else {
-      await addBlocker({
-        blockedTaskId: otherTaskId,
-        blockingTaskId: taskId,
-      })
+    try {
+      await addBlocker(
+        mode === "add-blocker"
+          ? { blockedTaskId: taskId, blockingTaskId: otherTaskId }
+          : { blockedTaskId: otherTaskId, blockingTaskId: taskId }
+      )
+      setOpen(false)
+    } catch (error) {
+      toast.error(unknownErrorMessage(error, { includeConvexError: true }))
     }
-    setOpen(false)
   }
 
   return (

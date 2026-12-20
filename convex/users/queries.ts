@@ -1,19 +1,29 @@
-import { collectAll } from "@/convex/utils"
+import { cachedReader, collectAll, normalizeIds } from "@/convex/utils"
 import { query, type QueryCtx } from "@/convex/_generated/server"
 import {
   canPerform,
-  getPrincipalOrNull,
+  getCurrentPrincipalContext,
+  permissionsFor,
   requireCan,
   requirePrincipal,
   requireUserManagement,
 } from "@/convex/permissions/principal"
 import {
+  applicationTeams,
+  toTeamSummary,
   buildTeamSummariesByUserId,
   getTeamByName,
-  getMembership,
   listTeamSummariesForUser,
 } from "@/convex/teams/model"
-import { TEAM_NAMES, teamNameValidator } from "@/convex/permissions/shared"
+import {
+  resolveTeamSidebarPages,
+  teamNavigationSummary,
+} from "@/convex/teams/validators"
+import {
+  TEAM_NAMES,
+  teamNameValidator,
+  permissionValidator,
+} from "@/convex/permissions/shared"
 import { resolveUserAvatarUrl } from "@/convex/users/avatar"
 import { toAdminUserSummary } from "@/convex/users/adminModel"
 import {
@@ -63,16 +73,16 @@ export async function getPublicUser(
   return user ? toPublicUser(user) : null
 }
 
+export function createPublicUserReader(ctx: QueryCtx) {
+  return cachedReader((id: Id<"users"> | null) => getPublicUser(ctx, id))
+}
+
 export async function getPublicUsers(
   ctx: QueryCtx,
   userIds: Id<"users">[]
 ): Promise<PublicUser[]> {
-  const users = await Promise.all(
-    userIds.map((userId) => ctx.db.get("users", userId))
-  )
-  return users
-    .filter((user): user is Doc<"users"> => user !== null)
-    .map(toPublicUser)
+  const users = await Promise.all(userIds.map(createPublicUserReader(ctx)))
+  return users.filter((user) => user !== null)
 }
 
 async function getEnabledPublicUsers(
@@ -107,8 +117,6 @@ async function requireSelectorEditAccess(
   return { principal, competition: "people" in doc ? doc : null }
 }
 
-// Editors can resolve draft selections. Read-only viewers can resolve only
-// users already referenced by the scope, unless they can read the directory.
 async function readableSelectedIds(
   ctx: QueryCtx,
   scope: CommentTargetRef | undefined,
@@ -178,12 +186,10 @@ export const list = query({
               numItems: Math.min(args.paginationOpts.numItems, 100),
             })
     const ids = new Set(memberships.page.map((membership) => membership.userId))
-    // Include yourself on the first page even when your membership sorts later.
-    // Role-specific pickers still require membership in that role.
     if (
       args.paginationOpts.cursor === null &&
       team !== null &&
-      (await getMembership(ctx, team._id, principal.userId)) !== null
+      principal.teamIds.has(team._id)
     ) {
       ids.add(principal.userId)
     }
@@ -194,8 +200,6 @@ export const list = query({
   },
 })
 
-// Keep competition-specific additions separate so ordinary directory pages
-// can be shared across tasks and projects by callers with directory access.
 export const listScopeOrganisers = query({
   args: { scope: commentTargetRef },
   returns: v.array(publicUserValidator),
@@ -208,19 +212,12 @@ export const listScopeOrganisers = query({
   },
 })
 
-// Labels are independent of the directory's pages and may include disabled
-// accounts. The client keeps the selected IDs authoritative while this loads.
 export const getSelected = query({
   args: { userIds: v.array(v.string()), scope: v.optional(commentTargetRef) },
   returns: v.array(publicUserValidator),
   handler: async (ctx, args) => {
-    const ids = args.userIds.flatMap((id) => {
-      const userId = ctx.db.normalizeId("users", id)
-      return userId === null ? [] : [userId]
-    })
-    const readable = await readableSelectedIds(ctx, args.scope, [
-      ...new Set(ids),
-    ])
+    const ids = normalizeIds(ctx, "users", args.userIds)
+    const readable = await readableSelectedIds(ctx, args.scope, ids)
     return await getPublicUsers(ctx, readable)
   },
 })
@@ -257,20 +254,30 @@ export const getForAdmin = query({
   },
 })
 
-export const currentUser = query({
+export const currentSession = query({
   args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      user: v.object({
+        ...publicUserValidator.fields,
+        email: v.optional(v.string()),
+      }),
+      permissions: v.array(permissionValidator),
+      teams: v.array(teamNavigationSummary),
+    })
+  ),
   handler: async (ctx) => {
-    const principal = await getPrincipalOrNull(ctx)
-    if (principal === null) {
-      return null
-    }
-    const user = await ctx.db.get("users", principal.userId)
-    if (user === null) {
-      return null
-    }
+    const session = await getCurrentPrincipalContext(ctx)
+    if (!session) return null
+    const { user, teams, principal } = session
     return {
-      ...user,
-      image: resolveUserAvatarUrl(user) ?? user.image,
+      user: { ...toPublicUser(user), email: user.email },
+      permissions: permissionsFor(principal),
+      teams: applicationTeams(teams).map((team) => ({
+        ...toTeamSummary(team),
+        sidebarPages: resolveTeamSidebarPages(team),
+      })),
     }
   },
 })

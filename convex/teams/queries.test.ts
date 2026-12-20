@@ -15,14 +15,16 @@ import { getTeamByName } from "@/convex/teams/model"
 import { modules } from "@/convex/test.setup"
 
 describe("team page navigation and access", () => {
-  test("listForNavigation returns member work teams, not Volunteer", async () => {
+  test("session navigation includes only member work teams", async () => {
     const t = convexTest(schema, modules)
     const { client, userId } = await withVolunteerTestClient(t)
     await t.run(async (ctx) => {
       await addUserToTeam(ctx, userId, TEAM_NAMES.SOFTWARE)
     })
 
-    const teams = await client.query(api.teams.queries.listForNavigation, {})
+    const session = await client.query(api.users.queries.currentSession, {})
+    if (!session) throw new Error("Missing session")
+    const { teams } = session
     const names = teams.map((team) => team.name)
     expect(names).not.toContain(TEAM_NAMES.VOLUNTEER)
     expect(names).toContain(TEAM_NAMES.SOFTWARE)
@@ -109,12 +111,9 @@ describe("team page navigation and access", () => {
         enabled: false,
       })
 
-    const navigation = await client.query(
-      api.teams.queries.listForNavigation,
-      {}
-    )
+    const session = await client.query(api.users.queries.currentSession, {})
     expect(
-      navigation.find((team) => team._id === softwareTeamId)?.sidebarPages
+      session?.teams.find((team) => team._id === softwareTeamId)?.sidebarPages
     ).toEqual({ tasks: false, projects: true })
     await expect(
       client.query(api.teams.queries.getAccessible, {

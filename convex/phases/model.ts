@@ -1,3 +1,4 @@
+import { tasksByParent } from "@/convex/tasks/readIndex"
 import { ConvexError } from "convex/values"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
@@ -7,23 +8,20 @@ export const MAX_PHASES_FOR_OWNER = 50
 type DbCtx = Pick<QueryCtx | MutationCtx, "db">
 export type PhaseOwner = Doc<"phases">["owner"]
 
-export function listPhasesForOwner(ctx: DbCtx, owner: PhaseOwner) {
+function phasesForOwner(ctx: DbCtx, owner: PhaseOwner) {
   return ctx.db
     .query("phases")
     .withIndex("by_owner_type_and_owner_id_and_sortKey", (q) =>
       q.eq("owner.type", owner.type).eq("owner.id", owner.id)
     )
-    .collect()
+}
+
+export function listPhasesForOwner(ctx: DbCtx, owner: PhaseOwner) {
+  return phasesForOwner(ctx, owner).collect()
 }
 
 export async function listPhasesForOwnerBounded(ctx: DbCtx, owner: PhaseOwner) {
-  const phases = await ctx.db
-    .query("phases")
-    .withIndex("by_owner_type_and_owner_id_and_sortKey", (q) =>
-      q.eq("owner.type", owner.type).eq("owner.id", owner.id)
-    )
-    .order("asc")
-    .take(MAX_PHASES_FOR_OWNER + 1)
+  const phases = await phasesForOwner(ctx, owner).take(MAX_PHASES_FOR_OWNER + 1)
 
   if (phases.length > MAX_PHASES_FOR_OWNER) {
     throw new ConvexError({
@@ -62,12 +60,9 @@ export async function clearOwnerCurrentPhaseId(
 }
 
 export async function hasPhaseTasks(ctx: DbCtx, phaseId: Id<"phases">) {
-  const tasks = await ctx.db
-    .query("tasks")
-    .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
-      q.eq("parent.type", "phases").eq("parent.id", phaseId)
-    )
-    .take(1)
+  const tasks = await tasksByParent(ctx, { type: "phases", id: phaseId }).take(
+    1
+  )
 
   return tasks.length > 0
 }

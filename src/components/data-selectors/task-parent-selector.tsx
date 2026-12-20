@@ -1,10 +1,10 @@
 import { api } from "@/convex/_generated/api"
 import type {
   SubtaskViewOwner,
-  TaskSubtaskView,
   TaskCreationTargetSection,
-} from "@/convex/tasks/queries"
-import { objectRefKey } from "@/lib/utils"
+} from "@/convex/tasks/subtaskView"
+import type { TaskParentRef } from "@/convex/tasks/validators"
+import { objectRefKey } from "@/convex/utils"
 import { useQuery } from "convex/react"
 import { CassetteTapeIcon, CircleDotIcon, GitBranchIcon } from "lucide-react"
 import { useMemo, useState, type ComponentProps } from "react"
@@ -15,12 +15,12 @@ import * as SelectorFace from "./selector-face"
 import type { SelectorChangeHandler, SelectorGroup } from "./selector-options"
 
 type SelectorButtonProps = ComponentProps<typeof DataSelector.ButtonTrigger>
-type TaskParentRef = NonNullable<TaskSubtaskView["defaultParent"]>
 type PhaseTarget = NonNullable<TaskCreationTargetSection["phase"]> & {
   targetType: "phases"
 }
 type TaskTarget = TaskCreationTargetSection["tasks"][number] & {
   targetType: "tasks"
+  sectionTitle: string
 }
 type ParentTarget = PhaseTarget | TaskTarget
 
@@ -68,7 +68,7 @@ function sectionParentTargets(
   }
 
   for (const task of section.tasks) {
-    targets.push({ ...task, targetType: "tasks" })
+    targets.push({ ...task, targetType: "tasks", sectionTitle: section.title })
   }
 
   return targets
@@ -86,13 +86,9 @@ function allPhaseTargets(sections: TaskCreationTargetSection[]): PhaseTarget[] {
   return targets
 }
 
-function phaseOwnerName(target: PhaseTarget) {
-  return target.competitionName ?? target.projectName ?? "Project"
-}
-
 function getParentTargetLabel(target: ParentTarget) {
   if (target.targetType === "phases") {
-    return `${phaseOwnerName(target)} ${target.name}`
+    return `${target.ownerName} ${target.name}`
   }
 
   return `${target.sectionTitle} ${target.name}`
@@ -105,7 +101,7 @@ function renderPhaseTarget(target: PhaseTarget) {
       <span className="grid min-w-0 gap-0.5">
         <span className="truncate">{target.name}</span>
         <span className="truncate text-xs text-muted-foreground">
-          {phaseOwnerName(target)}
+          {target.ownerName}
         </span>
       </span>
     </div>
@@ -168,7 +164,7 @@ export function PropertyButton({
   const [open, setOpen] = useState(false)
   const targets = useQuery(
     api.tasks.queries.listCreationTargets,
-    enabled ? { scope, selectedParent: value } : "skip"
+    enabled ? { scope } : "skip"
   )
   const groups = useMemo<SelectorGroup<ParentTarget, TaskParentRef>[]>(() => {
     const sections = targets?.sections

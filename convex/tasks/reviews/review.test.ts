@@ -4,16 +4,14 @@ import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
 import { api } from "@/convex/_generated/api"
 import type { NotificationEvent } from "@/convex/notifications/validators"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
+import type { Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import schema from "@/convex/schema"
 import { TEAM_NAMES } from "@/convex/permissions/shared"
 import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
-import {
   linkOwnerDiscordChannel,
+  seedPhaseTask,
+  insertTestUser,
   insertBlankCompetition,
   insertCompetitionPhase,
   insertSeedTask,
@@ -22,83 +20,11 @@ import {
 } from "@/convex/testHelpers"
 import { modules } from "@/convex/test.setup"
 
-interface TaskSeed {
-  parent: Doc<"tasks">["parent"]
-  order: string
-  status?: Doc<"tasks">["status"]
-}
-
-async function insertUser(
-  ctx: MutationCtx,
-  name = "Test User"
-): Promise<Id<"users">> {
-  return await ctx.db.insert("users", { name })
-}
-
 async function insertTeam(
   ctx: MutationCtx,
   name = "Test Team"
 ): Promise<Id<"teams">> {
   return await ctx.db.insert("teams", { name })
-}
-
-async function insertPhase(ctx: MutationCtx): Promise<Id<"phases">> {
-  const competitionId = await ctx.db.insert("competitions", {
-    name: "Spring Open",
-    description: null,
-    people: {
-      compLead: null,
-      leadDelegate: null,
-      organisers: [],
-    },
-    compDates: {
-      from: null,
-      to: null,
-    },
-    phaseId: null,
-  })
-
-  return await ctx.db.insert("phases", {
-    name: "Setup",
-    owner: {
-      type: "competitions",
-      id: competitionId,
-    },
-    sortKey: "a",
-    color: "gray",
-  })
-}
-
-async function insertTask(
-  ctx: MutationCtx,
-  seed: TaskSeed
-): Promise<Id<"tasks">> {
-  const status = seed.status ?? "backlog"
-
-  return await ctx.db.insert("tasks", {
-    name: `Task ${seed.order}`,
-    description: null,
-    parent: seed.parent,
-    ...taskRootPatch(await deriveTaskRootContextFromParent(ctx, seed.parent)),
-    order: seed.order,
-    assigneeIds: null,
-    owner: null,
-    dueDate: null,
-    kind: "standard",
-    status,
-    statusIntent: { type: "manual", status },
-  })
-}
-
-async function seedPhaseTask(
-  ctx: MutationCtx,
-  seed: Omit<TaskSeed, "parent">
-): Promise<Id<"tasks">> {
-  const phaseId = await insertPhase(ctx)
-  return await insertTask(ctx, {
-    ...seed,
-    parent: { type: "phases", id: phaseId },
-  })
 }
 
 describe("task reviews", () => {
@@ -112,9 +38,9 @@ describe("task reviews", () => {
       })
     )
 
-    const review = await user.query(api.tasks.reviews.queries.getForTask, {
-      taskId,
-    })
+    const review = (
+      await user.query(api.tasks.queries.getPageRoot, { id: taskId })
+    ).statusView.review
 
     expect(review).toMatchObject({
       status: "not-required",
@@ -122,7 +48,6 @@ describe("task reviews", () => {
       hasPendingReviews: false,
       isApproved: false,
       isOverridden: false,
-      override: null,
     })
   })
 
@@ -130,7 +55,7 @@ describe("task reviews", () => {
     const t = convexTest(schema, modules)
     const { actorId, taskId, reviewerId, teamId } = await t.run(async (ctx) => {
       const actorId = await seedVolunteerTestUser(ctx, "Actor")
-      const reviewerId = await insertUser(ctx, "Reviewer")
+      const reviewerId = await insertTestUser(ctx, "Reviewer")
       const teamId = await insertTeam(ctx, "Competitions Team")
       const taskId = await seedPhaseTask(ctx, {
         order: "a",
@@ -153,21 +78,22 @@ describe("task reviews", () => {
       reviewer: { type: "teams", id: teamId },
     })
 
-    const details = await actor.query(
-      api.tasks.reviews.queries.getDetailsForTask,
-      { taskId }
-    )
+    const details = await actor.query(api.tasks.queries.getPageRoot, {
+      id: taskId,
+    })
 
-    expect(details.state).toMatchObject({
+    expect(details.statusView.review).toMatchObject({
       status: "pending",
       hasReviews: true,
       hasPendingReviews: true,
       isApproved: false,
       isOverridden: false,
     })
-    expect(details.reviewers).toHaveLength(2)
+    expect(details.reviewDetails.reviewers).toHaveLength(2)
     expect(
-      details.reviewers.map((reviewer) => reviewer.reviewer.type).sort()
+      details.reviewDetails.reviewers
+        .map((reviewer) => reviewer.reviewer.type)
+        .sort()
     ).toEqual(["teams", "users"])
   })
 
@@ -175,7 +101,7 @@ describe("task reviews", () => {
     const t = convexTest(schema, modules)
     const { actorId, taskId, reviewerId, teamId } = await t.run(async (ctx) => {
       const actorId = await seedVolunteerTestUser(ctx, "Actor")
-      const reviewerId = await insertUser(ctx, "Reviewer")
+      const reviewerId = await insertTestUser(ctx, "Reviewer")
       const teamId = await insertTeam(ctx, "Graphics Team")
       const taskId = await seedPhaseTask(ctx, {
         order: "a",
@@ -198,9 +124,9 @@ describe("task reviews", () => {
       reviewer: { type: "users", id: reviewerId },
     })
 
-    const review = await actor.query(api.tasks.reviews.queries.getForTask, {
-      taskId,
-    })
+    const review = (
+      await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+    ).statusView.review
     expect(review).toMatchObject({
       status: "pending",
       hasPendingReviews: true,
@@ -211,41 +137,45 @@ describe("task reviews", () => {
       taskId,
       reviewer: { type: "teams", id: teamId },
     })
-    let details = await actor.query(
-      api.tasks.reviews.queries.getDetailsForTask,
-      {
-        taskId,
-      }
-    )
-    expect(details.state).toMatchObject({
+    let details = await actor.query(api.tasks.queries.getPageRoot, {
+      id: taskId,
+    })
+    expect(details.statusView.review).toMatchObject({
       status: "approved",
       hasPendingReviews: false,
       isApproved: true,
     })
     expect(
-      details.reviewers.every(
-        (reviewer) =>
-          reviewer.approvedAt !== null && reviewer.approvedBy === actorId
+      details.reviewDetails.reviewers.every(
+        (reviewer) => reviewer.approvedAt !== null && reviewer.approved
       )
     ).toBe(true)
 
+    const approvals = await t.run((ctx) =>
+      Promise.all(
+        details.reviewDetails.reviewers.map(({ _id }) =>
+          ctx.db.get("taskReviewers", _id)
+        )
+      )
+    )
+    expect(approvals.map((row) => row?.approvedBy)).toEqual([actorId, actorId])
     await actor.mutation(api.tasks.reviews.mutations.revokeReviewerApproval, {
       taskId,
       reviewer: { type: "teams", id: teamId },
     })
-    details = await actor.query(api.tasks.reviews.queries.getDetailsForTask, {
-      taskId,
-    })
-    expect(details.state).toMatchObject({
+    details = await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+    expect(details.statusView.review).toMatchObject({
       status: "pending",
       hasPendingReviews: true,
       isApproved: false,
     })
     expect(
-      details.reviewers.find((reviewer) => reviewer.reviewer.type === "teams")
+      details.reviewDetails.reviewers.find(
+        (reviewer) => reviewer.reviewer.type === "teams"
+      )
     ).toMatchObject({
       approvedAt: null,
-      approvedBy: null,
+      approved: false,
     })
   })
 
@@ -253,7 +183,7 @@ describe("task reviews", () => {
     const t = convexTest(schema, modules)
     const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
       const actorId = await seedVolunteerTestUser(ctx, "Actor")
-      const reviewerId = await insertUser(ctx, "Reviewer")
+      const reviewerId = await insertTestUser(ctx, "Reviewer")
       const taskId = await seedPhaseTask(ctx, {
         order: "a",
         status: "to-do",
@@ -270,25 +200,24 @@ describe("task reviews", () => {
       taskId,
       reviewer: { type: "users", id: reviewerId },
     })
-    const details = await actor.query(
-      api.tasks.reviews.queries.getDetailsForTask,
-      { taskId }
-    )
+    const details = await actor.query(api.tasks.queries.getPageRoot, {
+      id: taskId,
+    })
 
-    expect(details.state).toMatchObject({
+    expect(details.statusView.review).toMatchObject({
       status: "not-required",
       hasReviews: false,
       hasPendingReviews: false,
       isApproved: false,
     })
-    expect(details.reviewers).toEqual([])
+    expect(details.reviewDetails.reviewers).toEqual([])
   })
 
   test("approval override marks reviews approved until the override is removed", async () => {
     const t = convexTest(schema, modules)
     const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
       const actorId = await seedVolunteerTestUser(ctx, "Actor")
-      const reviewerId = await insertUser(ctx, "Reviewer")
+      const reviewerId = await insertTestUser(ctx, "Reviewer")
       const taskId = await seedPhaseTask(ctx, {
         order: "a",
         status: "to-do",
@@ -305,45 +234,39 @@ describe("task reviews", () => {
     await actor.mutation(api.tasks.reviews.mutations.overrideApproval, {
       taskId,
     })
-    let details = await actor.query(
-      api.tasks.reviews.queries.getDetailsForTask,
-      {
-        taskId,
-      }
-    )
+    let details = await actor.query(api.tasks.queries.getPageRoot, {
+      id: taskId,
+    })
 
-    expect(details.state).toMatchObject({
+    expect(details.statusView.review).toMatchObject({
       status: "approved",
       hasReviews: true,
       hasPendingReviews: false,
       isApproved: true,
       isOverridden: true,
     })
-    expect(details.override).toMatchObject({
-      taskId,
-      overriddenBy: actorId,
+    expect(details.reviewDetails.override).toMatchObject({
+      overriddenBy: { _id: actorId },
     })
 
     await actor.mutation(api.tasks.reviews.mutations.removeApprovalOverride, {
       taskId,
     })
-    details = await actor.query(api.tasks.reviews.queries.getDetailsForTask, {
-      taskId,
-    })
-    expect(details.state).toMatchObject({
+    details = await actor.query(api.tasks.queries.getPageRoot, { id: taskId })
+    expect(details.statusView.review).toMatchObject({
       status: "pending",
       hasPendingReviews: true,
       isApproved: false,
       isOverridden: false,
     })
-    expect(details.override).toBe(null)
+    expect(details.reviewDetails.override).toBe(null)
   })
 
   test("returns UI reviewer details with reviewer names and override public user", async () => {
     const t = convexTest(schema, modules)
     const { actorId, taskId, reviewerId, teamId } = await t.run(async (ctx) => {
       const actorId = await seedVolunteerTestUser(ctx, "Actor")
-      const reviewerId = await insertUser(ctx, "Reviewer")
+      const reviewerId = await insertTestUser(ctx, "Reviewer")
       const teamId = await insertTeam(ctx, "Competitions Team")
       const taskId = await seedPhaseTask(ctx, {
         order: "a",
@@ -370,19 +293,18 @@ describe("task reviews", () => {
       taskId,
     })
 
-    const details = await actor.query(
-      api.tasks.reviews.queries.getReviewerDetailsForTask,
-      { taskId }
-    )
+    const details = await actor.query(api.tasks.queries.getPageRoot, {
+      id: taskId,
+    })
 
-    expect(details.state).toMatchObject({
+    expect(details.statusView.review).toMatchObject({
       status: "approved",
       hasReviews: true,
       hasPendingReviews: false,
       isApproved: true,
       isOverridden: true,
     })
-    expect(details.reviewers).toEqual(
+    expect(details.reviewDetails.reviewers).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           reviewer: { type: "users", id: reviewerId },
@@ -396,7 +318,7 @@ describe("task reviews", () => {
         }),
       ])
     )
-    expect(details.override).toMatchObject({
+    expect(details.reviewDetails.override).toMatchObject({
       overriddenBy: {
         _id: actorId,
         name: "Actor",
@@ -408,15 +330,15 @@ describe("task reviews", () => {
     const t = convexTest(schema, modules)
     const { actorId, teamId, userId, disabledId, unrelatedId, taskId } =
       await t.run(async (ctx) => {
-        const actorId = await insertUser(ctx, "Competition organiser")
-        const unrelatedId = await insertUser(ctx, "Unrelated organiser")
+        const actorId = await insertTestUser(ctx, "Competition organiser")
+        const unrelatedId = await insertTestUser(ctx, "Unrelated organiser")
         const disabledId = await seedVolunteerTestUser(
           ctx,
           "Disabled volunteer"
         )
         await ctx.db.patch("users", disabledId, { disabled: true })
         for (let index = 0; index < 100; index++)
-          await insertUser(ctx, `Organiser ${String(index)}`)
+          await insertTestUser(ctx, `Organiser ${String(index)}`)
         const userId = await seedVolunteerTestUser(ctx, "Reviewer")
         const teamId = await insertTeam(ctx, "Competitions Team")
         const competitionId = await insertBlankCompetition(ctx)
@@ -471,7 +393,6 @@ describe("task reviews", () => {
       taskId,
       reviewer: { type: "users", id: userId },
     })
-    // Existing disabled reviewers remain visible so they can still be removed.
     await t.run(async (ctx) => {
       await ctx.db.insert("taskReviewers", {
         taskId,
@@ -480,11 +401,12 @@ describe("task reviews", () => {
         approvedBy: null,
       })
     })
-    const details = await actor.query(
-      api.tasks.reviews.queries.getReviewerDetailsForTask,
-      { taskId }
-    )
-    expect(details.reviewers.map((reviewer) => reviewer.reviewer)).toEqual(
+    const details = await actor.query(api.tasks.queries.getPageRoot, {
+      id: taskId,
+    })
+    expect(
+      details.reviewDetails.reviewers.map((reviewer) => reviewer.reviewer)
+    ).toEqual(
       expect.arrayContaining([
         { type: "users", id: userId },
         { type: "users", id: disabledId },
@@ -494,20 +416,19 @@ describe("task reviews", () => {
       taskId,
       reviewer: { type: "users", id: disabledId },
     })
-    const afterRemoval = await actor.query(
-      api.tasks.reviews.queries.getReviewerDetailsForTask,
-      { taskId }
-    )
-    expect(afterRemoval.reviewers.map((reviewer) => reviewer.reviewer)).toEqual(
-      [{ type: "users", id: userId }]
-    )
+    const afterRemoval = await actor.query(api.tasks.queries.getPageRoot, {
+      id: taskId,
+    })
+    expect(
+      afterRemoval.reviewDetails.reviewers.map((reviewer) => reviewer.reviewer)
+    ).toEqual([{ type: "users", id: userId }])
   })
 
   test("overrideApproval schedules a taskApprovalOverridden notification with the overriding user", async () => {
     const t = convexTest(schema, modules)
     const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
       const actorId = await seedVolunteerTestUser(ctx, "Manager")
-      const reviewerId = await insertUser(ctx, "Reviewer")
+      const reviewerId = await insertTestUser(ctx, "Reviewer")
       const taskId = await seedPhaseTask(ctx, {
         order: "a",
         status: "to-do",
@@ -548,7 +469,7 @@ describe("task reviews", () => {
     const t = convexTest(schema, modules)
     const { actorId, taskId, reviewerId } = await t.run(async (ctx) => {
       const actorId = await seedVolunteerTestUser(ctx, "Manager")
-      const reviewerId = await insertUser(ctx, "Reviewer")
+      const reviewerId = await insertTestUser(ctx, "Reviewer")
       const taskId = await seedPhaseTask(ctx, {
         order: "a",
         status: "to-do",
@@ -590,7 +511,10 @@ describe("task reviews", () => {
       })
 
       for (let index = 0; index < 101; index += 1) {
-        const reviewerId = await insertUser(ctx, `Reviewer ${String(index)}`)
+        const reviewerId = await insertTestUser(
+          ctx,
+          `Reviewer ${String(index)}`
+        )
         await ctx.db.insert("taskReviewers", {
           taskId,
           reviewer: { type: "users", id: reviewerId },
@@ -604,7 +528,7 @@ describe("task reviews", () => {
     const actor = t.withIdentity({ subject: actorId })
 
     await expect(
-      actor.query(api.tasks.reviews.queries.getDetailsForTask, { taskId })
+      actor.query(api.tasks.queries.getPageRoot, { id: taskId })
     ).rejects.toThrow("Task has more than 100 reviewers")
   })
 })

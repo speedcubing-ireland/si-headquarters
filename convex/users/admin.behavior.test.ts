@@ -144,7 +144,7 @@ describe("admin user management", () => {
 
     const disabled = t.withIdentity({ subject: targetUserId })
     await expect(
-      disabled.query(api.phases.queries.list, {})
+      disabled.query(api.tasks.board.listForBoard, {})
     ).rejects.toMatchObject({
       data: { code: "UNAUTHENTICATED" },
     })

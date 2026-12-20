@@ -1,7 +1,7 @@
 import { internal } from "@/convex/_generated/api"
-import { internalMutation, mutation, query } from "@/convex/_generated/server"
+import { internalMutation, mutation } from "@/convex/_generated/server"
 import type { Id } from "@/convex/_generated/dataModel"
-import type { MutationCtx } from "@/convex/_generated/server"
+import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import { scheduleNotificationEvent } from "@/convex/notifications/events"
 import { requireActiveUserId } from "@/convex/permissions/principal"
 import { requireTaskReadAccess } from "@/convex/tasks/access"
@@ -34,34 +34,29 @@ function validateFutureReminder(remindAt: number) {
   }
 }
 
-export const listForTask = query({
-  args: { taskId: v.id("tasks") },
-  handler: async (ctx, args) => {
-    const userId = await requireActiveUserId(ctx)
-    await requireTaskReadAccess(ctx, args.taskId)
-    const reminders = await ctx.db
-      .query("taskReminders")
-      .withIndex(
-        "by_taskId_and_userId_and_cancelledAt_and_sentAt_and_remindAt",
-        (q) =>
-          q
-            .eq("taskId", args.taskId)
-            .eq("userId", userId)
-            .eq("cancelledAt", null)
-            .eq("sentAt", null)
-      )
-      .take(MAX_PENDING_REMINDERS_PER_TASK)
-    return reminders.map((reminder) => ({
-      _id: reminder._id,
-      taskId: reminder.taskId,
-      userId: reminder.userId,
-      remindAt: reminder.remindAt,
-      message: reminder.message,
-      sentAt: reminder.sentAt,
-      cancelledAt: reminder.cancelledAt,
-    }))
-  },
-})
+export async function pendingRemindersForTask(
+  ctx: QueryCtx,
+  taskId: Id<"tasks">,
+  userId: Id<"users">
+) {
+  const reminders = await ctx.db
+    .query("taskReminders")
+    .withIndex(
+      "by_taskId_and_userId_and_cancelledAt_and_sentAt_and_remindAt",
+      (q) =>
+        q
+          .eq("taskId", taskId)
+          .eq("userId", userId)
+          .eq("cancelledAt", null)
+          .eq("sentAt", null)
+    )
+    .take(MAX_PENDING_REMINDERS_PER_TASK)
+  return reminders.map((reminder) => ({
+    _id: reminder._id,
+    remindAt: reminder.remindAt,
+    message: reminder.message,
+  }))
+}
 
 export const createForTask = mutation({
   args: {
@@ -70,11 +65,10 @@ export const createForTask = mutation({
     message: v.union(v.string(), v.null()),
   },
   handler: async (ctx, args) => {
-    const userId = await requireActiveUserId(ctx)
-    await requireTaskReadAccess(ctx, args.taskId)
+    const {
+      principal: { userId },
+    } = await requireTaskReadAccess(ctx, args.taskId)
     validateFutureReminder(args.remindAt)
-    const task = await ctx.db.get("tasks", args.taskId)
-    if (task === null) throw new Error("Task not found")
 
     const reminderId = await ctx.db.insert("taskReminders", {
       taskId: args.taskId,

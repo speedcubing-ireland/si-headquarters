@@ -2,7 +2,6 @@ import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import {
   NON_APPLICATION_TEAM_NAME_SET,
-  TEAM_NAMES,
   type TeamName,
 } from "@/convex/permissions/shared"
 import type { TeamSummary } from "@/convex/teams/validators"
@@ -28,7 +27,7 @@ export async function ensureTeamByName(
   return await ctx.db.insert("teams", { name })
 }
 
-export async function getMembership(
+async function getMembership(
   ctx: TeamCtx,
   teamId: Id<"teams">,
   userId: Id<"users">
@@ -39,14 +38,6 @@ export async function getMembership(
       q.eq("teamId", teamId).eq("userId", userId)
     )
     .unique()
-}
-
-export async function isTeamMember(
-  ctx: TeamCtx,
-  teamId: Id<"teams">,
-  userId: Id<"users">
-) {
-  return (await getMembership(ctx, teamId, userId)) !== null
 }
 
 export async function addTeamMember(
@@ -102,20 +93,6 @@ export async function listTeamSummariesForUser(
   return teams.map(toTeamSummary).sort(compareTeamSummariesByName)
 }
 
-export async function listApplicationTeamSummariesForUser(
-  ctx: TeamCtx,
-  userId: Id<"users">
-) {
-  return (await listApplicationTeamsForUser(ctx, userId)).map(toTeamSummary)
-}
-
-export async function listApplicationTeamsForUser(
-  ctx: TeamCtx,
-  userId: Id<"users">
-) {
-  return applicationTeams(await listTeamsForUser(ctx, userId))
-}
-
 export async function listAllApplicationTeamSummaries(ctx: TeamCtx) {
   return (await listAllApplicationTeams(ctx)).map(toTeamSummary)
 }
@@ -124,7 +101,7 @@ export async function listAllApplicationTeams(ctx: TeamCtx) {
   return applicationTeams(await collectAll(ctx, "teams"))
 }
 
-async function listTeamsForUser(ctx: TeamCtx, userId: Id<"users">) {
+export async function listTeamsForUser(ctx: TeamCtx, userId: Id<"users">) {
   const memberships = await ctx.db
     .query("teamMemberships")
     .withIndex("by_userId", (q) => q.eq("userId", userId))
@@ -134,26 +111,6 @@ async function listTeamsForUser(ctx: TeamCtx, userId: Id<"users">) {
     memberships.map((membership) => ctx.db.get("teams", membership.teamId))
   )
   return teams.filter((team) => team !== null)
-}
-
-export async function userCanAccessTeam(
-  ctx: TeamCtx,
-  userId: Id<"users">,
-  teamId: Id<"teams">,
-  teamNames: readonly TeamName[]
-): Promise<boolean> {
-  if (teamNames.includes(TEAM_NAMES.DIRECTORS)) {
-    return true
-  }
-  return (await getMembership(ctx, teamId, userId)) !== null
-}
-
-export async function listTeamNamesForUser(
-  ctx: TeamCtx,
-  userId: Id<"users">
-): Promise<string[]> {
-  const teams = await listTeamsForUser(ctx, userId)
-  return teams.map((team) => team.name)
 }
 
 export async function listMemberIdsForTeam(
@@ -178,19 +135,6 @@ export async function isMemberOfTeam(
   }
   const membership = await getMembership(ctx, team._id, userId)
   return membership !== null
-}
-
-export function teamIdsForTeamNames(
-  teams: Iterable<{ _id: Id<"teams">; name: string }>,
-  teamNames: ReadonlySet<string>
-): Set<Id<"teams">> {
-  const teamIds = new Set<Id<"teams">>()
-  for (const team of teams) {
-    if (teamNames.has(team.name)) {
-      teamIds.add(team._id)
-    }
-  }
-  return teamIds
 }
 
 export async function listMembersForTeams(

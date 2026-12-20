@@ -3,7 +3,7 @@ import type { ItemGroup } from "@/features/list-views/group-items"
 import { groupItems } from "@/features/list-views/group-items"
 import type { DisplaySettings } from "@/features/list-views/types"
 import { taskStatusRank } from "@/features/tasks/list/task-sort"
-import type { TaskBoardRow } from "@/features/tasks/task-inline-row"
+import type { TaskBoardRow } from "@/convex/tasks/boardReader"
 
 function resolveTaskGroup(
   row: TaskBoardRow,
@@ -21,7 +21,7 @@ function resolveTaskGroup(
         title: row.task.kind === "flow" ? "Flow" : "Standard",
       }
     case "assignee": {
-      const primary = row.assignees.primaryUser
+      const primary = row.assignees.users.at(0)
       const key =
         row.assignees.mode === "assigned" && primary
           ? primary._id
@@ -43,20 +43,12 @@ function resolveTaskGroup(
             ? (row.owner.name ?? "User")
             : row.owner.name,
       }
-    case "competition": {
-      const key = row.competitionId ?? "none"
-      return {
-        key,
-        title: key === "none" ? "No competition" : (row.competitionName ?? key),
-      }
-    }
-    case "phase": {
-      const key = row.phaseId ?? "none"
-      return {
-        key,
-        title: key === "none" ? "No phase" : (row.phaseName ?? key),
-      }
-    }
+    case "competition":
+      return row.root.type === "competitions"
+        ? { key: row.root.id, title: row.root.name }
+        : { key: "none", title: "No competition" }
+    case "phase":
+      return { key: row.phaseId, title: row.phaseName }
     case "name":
       return { key: row.task.name, title: row.task.name }
     case "dueDate": {

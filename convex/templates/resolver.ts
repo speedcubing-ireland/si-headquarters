@@ -1,3 +1,8 @@
+import { tasksByRoot } from "@/convex/tasks/readIndex"
+import { insertBlocker } from "@/convex/tasks/blockers/loader"
+import { cachedReader } from "@/convex/utils"
+import { insertTaskReviewers } from "@/convex/tasks/reviews/reviewState"
+import { insertTask } from "@/convex/tasks/model"
 import { ConvexError } from "convex/values"
 import { generateNKeysBetween } from "fractional-indexing"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
@@ -8,12 +13,8 @@ import { upsertObjectLinkedResource } from "@/convex/integrations/objectResource
 import { attachConfiguredIntegrationsForTask } from "@/convex/integrations/taskIntegrations/templates"
 import {
   ensureDefaultTaskLabels,
-  ensureTaskLabelByCode,
+  insertTaskLabels,
 } from "@/convex/tasks/labels/model"
-import {
-  deriveTaskRootContextFromParent,
-  taskRootPatch,
-} from "@/convex/tasks/hierarchy"
 import { activatePhaseBacklogTasks } from "@/convex/tasks/status/recompute"
 import { listPhasesForOwner } from "@/convex/phases/model"
 import {
@@ -26,11 +27,8 @@ import type {
   TemplateVariableValue,
 } from "@/convex/templates/validators"
 
-type TaskOwnerInput = CompetitionTemplateTaskSpec["owner"]
 type TaskAssigneesInput = CompetitionTemplateTaskSpec["assignees"]
-type ReviewerInput = NonNullable<
-  CompetitionTemplateTaskSpec["reviewers"]
->[number]
+type ParticipantInput = NonNullable<CompetitionTemplateTaskSpec["owner"]>
 
 type TemplateCompetitionInput = Pick<
   Doc<"competitions">,
@@ -49,12 +47,10 @@ async function getExistingCompetitionTemplateBlockReason(
     return "Remove all phases before applying a template."
   }
 
-  const tasks = await ctx.db
-    .query("tasks")
-    .withIndex("by_root_type_and_root_id", (q) =>
-      q.eq("root.type", "competitions").eq("root.id", competitionId)
-    )
-    .take(1)
+  const tasks = await tasksByRoot(ctx, {
+    type: "competitions",
+    id: competitionId,
+  }).take(1)
   if (tasks.length > 0) {
     return "Remove all tasks before applying a template."
   }
@@ -129,284 +125,173 @@ function resolveRelativeDate(
   return addIsoDays(anchor, spec.offsetDays ?? 0)
 }
 
-function roleUserId(
-  competition: TemplateCompetitionInput,
-  role: "compLead" | "leadDelegate"
-) {
-  return competition.people[role]
-}
-
-async function requireExistingUser(
+function createTemplatePeople(
   ctx: MutationCtx,
-  userId: Id<"users"> | null,
-  label: string
-): Promise<Id<"users"> | null> {
-  if (userId === null) return null
-  const user = await ctx.db.get("users", userId)
-  if (user === null) {
-    userFacingError(`${label} references a user that no longer exists.`)
-  }
-  return userId
-}
-
-function isTemplateUserId(
-  value: TemplateVariableValue | undefined
-): value is Id<"users"> {
-  return typeof value === "string" && value.length > 0
-}
-
-async function requireExistingUserFromTemplateValue(
-  ctx: MutationCtx,
-  value: TemplateVariableValue | undefined,
-  label: string
-): Promise<Id<"users"> | null> {
-  if (!isTemplateUserId(value)) return null
-  const user = await ctx.db.get("users", value)
-  if (user === null) {
-    userFacingError(`${label} references a user that no longer exists.`)
-  }
-  return value
-}
-
-async function resolveTeamRef(ctx: MutationCtx, teamName: string) {
-  const team = await getTeamByName(ctx, teamName)
-  if (team === null) {
-    userFacingError(`Team "${teamName}" must exist before using this template.`)
-  }
-  return { type: "teams" as const, id: team._id }
-}
-
-async function resolveOwner(
-  ctx: MutationCtx,
-  competition: TemplateCompetitionInput,
-  variables: TemplateVariables,
-  owner: TaskOwnerInput
-): Promise<Doc<"tasks">["owner"]> {
-  if (owner === undefined || owner === null) return null
-  if (owner.type === "teamName")
-    return await resolveTeamRef(ctx, owner.teamName)
-  if (owner.type === "competitionRole") {
-    const userId = await requireExistingUser(
-      ctx,
-      roleUserId(competition, owner.role),
-      owner.role
-    )
-    return userId === null ? null : { type: "users", id: userId }
-  }
-
-  const value = variables[owner.key]
-  if (typeof value !== "string" || value.length === 0) return null
-  const team = await getTeamByName(ctx, value)
-  if (team !== null) return { type: "teams", id: team._id }
-  const userId = await requireExistingUserFromTemplateValue(
-    ctx,
-    value,
-    owner.key
-  )
-  if (userId === null) return null
-  return {
-    type: "users",
-    id: userId,
-  }
-}
-
-async function resolveAssignees(
-  ctx: MutationCtx,
-  competition: TemplateCompetitionInput,
-  variables: TemplateVariables,
-  assignees: TaskAssigneesInput
-): Promise<Doc<"tasks">["assigneeIds"]> {
-  if (assignees === undefined || assignees === null) return null
-  if (assignees === "assignable") return "assignable"
-  if (assignees.type === "competitionOrganisers") {
-    return competition.people.organisers.length > 0
-      ? competition.people.organisers
-      : null
-  }
-  if (assignees.type === "competitionRole") {
-    const userId = await requireExistingUser(
-      ctx,
-      roleUserId(competition, assignees.role),
-      assignees.role
-    )
-    return userId === null ? null : [userId]
-  }
-
-  const value = variables[assignees.key]
-  if (typeof value === "string" && value.length > 0) {
-    const userId = await requireExistingUserFromTemplateValue(
-      ctx,
-      value,
-      assignees.key
-    )
-    return userId === null ? null : [userId]
-  }
-  if (Array.isArray(value)) {
-    const ids = await Promise.all(
-      value.map((entry) =>
-        requireExistingUserFromTemplateValue(ctx, entry, assignees.key)
-      )
-    )
-    return ids.filter((id): id is Id<"users"> => id !== null)
-  }
-  return null
-}
-
-async function resolveReviewer(
-  ctx: MutationCtx,
-  competition: TemplateCompetitionInput,
-  variables: TemplateVariables,
-  reviewer: ReviewerInput
-) {
-  if (reviewer.type === "teamName") {
-    return await resolveTeamRef(ctx, reviewer.teamName)
-  }
-  if (reviewer.type === "competitionRole") {
-    const userId = await requireExistingUser(
-      ctx,
-      roleUserId(competition, reviewer.role),
-      reviewer.role
-    )
-    return userId === null ? null : { type: "users" as const, id: userId }
-  }
-
-  const resolved = await requireExistingUserFromTemplateValue(
-    ctx,
-    variables[reviewer.key],
-    reviewer.key
-  )
-  return resolved === null ? null : { type: "users" as const, id: resolved }
-}
-
-function assertUniqueTaskKeys(
-  tasks: readonly CompetitionTemplateTaskSpec[],
-  seen = new Set<string>()
-) {
-  for (const task of tasks) {
-    if (seen.has(task.key)) {
-      userFacingError(`Duplicate template task key "${task.key}".`)
-    }
-    seen.add(task.key)
-    assertUniqueTaskKeys(task.subtasks ?? [], seen)
-  }
-}
-
-async function insertTaskTree({
-  after,
-  ctx,
-  competition,
-  labelIdsByCode,
-  parent,
-  taskIdsByKey,
-  tasks,
-  variables,
-}: {
-  /** Order key the inserted tasks must sort after, or null to start a list. */
-  after: string | null
-  ctx: MutationCtx
-  competition: TemplateCompetitionInput
-  labelIdsByCode: Map<string, Id<"taskLabels">>
-  parent: Doc<"tasks">["parent"]
-  taskIdsByKey: Map<string, Id<"tasks">>
-  tasks: readonly CompetitionTemplateTaskSpec[]
+  { people }: TemplateCompetitionInput,
   variables: TemplateVariables
-}) {
-  const orderKeys = generateNKeysBetween(after, null, tasks.length)
+) {
+  const getTeam = cachedReader((name: string) => getTeamByName(ctx, name))
+  const getUser = cachedReader((id: Id<"users">) => ctx.db.get("users", id))
 
-  for (const [index, task] of tasks.entries()) {
-    const status = task.status ?? "backlog"
-    const taskId = await ctx.db.insert("tasks", {
-      name: task.name,
-      description: task.description ?? null,
-      parent,
-      ...taskRootPatch(await deriveTaskRootContextFromParent(ctx, parent)),
-      order: orderKeys[index],
-      assigneeIds: await resolveAssignees(
-        ctx,
-        competition,
-        variables,
-        task.assignees
-      ),
-      owner: await resolveOwner(ctx, competition, variables, task.owner),
-      dueDate: resolveRelativeDate(competition, variables, task.dueDate),
-      kind: task.kind ?? "standard",
-      status,
-      statusIntent: { type: "manual", status },
-      templateKey: task.key,
-    })
-    taskIdsByKey.set(task.key, taskId)
+  async function resolveUser(
+    value: TemplateVariableValue | undefined,
+    label: string
+  ) {
+    if (typeof value !== "string" || !value) return null
+    const id = ctx.db.normalizeId("users", value)
+    if (!id || !(await getUser(id)))
+      userFacingError(`${label} references a user that no longer exists.`)
+    return id
+  }
 
-    for (const labelCode of task.labels ?? []) {
-      const labelId =
-        labelIdsByCode.get(labelCode) ??
-        (await ensureTaskLabelByCode(ctx, labelCode))
-      labelIdsByCode.set(labelCode, labelId)
-      await ctx.db.insert("taskLabelAssignments", { taskId, labelId })
+  async function participant(
+    input: ParticipantInput
+  ): Promise<Doc<"tasks">["owner"]> {
+    if (input.type === "teamName") {
+      const team = await getTeam(input.teamName)
+      if (!team)
+        userFacingError(
+          `Team "${input.teamName}" must exist before using this template.`
+        )
+      return { type: "teams", id: team._id }
     }
+    const id =
+      input.type === "competitionRole"
+        ? await resolveUser(people[input.role], input.role)
+        : await resolveUser(variables[input.key], input.key)
+    return id ? { type: "users", id } : null
+  }
 
-    for (const reviewerSpec of task.reviewers ?? []) {
-      const reviewer = await resolveReviewer(
-        ctx,
-        competition,
-        variables,
-        reviewerSpec
+  async function owner(
+    input: CompetitionTemplateTaskSpec["owner"]
+  ): Promise<Doc<"tasks">["owner"]> {
+    if (!input) return null
+    if (input.type === "variable") {
+      const value = variables[input.key]
+      if (typeof value !== "string" || !value) return null
+      const team = await getTeam(value)
+      if (team) return { type: "teams", id: team._id }
+    }
+    return participant(input)
+  }
+
+  async function assignees(
+    input: TaskAssigneesInput
+  ): Promise<Doc<"tasks">["assigneeIds"]> {
+    if (input === null || input === undefined) return null
+    if (input === "assignable") return input
+    if (input.type === "competitionOrganisers") return people.organisers
+    if (input.type === "competitionRole") {
+      const id = await resolveUser(people[input.role], input.role)
+      return id ? [id] : null
+    }
+    const value = variables[input.key]
+    const ids = await Promise.all(
+      (Array.isArray(value) ? value : [value]).map((entry) =>
+        resolveUser(entry, input.key)
       )
-      if (reviewer === null) continue
-      await ctx.db.insert("taskReviewers", {
-        taskId,
-        reviewer,
-        approvedAt: null,
-        approvedBy: null,
+    )
+    return ids.filter((id) => id !== null)
+  }
+
+  return { owner, assignees, reviewer: participant }
+}
+
+interface InsertedTask {
+  taskId: Id<"tasks">
+  phaseId: Id<"phases">
+  blockedBy: readonly string[]
+}
+
+interface TemplateTaskContext {
+  people: ReturnType<typeof createTemplatePeople>
+  competition: TemplateCompetitionInput
+  competitionId: Id<"competitions">
+  phaseId: Id<"phases">
+  variables: TemplateVariables
+  labelIdsByCode: Awaited<ReturnType<typeof ensureDefaultTaskLabels>>
+  tasksByKey: Map<string, InsertedTask>
+}
+
+async function insertTaskTree(
+  ctx: MutationCtx,
+  context: TemplateTaskContext,
+  parent: Doc<"tasks">["parent"],
+  tasks: readonly CompetitionTemplateTaskSpec[]
+) {
+  const {
+    competition,
+    people,
+    competitionId,
+    phaseId,
+    variables,
+    labelIdsByCode,
+    tasksByKey,
+  } = context
+  const orderKeys = generateNKeysBetween(null, null, tasks.length)
+  for (const [index, task] of tasks.entries()) {
+    if (tasksByKey.has(task.key))
+      userFacingError(`Duplicate template task key "${task.key}".`)
+    const status = task.status ?? "backlog"
+    const [assigneeIds, owner, reviewers] = await Promise.all([
+      people.assignees(task.assignees),
+      people.owner(task.owner),
+      Promise.all((task.reviewers ?? []).map(people.reviewer)),
+    ])
+    const taskId = await insertTask(
+      ctx,
+      {
+        name: task.name,
+        description: task.description ?? null,
+        parent,
+        root: { type: "competitions", id: competitionId },
+        rootPhase: { type: "phases", id: phaseId },
+        order: orderKeys[index],
+        assigneeIds,
+        owner,
+        dueDate: resolveRelativeDate(competition, variables, task.dueDate),
+        kind: task.kind ?? "standard",
+        status,
+        statusIntent: { type: "manual", status },
+        templateKey: task.key,
+      },
+      null
+    )
+    tasksByKey.set(task.key, {
+      taskId,
+      phaseId,
+      blockedBy: task.blockedBy ?? [],
+    })
+
+    const labels = new Set(
+      (task.labels ?? []).map((code) => {
+        const labelId = labelIdsByCode.get(code)
+        if (!labelId) throw new Error(`Unknown template label: ${code}`)
+        return labelId
       })
-    }
+    )
+    await insertTaskLabels(ctx, taskId, phaseId, labels)
+
+    await insertTaskReviewers(
+      ctx,
+      taskId,
+      phaseId,
+      reviewers.filter((reviewer) => reviewer !== null)
+    )
 
     await attachConfiguredIntegrationsForTask(ctx, taskId, {
       integrationIds: task.integrationIds,
     })
 
-    await insertTaskTree({
-      after: null,
-      ctx,
-      competition,
-      labelIdsByCode,
-      parent: { type: "tasks", id: taskId },
-      taskIdsByKey,
-      tasks: task.subtasks ?? [],
-      variables,
-    })
+    if (task.subtasks && task.subtasks.length > 0) {
+      await insertTaskTree(
+        ctx,
+        context,
+        { type: "tasks", id: taskId },
+        task.subtasks
+      )
+    }
   }
-}
-
-/**
- * Inserts template task specs into a phase that may already hold tasks, placing
- * them after `after`. Shared with the one-shot backfills so a task added to an
- * existing competition is built by the same code path as a freshly templated
- * one — owner resolution, labels, reviewers and integrations included.
- */
-export async function insertTemplateTasksIntoPhase(
-  ctx: MutationCtx,
-  args: {
-    after: string | null
-    competition: TemplateCompetitionInput
-    phaseId: Id<"phases">
-    tasks: readonly CompetitionTemplateTaskSpec[]
-  }
-): Promise<Map<string, Id<"tasks">>> {
-  await ensureDefaultTaskLabels(ctx)
-
-  const taskIdsByKey = new Map<string, Id<"tasks">>()
-  await insertTaskTree({
-    after: args.after,
-    ctx,
-    competition: args.competition,
-    labelIdsByCode: new Map(),
-    parent: { type: "phases", id: args.phaseId },
-    taskIdsByKey,
-    tasks: args.tasks,
-    variables: {},
-  })
-
-  return taskIdsByKey
 }
 
 async function upsertTemplateLinkedResource(
@@ -443,16 +328,12 @@ async function applyCompetitionTemplateStructure(
     userFacingError("Initial phase key does not match a template phase.")
   }
 
-  for (const phase of template.phases) {
-    assertUniqueTaskKeys(phase.tasks ?? [])
-  }
-
-  await ensureDefaultTaskLabels(ctx)
+  const people = createTemplatePeople(ctx, args.competition, variables)
+  const labelIdsByCode = await ensureDefaultTaskLabels(ctx)
 
   const { competitionId } = args
   const phaseIdsByKey = new Map<string, Id<"phases">>()
-  const taskIdsByKey = new Map<string, Id<"tasks">>()
-  const labelIdsByCode = new Map<string, Id<"taskLabels">>()
+  const tasksByKey = new Map<string, InsertedTask>()
   const phaseOrderKeys = generateNKeysBetween(
     null,
     null,
@@ -468,32 +349,27 @@ async function applyCompetitionTemplateStructure(
       templateKey: phase.key,
     })
     phaseIdsByKey.set(phase.key, phaseId)
-    await insertTaskTree({
-      after: null,
+    await insertTaskTree(
       ctx,
-      competition: args.competition,
-      labelIdsByCode,
-      parent: { type: "phases", id: phaseId },
-      taskIdsByKey,
-      tasks: phase.tasks ?? [],
-      variables,
-    })
+      {
+        competition: args.competition,
+        people,
+        competitionId,
+        phaseId,
+        labelIdsByCode,
+        tasksByKey,
+        variables,
+      },
+      { type: "phases", id: phaseId },
+      phase.tasks ?? []
+    )
   }
 
-  for (const phase of template.phases) {
-    for (const task of flattenTasks(phase.tasks ?? [])) {
-      const blockedTaskId = taskIdsByKey.get(task.key)
-      if (blockedTaskId === undefined) continue
-      for (const blockingKey of task.blockedBy ?? []) {
-        const blockingTaskId = taskIdsByKey.get(blockingKey)
-        if (blockingTaskId === undefined) {
-          userFacingError(`Unknown blocking task key "${blockingKey}".`)
-        }
-        await ctx.db.insert("taskBlockers", {
-          blockedTaskId,
-          blockingTaskId,
-        })
-      }
+  for (const blocked of tasksByKey.values()) {
+    for (const key of blocked.blockedBy) {
+      const blocking = tasksByKey.get(key)
+      if (!blocking) userFacingError(`Unknown blocking task key "${key}".`)
+      await insertBlocker(ctx, blocked, blocking)
     }
   }
 
@@ -571,15 +447,4 @@ export async function applyCompetitionTemplate(
     competitionId,
     competition,
   })
-}
-
-function flattenTasks(
-  tasks: readonly CompetitionTemplateTaskSpec[]
-): CompetitionTemplateTaskSpec[] {
-  const result: CompetitionTemplateTaskSpec[] = []
-  for (const task of tasks) {
-    result.push(task)
-    result.push(...flattenTasks(task.subtasks ?? []))
-  }
-  return result
 }

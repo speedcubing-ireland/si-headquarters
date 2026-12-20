@@ -58,12 +58,6 @@ type ResolvedSource =
   | { kind: "wca"; id: string }
   | { kind: "sheet"; sheetId: string }
 
-/**
- * Picks the single schedule source for a competition: the public WCIF when the
- * competition is announced, otherwise its linked sheet. Returns `null` when
- * neither is available, in which case the competition is dropped from the
- * report entirely.
- */
 function resolveSource(acc: ReportAccumulator): ResolvedSource | null {
   if (acc.wca?.isPublic === true) {
     return { kind: "wca", id: acc.wca.id }
@@ -83,11 +77,6 @@ function errorMessage(
     : "Event data could not be read."
 }
 
-/**
- * Loads event rounds for a set of cache keys, serving fresh cached snapshots
- * within the TTL and falling back to stale snapshots (with an error) when a
- * refresh fails.
- */
 async function resolveCachedEvents(
   keys: readonly string[],
   cachedByKey: ReadonlyMap<string, CachedEvents>,
@@ -150,13 +139,6 @@ async function resolveCachedEvents(
   return { entriesByKey, refreshed }
 }
 
-/**
- * Loads the WCA competitions managed by the connected account. WCA being
- * unavailable (no token, or the lookup failing) is treated as a soft
- * degradation: the report still renders from linked sheets, and competitions
- * that exist only on the WCA simply don't appear until the connection
- * recovers. There is no per-row surface to attach a global WCA error to.
- */
 async function loadManagedCompetitions(
   ctx: Pick<ActionCtx, "runQuery" | "runMutation">
 ): Promise<{
@@ -237,9 +219,6 @@ export const loadReport = action({
       }
     }
 
-    // Drop competitions with no readable schedule source up front, so the
-    // source decision is made exactly once and reused for both fetching and
-    // row building.
     const sourced = [...accByKey.values()].flatMap((acc) => {
       const source = resolveSource(acc)
       return source === null ? [] : [{ acc, source }]
@@ -259,27 +238,28 @@ export const loadReport = action({
     const getGoogleToken = (): Promise<string> =>
       (googleTokenPromise ??= resolveValidServiceToken(ctx, "google"))
 
-    const sheetLoad = await resolveCachedEvents(
-      [...sheetIds],
-      new Map(sheetSnapshots.map((s) => [s.sheetId, s])),
-      args.skipCache === true,
-      async (sheetId) =>
-        parseScheduleEventRounds(
-          await fetchScheduleProgression(await getGoogleToken(), sheetId)
-        )
-    )
-
-    const wcaLoad = await resolveCachedEvents(
-      [...wcaIds],
-      new Map(wcaSnapshots.map((s) => [s.wcaCompetitionId, s])),
-      args.skipCache === true,
-      async (wcaCompetitionId) => {
-        if (wcaToken === null) {
-          throw new Error("WCA is not connected.")
+    const [sheetLoad, wcaLoad] = await Promise.all([
+      resolveCachedEvents(
+        [...sheetIds],
+        new Map(sheetSnapshots.map((s) => [s.sheetId, s])),
+        args.skipCache === true,
+        async (sheetId) =>
+          parseScheduleEventRounds(
+            await fetchScheduleProgression(await getGoogleToken(), sheetId)
+          )
+      ),
+      resolveCachedEvents(
+        [...wcaIds],
+        new Map(wcaSnapshots.map((s) => [s.wcaCompetitionId, s])),
+        args.skipCache === true,
+        async (wcaCompetitionId) => {
+          if (wcaToken === null) {
+            throw new Error("WCA is not connected.")
+          }
+          return fetchPublicCompetitionEventRounds(wcaToken, wcaCompetitionId)
         }
-        return fetchPublicCompetitionEventRounds(wcaToken, wcaCompetitionId)
-      }
-    )
+      ),
+    ])
 
     if (sheetLoad.refreshed.length > 0) {
       await ctx.runMutation(
@@ -336,8 +316,6 @@ export const loadReport = action({
       }
     })
 
-    // Furthest in the future first, longest ago last; undated rows sink to the
-    // bottom.
     return rows.sort((left, right) => {
       const leftDate = competitionPrimaryStart(left.dates)
       const rightDate = competitionPrimaryStart(right.dates)

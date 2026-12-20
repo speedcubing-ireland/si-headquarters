@@ -38,9 +38,7 @@ import { PlusIcon, TrashIcon } from "lucide-react"
 import { useState } from "react"
 import { Streamdown } from "streamdown"
 
-type UpdateReaction = FunctionReturnType<
-  typeof api.updates.queries.listReactionCounts
->[number]
+type UpdateReaction = CurrentUpdateDetails["reactionCounts"][number]
 
 type CurrentUpdateDetails = FunctionReturnType<
   typeof api.updates.queries.getCurrent

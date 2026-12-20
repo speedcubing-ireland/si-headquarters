@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import {
+  can,
   TEAM_NAMES,
   isTeamName,
   type Action,
@@ -10,11 +11,12 @@ import {
   type Subject,
   type TeamName,
 } from "@/convex/permissions/shared"
-import { listTeamNamesForUser } from "@/convex/teams/model"
+import { listTeamsForUser } from "@/convex/teams/model"
 
 export interface Principal {
   userId: Id<"users">
   teamNames: TeamName[]
+  teamIds: ReadonlySet<Id<"teams">>
 }
 
 type AuthCtx = QueryCtx | MutationCtx
@@ -69,16 +71,8 @@ function hasDirectGrant(
   action: Action,
   subject: Subject
 ): boolean {
-  if (hasTeam(principal, TEAM_NAMES.DIRECTORS)) {
-    return true
-  }
-
   return principal.teamNames.some((teamName) =>
-    teamGrants(teamName).some(
-      (grant) =>
-        (grant.action === action || grant.action === "manage") &&
-        (grant.subject === subject || grant.subject === "all")
-    )
+    can(teamGrants(teamName), action, subject)
   )
 }
 
@@ -133,40 +127,63 @@ export async function buildPrincipalForUserId(
   ctx: AuthCtx,
   userId: Id<"users">
 ): Promise<Principal | null> {
-  const user = await ctx.db.get("users", userId)
-  if (user === null || user.disabled === true) {
-    return null
-  }
+  return (await loadPrincipalContext(ctx, userId))?.principal ?? null
+}
 
-  return {
+async function loadActiveUser(ctx: AuthCtx, userId: Id<"users">) {
+  const user = await ctx.db.get("users", userId)
+  return user?.disabled === true ? null : user
+}
+
+async function loadPrincipalContext(ctx: AuthCtx, userId: Id<"users">) {
+  const [user, teams] = await Promise.all([
+    loadActiveUser(ctx, userId),
+    listTeamsForUser(ctx, userId),
+  ])
+  if (!user) return null
+  const principal: Principal = {
     userId,
-    teamNames: (await listTeamNamesForUser(ctx, userId)).filter(isTeamName),
+    teamIds: new Set(teams.map((team) => team._id)),
+    teamNames: teams.map((team) => team.name).filter(isTeamName),
   }
+  return { principal, user, teams }
+}
+
+export async function getCurrentPrincipalContext(ctx: AuthCtx) {
+  const userId = await getAuthUserId(ctx)
+  return userId === null ? null : await loadPrincipalContext(ctx, userId)
 }
 
 export async function getPrincipalOrNull(
   ctx: AuthCtx
 ): Promise<Principal | null> {
-  const userId = await getAuthUserId(ctx)
-  if (userId === null) {
-    return null
-  }
-  return await buildPrincipalForUserId(ctx, userId)
+  return (await getCurrentPrincipalContext(ctx))?.principal ?? null
 }
 
-export async function requirePrincipal(ctx: AuthCtx): Promise<Principal> {
-  const principal = await getPrincipalOrNull(ctx)
-  if (principal === null) {
+export async function requirePrincipalContext(ctx: AuthCtx) {
+  const context = await getCurrentPrincipalContext(ctx)
+  if (context === null) {
     throw new ConvexError({
       code: "UNAUTHENTICATED",
       message: "Authentication required",
     })
   }
-  return principal
+  return context
+}
+
+export async function requirePrincipal(ctx: AuthCtx): Promise<Principal> {
+  return (await requirePrincipalContext(ctx)).principal
 }
 
 export async function requireActiveUserId(ctx: AuthCtx): Promise<Id<"users">> {
-  return (await requirePrincipal(ctx)).userId
+  const userId = await getAuthUserId(ctx)
+  if (userId === null || !(await loadActiveUser(ctx, userId))) {
+    throw new ConvexError({
+      code: "UNAUTHENTICATED",
+      message: "Authentication required",
+    })
+  }
+  return userId
 }
 
 export function requireCan(
@@ -285,11 +302,9 @@ export async function requireEventsDashboardAccess(
   return principal.userId
 }
 
-export function permissionsFor(principal: Principal | null): Permission[] {
-  if (principal === null) {
-    return []
-  }
-
+export function permissionsFor(
+  principal: Pick<Principal, "teamNames">
+): Permission[] {
   const permissions = new Map<string, Permission>()
   for (const teamName of principal.teamNames) {
     for (const permission of teamGrants(teamName)) {

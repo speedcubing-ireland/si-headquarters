@@ -7,7 +7,7 @@ import {
   createSponsorTestHarness,
   seedSponsorAuctionAccess,
   seedSponsorshipManager,
-} from "@/convex/plugins/sponsor/testing/sponsorHarness.test"
+} from "@/convex/plugins/sponsor/testing/sponsorHarness.testSupport"
 import { seedDirectorUser } from "@/convex/testHelpers"
 
 describe("sponsor contacts behavior", () => {

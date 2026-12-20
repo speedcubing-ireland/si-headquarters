@@ -1,3 +1,4 @@
+import { useCurrentSession } from "@/features/auth/ability"
 import { useQuery } from "convex/react"
 import { useMemo, useState } from "react"
 import { api } from "@/convex/_generated/api"
@@ -21,7 +22,7 @@ import { cn } from "@/lib/utils"
 export function AdminUsersPage() {
   const users = useQuery(api.users.queries.listForAdmin, {})
   const teams = useQuery(api.teams.queries.listForUserManagement, {})
-  const currentUser = useQuery(api.users.queries.currentUser)
+  const currentUser = useCurrentSession()?.user
 
   const [requestedUserId, setRequestedUserId] = useState<Id<"users"> | null>(
     null

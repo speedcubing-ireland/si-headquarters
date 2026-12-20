@@ -1,3 +1,8 @@
+import {
+  incomingBlockers,
+  outgoingBlockers,
+} from "@/convex/tasks/blockers/loader"
+import { tasksByParent } from "@/convex/tasks/readIndex"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { scheduleCommentsDeletion } from "@/convex/comments/deletion"
@@ -16,6 +21,7 @@ interface TaskScopedRows {
   blockedEdges: Doc<"taskBlockers">[]
   blockingEdges: Doc<"taskBlockers">[]
   integrations: Doc<"taskIntegrations">[]
+  assignees: Doc<"taskAssignees">[]
   labelAssignments: Doc<"taskLabelAssignments">[]
   nudgeCooldowns: Doc<"taskNudgeCooldowns">[]
   reminders: Doc<"taskReminders">[]
@@ -27,6 +33,7 @@ interface TaskScopedRows {
 export interface TaskDeletionPlan {
   blockerEdges: Doc<"taskBlockers">[]
   integrations: Doc<"taskIntegrations">[]
+  assignees: Doc<"taskAssignees">[]
   labelAssignments: Doc<"taskLabelAssignments">[]
   nudgeCooldowns: Doc<"taskNudgeCooldowns">[]
   reminders: Doc<"taskReminders">[]
@@ -40,6 +47,7 @@ function emptyTaskDeletionPlan(taskIds: Id<"tasks">[]): TaskDeletionPlan {
   return {
     blockerEdges: [],
     integrations: [],
+    assignees: [],
     labelAssignments: [],
     nudgeCooldowns: [],
     reminders: [],
@@ -56,6 +64,7 @@ async function loadTaskScopedRows(
 ): Promise<TaskScopedRows> {
   const take = MAX_ROWS_PER_TASK_RELATION + 1
   const [
+    assignees,
     labelAssignments,
     reviewers,
     reviewOverrides,
@@ -66,6 +75,10 @@ async function loadTaskScopedRows(
     subscriptions,
     integrations,
   ] = await Promise.all([
+    ctx.db
+      .query("taskAssignees")
+      .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
+      .take(take),
     ctx.db
       .query("taskLabelAssignments")
       .withIndex("by_taskId_and_labelId", (q) => q.eq("taskId", taskId))
@@ -78,18 +91,8 @@ async function loadTaskScopedRows(
       .query("taskReviewOverrides")
       .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
       .take(take),
-    ctx.db
-      .query("taskBlockers")
-      .withIndex("by_blockingTaskId_and_blockedTaskId", (q) =>
-        q.eq("blockingTaskId", taskId)
-      )
-      .take(take),
-    ctx.db
-      .query("taskBlockers")
-      .withIndex("by_blockedTaskId_and_blockingTaskId", (q) =>
-        q.eq("blockedTaskId", taskId)
-      )
-      .take(take),
+    outgoingBlockers(ctx, taskId).take(take),
+    incomingBlockers(ctx, taskId).take(take),
     ctx.db
       .query("taskReminders")
       .withIndex(
@@ -114,6 +117,7 @@ async function loadTaskScopedRows(
   ])
 
   const relations = [
+    assignees,
     labelAssignments,
     reviewers,
     reviewOverrides,
@@ -134,6 +138,7 @@ async function loadTaskScopedRows(
     blockedEdges,
     blockingEdges,
     integrations,
+    assignees,
     labelAssignments,
     nudgeCooldowns,
     reminders,
@@ -164,6 +169,7 @@ export async function prepareTaskDeletion(
       }
       const newBlockerCount = blockerEdges.size - blockerCountBefore
       const scopedWriteCount =
+        rows.assignees.length +
         rows.labelAssignments.length +
         rows.reviewers.length +
         rows.reviewOverrides.length +
@@ -179,6 +185,7 @@ export async function prepareTaskDeletion(
         writes: scopedWriteCount + 1,
       })
       plan.integrations.push(...rows.integrations)
+      plan.assignees.push(...rows.assignees)
       plan.labelAssignments.push(...rows.labelAssignments)
       plan.nudgeCooldowns.push(...rows.nudgeCooldowns)
       plan.reminders.push(...rows.reminders)
@@ -204,6 +211,9 @@ export async function executeTaskDeletion(
   })
 
   await Promise.all([
+    runDeletionWork(plan.assignees, async (row) => {
+      await ctx.db.delete("taskAssignees", row._id)
+    }),
     runDeletionWork(plan.labelAssignments, async (row) => {
       await ctx.db.delete("taskLabelAssignments", row._id)
     }),
@@ -254,12 +264,10 @@ export async function collectTaskTreeForDeletion(
       )
     }
 
-    const children = await ctx.db
-      .query("tasks")
-      .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
-        q.eq("parent.type", "tasks").eq("parent.id", taskId)
-      )
-      .take(MAX_TASK_DELETE_COUNT + 1)
+    const children = await tasksByParent(ctx, {
+      type: "tasks",
+      id: taskId,
+    }).take(MAX_TASK_DELETE_COUNT + 1)
     if (children.length > MAX_TASK_DELETE_COUNT) {
       throw new Error(
         `Task has more than ${String(MAX_TASK_DELETE_COUNT)} direct subtasks`

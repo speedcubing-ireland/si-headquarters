@@ -1,12 +1,19 @@
+import { competitionOrProjectRef, type CommentTargetRef } from "@/convex/utils"
+import { getNudgeEligibility } from "@/convex/notifications/nudge"
+import { pendingRemindersForTask } from "@/convex/notifications/reminders"
+import { isWatchingObject } from "@/convex/subscriptions/index"
 import {
   requireScopedObjectForRead,
   requireScopedObjectForUpdate,
 } from "@/convex/access/scopedObject"
 import { query } from "@/convex/_generated/server"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
+import type { Doc } from "@/convex/_generated/dataModel"
 import type { QueryCtx } from "@/convex/_generated/server"
-import { TaskBlockersLoader } from "@/convex/tasks/blockers/loader"
+import { listBlockerEdges } from "@/convex/tasks/blockers/loader"
+import { loadTaskBlockers } from "@/convex/tasks/blockers/queries"
+import { taskBlockersForTask } from "@/convex/tasks/blockers/validators"
 import {
+  type TaskAccess,
   canManageTaskWithRoots,
   requireTaskManageAccess,
   requireTaskReadAccess,
@@ -14,16 +21,15 @@ import {
 import { taskFlowView, type TaskFlowView } from "@/convex/tasks/flowView"
 import {
   buildTaskStatusView,
-  buildTaskStatusViewWithFlowPosition,
   buildSubtasksWithStatusViews,
   getParentTaskId,
   previewFlowReopenForStatusChange as previewStatusChangeFlowReopen,
-  TaskStatusLoader,
-  type TaskStatusView,
+  type TaskStatusLoader,
 } from "@/convex/tasks/status/resolver"
 import { taskStatusCommandType } from "@/convex/tasks/status/validators"
 import { getProgress } from "@/convex/tasks/status/rules"
 import {
+  createTaskPageReader,
   getOwnerSubtaskView,
   getTaskSubtaskView,
   listCreationTargetsForScope,
@@ -31,187 +37,105 @@ import {
   taskCreationTargets,
   taskSubtaskView,
 } from "@/convex/tasks/subtaskView"
-import {
-  createTaskViewDisplayReader,
-  getCurrentEditableStepIndex,
-  toTaskViewSubtaskSummary,
-  type TaskViewSubtaskSummary,
-} from "@/convex/tasks/view"
-import { taskParentRef } from "@/convex/tasks/validators"
+import { type TaskReader, toTaskViewSubtaskSummary } from "@/convex/tasks/view"
 import { listAllApplicationTeamSummaries } from "@/convex/teams/model"
 import { teamSummary } from "@/convex/teams/validators"
 import { v } from "convex/values"
 
-type TaskParentDetails =
-  | {
-      type: "tasks"
-      _id: Id<"tasks">
-      name: string
-      kind: Doc<"tasks">["kind"]
-      progress: TaskStatusView["progress"]
-      subtaskSummary: TaskViewSubtaskSummary
-    }
-  | {
-      type: "phases"
-      _id: Id<"phases">
-      name: string
-      color: Doc<"phases">["color"]
-      competition: {
-        _id: Id<"competitions">
-        name: string
-      } | null
-      project: {
-        _id: Id<"projects">
-        name: string
-      } | null
-    }
-  | null
-
-export {
-  flowViewTaskDetails,
-  taskFlowView,
-  type FlowViewProgress,
-  type TaskFlowView,
-  type TaskFlowViewTaskDetails,
-} from "@/convex/tasks/flowView"
-
-export {
-  type TaskViewProgress,
-  type TaskViewSubtaskSummary,
-} from "@/convex/tasks/view"
-
-export {
-  subtaskViewOwner,
-  taskSubtaskView,
-  taskCreationTargets,
-  type SubtaskViewOwner,
-  type TaskSubtaskView,
-  type TaskCreationTargets,
-  type TaskCreationTargetSection,
-} from "@/convex/tasks/subtaskView"
-
-function createFlowDisplayReader(
-  ctx: QueryCtx,
-  statusLoader: TaskStatusLoader
-) {
-  return createTaskViewDisplayReader(ctx, {
-    blockersLoader: new TaskBlockersLoader(ctx),
-    statusLoader,
-  })
-}
-
 async function getTaskFlowView(
   task: Doc<"tasks">,
-  statusLoader: TaskStatusLoader,
-  displayReader: ReturnType<typeof createTaskViewDisplayReader>
+  reader: TaskReader
 ): Promise<TaskFlowView> {
-  const subtasks = await statusLoader.getDirectSubtasks(task._id)
   const stepsWithStatusViews = await buildSubtasksWithStatusViews(
-    statusLoader,
-    task,
-    subtasks
+    reader.loader,
+    task
   )
-  const currentStepIndex = getCurrentEditableStepIndex(stepsWithStatusViews)
+  const currentStepIndex = stepsWithStatusViews.findIndex(
+    (step) => step.statusView.isManuallyEditable
+  )
 
   const steps = await Promise.all(
     stepsWithStatusViews.map(async (step) => {
       const childTaskViews = await buildSubtasksWithStatusViews(
-        statusLoader,
-        step.task,
-        await statusLoader.getDirectSubtasks(step.task._id)
+        reader.loader,
+        step.task
       )
-      return displayReader.hydrateTaskDetails({
-        ...step,
-        directSubtaskViews: childTaskViews,
-      })
+      return {
+        ...(await reader.hydrateTaskDetails(step, childTaskViews)),
+        canReopen: step.statusView.availableActions.includes("reopen"),
+      }
     })
   )
 
   return {
     parent: {
       taskId: task._id,
-      currentStepId:
-        currentStepIndex === null
-          ? null
-          : stepsWithStatusViews[currentStepIndex].task._id,
-      currentStepIndex,
-      totalSteps: stepsWithStatusViews.length,
+      currentStepIndex: currentStepIndex === -1 ? null : currentStepIndex,
     },
     steps,
   }
 }
 
-async function getTaskParentDetails(
+async function getTaskContext(
   ctx: QueryCtx,
   loader: TaskStatusLoader,
-  task: Doc<"tasks">
-): Promise<TaskParentDetails> {
+  access: TaskAccess
+) {
+  const { task } = access
   const parentTaskId = getParentTaskId(task)
   if (!parentTaskId) {
-    if (task.parent.type === "phases") {
-      const phase = await ctx.db.get("phases", task.parent.id)
-      if (!phase) return null
-
-      if (phase.owner.type === "competitions") {
-        const competition = await ctx.db.get("competitions", phase.owner.id)
-        return competition
-          ? {
-              type: "phases",
-              _id: phase._id,
-              name: phase.name,
-              color: phase.color,
-              competition: {
-                _id: competition._id,
-                name: competition.name,
-              },
-              project: null,
-            }
-          : null
-      }
-
-      const project = await ctx.db.get("projects", phase.owner.id)
-      return project
-        ? {
-            type: "phases",
-            _id: phase._id,
-            name: phase.name,
-            color: phase.color,
-            competition: null,
-            project: {
-              _id: project._id,
-              name: project.name,
-            },
-          }
-        : null
+    const [phase, statusView] = await Promise.all([
+      ctx.db.get("phases", task.rootPhase.id),
+      buildTaskStatusView(loader, task),
+    ])
+    return {
+      statusView,
+      parent: phase && {
+        type: "phases" as const,
+        name: phase.name,
+        color: phase.color,
+        root: taskRootLink(access),
+      },
     }
-
-    return null
   }
 
   const parentTask = await loader.getTask(parentTaskId)
-  if (!parentTask) return null
+  if (!parentTask) throw new Error("Parent not found")
 
-  const parentSubtasks = await loader.getDirectSubtasks(parentTask._id)
   const parentSubtaskViews = await buildSubtasksWithStatusViews(
     loader,
-    parentTask,
-    parentSubtasks
+    parentTask
   )
 
+  const current = parentSubtaskViews.find((view) => view.task._id === task._id)
+  if (!current) throw new Error("Task missing from parent")
   return {
-    type: "tasks",
-    _id: parentTask._id,
-    name: parentTask.name,
-    kind: parentTask.kind,
-    progress: getProgress(
-      parentSubtaskViews.map((view) => view.statusView.effectiveStatus)
-    ),
-    subtaskSummary: toTaskViewSubtaskSummary(parentSubtaskViews),
+    statusView: current.statusView,
+    parent: {
+      type: "tasks" as const,
+      _id: parentTask._id,
+      name: parentTask.name,
+      kind: parentTask.kind,
+      progress: getProgress(
+        parentSubtaskViews.map((view) => view.statusView.effectiveStatus)
+      ),
+      subtaskSummary: toTaskViewSubtaskSummary(parentSubtaskViews),
+    },
   }
 }
 
-async function getTaskBreadcrumbs(ctx: QueryCtx, task: Doc<"tasks">) {
-  const chain: BreadcrumbChain = [
+function taskRootLink({ task, rootCompetition, rootProject }: TaskAccess) {
+  const root = rootCompetition ?? rootProject
+  if (!root) throw new Error("Missing task root")
+  return { ...task.root, name: root.name }
+}
+
+async function getTaskBreadcrumbs(
+  loader: TaskStatusLoader,
+  access: TaskAccess
+) {
+  const { task } = access
+  const chain: (CommentTargetRef & { name: string })[] = [
     {
       id: task._id,
       type: "tasks",
@@ -220,8 +144,11 @@ async function getTaskBreadcrumbs(ctx: QueryCtx, task: Doc<"tasks">) {
   ]
 
   let parent = task.parent
-  while (parentIsTask(parent)) {
-    const parentDoc = await ctx.db.get("tasks", parent.id)
+  const visited = new Set([task._id])
+  while (parent.type === "tasks") {
+    if (visited.has(parent.id)) throw new Error("Task parent cycle detected")
+    visited.add(parent.id)
+    const parentDoc = await loader.getTask(parent.id)
     if (!parentDoc) throw new Error("Parent not found")
     chain.push({
       id: parentDoc._id,
@@ -231,39 +158,17 @@ async function getTaskBreadcrumbs(ctx: QueryCtx, task: Doc<"tasks">) {
     parent = parentDoc.parent
   }
 
-  const rootPhase = await ctx.db.get("phases", parent.id)
-  if (!rootPhase) throw new Error("Phase not found")
-
-  if (rootPhase.owner.type === "competitions") {
-    const rootPhaseComp = await ctx.db.get("competitions", rootPhase.owner.id)
-    if (!rootPhaseComp) throw new Error("Competition not found")
-    chain.push({
-      id: rootPhaseComp._id,
-      type: "competitions",
-      name: rootPhaseComp.name,
-    })
-  } else {
-    const rootPhaseProject = await ctx.db.get("projects", rootPhase.owner.id)
-    if (!rootPhaseProject) throw new Error("Project not found")
-    chain.push({
-      id: rootPhaseProject._id,
-      type: "projects",
-      name: rootPhaseProject.name,
-    })
-  }
-
+  chain.push(taskRootLink(access))
   return chain.reverse()
 }
 
 export const listCreationTargets = query({
   args: {
     scope: subtaskViewOwner,
-    search: v.optional(v.string()),
-    selectedParent: v.optional(v.union(taskParentRef, v.null())),
   },
   returns: taskCreationTargets,
   handler: async (ctx, args) => {
-    return await listCreationTargetsForScope(ctx, args)
+    return await listCreationTargetsForScope(ctx, args.scope)
   },
 })
 
@@ -280,108 +185,92 @@ export const listAssignmentTeams = query({
   },
 })
 
+async function getTaskHeader(ctx: QueryCtx, access: TaskAccess) {
+  const { task } = access
+  const reader = await createTaskPageReader(ctx, task, "header")
+  const [reviewDetails, breadcrumbs, context, fields] = await Promise.all([
+    reader.getReviewDetails(task._id),
+    getTaskBreadcrumbs(reader.loader, access),
+    getTaskContext(ctx, reader.loader, access),
+    reader.getTaskFields(task),
+  ])
+  return {
+    reviewDetails,
+    breadcrumbs,
+    ...context,
+    ...fields,
+    task: { ...fields.task, description: task.description },
+  }
+}
+
 export const getPageRoot = query({
-  args: {
-    id: v.id("tasks"),
-  },
+  args: { id: v.id("tasks") },
   handler: async (ctx, args) => {
-    const { principal, task, rootCompetition, rootProject } =
-      await requireTaskReadAccess(ctx, args.id)
+    const access = await requireTaskReadAccess(ctx, args.id)
+    const { task, principal } = access
+    const [header, reminders, nudgeEligibility, isWatching, canDelete] =
+      await Promise.all([
+        getTaskHeader(ctx, access),
+        pendingRemindersForTask(ctx, task._id, principal.userId),
+        getNudgeEligibility(ctx, task, principal.userId),
+        isWatchingObject(ctx, principal.userId, {
+          type: "tasks",
+          id: task._id,
+        }),
+        canManageTaskWithRoots(ctx, principal, access),
+      ])
+    return { ...header, reminders, nudgeEligibility, isWatching, canDelete }
+  },
+})
 
+async function getTaskChildren(
+  reader: TaskReader,
+  task: Doc<"tasks">,
+  today: string
+) {
+  if (task.kind === "flow")
     return {
-      taskId: task._id,
       kind: task.kind,
-      canDelete: await canManageTaskWithRoots(ctx, principal, {
-        rootCompetition,
-        rootProject,
-      }),
-      breadcrumbs: await getTaskBreadcrumbs(ctx, task),
-    }
-  },
-})
+      view: await getTaskFlowView(task, reader),
+    } as const
+  return {
+    kind: task.kind,
+    view: await getTaskSubtaskView(reader, task, today),
+  } as const
+}
 
-export const getDetails = query({
-  args: {
-    id: v.id("tasks"),
-  },
+export const getRelatedWork = query({
+  args: { id: v.id("tasks"), today: v.string() },
+  returns: v.object({
+    blockers: taskBlockersForTask,
+    children: v.union(
+      v.object({ kind: v.literal("flow"), view: taskFlowView }),
+      v.object({ kind: v.literal("standard"), view: taskSubtaskView })
+    ),
+  }),
   handler: async (ctx, args) => {
     const { task } = await requireTaskReadAccess(ctx, args.id)
-    const statusLoader = new TaskStatusLoader(ctx)
-
-    return {
-      task,
-      parent: await getTaskParentDetails(ctx, statusLoader, task),
-    }
-  },
-})
-
-export const getProperties = query({
-  args: {
-    id: v.id("tasks"),
-  },
-  handler: async (ctx, args) => {
-    const { task } = await requireTaskReadAccess(ctx, args.id)
-    const displayReader = createTaskViewDisplayReader(ctx)
-    const statusLoader = new TaskStatusLoader(ctx)
-
-    const [labels, owner, assigneeState, statusView] = await Promise.all([
-      displayReader.getLabels(task._id),
-      displayReader.getOwner(task.owner),
-      displayReader.getAssignees(task.assigneeIds),
-      buildTaskStatusViewWithFlowPosition(statusLoader, task),
+    const [reader, edges] = await Promise.all([
+      createTaskPageReader(ctx, task, "children"),
+      listBlockerEdges(ctx, task._id),
     ])
-
-    return {
-      task,
-      labels,
-      owner,
-      assigneeState,
-      statusView,
-    }
-  },
-})
-
-export const getStatusView = query({
-  args: {
-    id: v.id("tasks"),
-  },
-  handler: async (ctx, args) => {
-    const { task } = await requireTaskReadAccess(ctx, args.id)
-
-    const statusLoader = new TaskStatusLoader(ctx)
-    return await buildTaskStatusViewWithFlowPosition(statusLoader, task)
-  },
-})
-
-export const getFlowView = query({
-  args: {
-    id: v.id("tasks"),
-  },
-  returns: taskFlowView,
-  handler: async (ctx, args) => {
-    const { task } = await requireTaskReadAccess(ctx, args.id)
-    if (task.kind !== "flow") throw new Error("Task is not a flow")
-
-    const statusLoader = new TaskStatusLoader(ctx)
-    const displayReader = createFlowDisplayReader(ctx, statusLoader)
-    return await getTaskFlowView(task, statusLoader, displayReader)
+    const [blockers, children] = await Promise.all([
+      loadTaskBlockers(reader, edges),
+      getTaskChildren(reader, task, args.today),
+    ])
+    return { blockers, children }
   },
 })
 
 export const getSubtaskView = query({
   args: {
-    owner: subtaskViewOwner,
+    owner: competitionOrProjectRef,
     today: v.string(),
   },
   returns: taskSubtaskView,
   handler: async (ctx, args) => {
-    if (args.owner.type === "tasks") {
-      await requireTaskReadAccess(ctx, args.owner.id)
-      return await getTaskSubtaskView(ctx, args.owner.id, args.today)
-    }
-
-    await requireScopedObjectForRead(ctx, args.owner)
-    return await getOwnerSubtaskView(ctx, args.owner, args.today)
+    const { doc } = await requireScopedObjectForRead(ctx, args.owner)
+    return await getOwnerSubtaskView(ctx, args.owner, doc.phaseId, args.today)
   },
 })
 
@@ -391,52 +280,7 @@ export const previewFlowReopenForStatusChange = query({
     status: taskStatusCommandType,
   },
   handler: async (ctx, args) => {
-    await requireTaskReadAccess(ctx, args.id)
-    return await previewStatusChangeFlowReopen(ctx, args.id, args.status)
-  },
-})
-
-export const listSubtasks = query({
-  args: {
-    id: v.id("tasks"),
-  },
-  handler: async (ctx, args) => {
     const { task } = await requireTaskReadAccess(ctx, args.id)
-
-    const statusLoader = new TaskStatusLoader(ctx)
-    const subtasks = await statusLoader.getDirectSubtasks(task._id)
-
-    return {
-      parent: task,
-      parentStatusView: await buildTaskStatusView(statusLoader, task, subtasks),
-      subtasks: await buildSubtasksWithStatusViews(
-        statusLoader,
-        task,
-        subtasks
-      ),
-    }
+    return await previewStatusChangeFlowReopen(ctx, task, args.status)
   },
 })
-
-function parentIsTask(
-  parent: Doc<"tasks">["parent"]
-): parent is { id: Id<"tasks">; type: "tasks" } {
-  return parent.type === "tasks"
-}
-
-type BreadcrumbChain = ((
-  | {
-      id: Id<"tasks">
-      type: "tasks"
-    }
-  | {
-      id: Id<"competitions">
-      type: "competitions"
-    }
-  | {
-      id: Id<"projects">
-      type: "projects"
-    }
-) & {
-  name: string
-})[]

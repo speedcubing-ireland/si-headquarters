@@ -13,13 +13,12 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { TeamSidebarPages } from "@/convex/teams/validators"
 import { TEAM_SIDEBAR_PAGE_ITEMS } from "@/features/teams/sidebar-pages"
 import { isParsedRecord, parseJson } from "@/lib/parsed-json"
 import { cn } from "@/lib/utils"
-import { useQuery } from "convex/react"
+import { useCurrentSession } from "@/features/auth/ability"
 import { Link } from "@tanstack/react-router"
 import { ChevronRightIcon, UsersIcon } from "lucide-react"
 import { useState } from "react"
@@ -115,7 +114,7 @@ function TeamCollapsibleSection({
 }
 
 export function SidebarTeamsNav() {
-  const teams = useQuery(api.teams.queries.listForNavigation)
+  const teams = useCurrentSession()?.teams
   const [openByTeamId, setOpenByTeamId] = useState(readTeamsOpenState)
   const visibleTeams = teams?.filter(
     (team) => team.sidebarPages.tasks || team.sidebarPages.projects

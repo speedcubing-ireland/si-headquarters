@@ -25,11 +25,16 @@ import {
   IntegrationCardRoot,
 } from "@/features/integrations/integration-card-parts"
 import { IntegrationStatusBadge } from "@/features/integrations/integration-status-badge"
+import type { FunctionReturnType } from "convex/server"
 import { useMutation, useQuery } from "convex/react"
 import { PlayIcon, WorkflowIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 
 const projectWorkflowsApi = api.projectWorkflows
+
+export type InstalledWorkflows = FunctionReturnType<
+  typeof api.projectWorkflows.queries.listForProject
+>
 
 const WORKFLOW_STATUS_LABELS = {
   queued: "Queued",
@@ -61,15 +66,9 @@ function workflowCardStatus(
 function WorkflowRunDetails({
   latestRun,
 }: {
-  latestRun:
-    | {
-        status: ProjectWorkflowRunStatus
-        summary: string | null
-        error: string | null
-      }
-    | undefined
+  latestRun: InstalledWorkflows[number]["latestRun"]
 }) {
-  if (latestRun === undefined) {
+  if (latestRun === null) {
     return <span className="text-sm text-muted-foreground">No runs yet.</span>
   }
   return (
@@ -87,15 +86,17 @@ function WorkflowRunDetails({
 
 export function ProjectWorkflowButton({
   projectId,
+  installed,
 }: {
   projectId: Id<"projects">
+  installed: InstalledWorkflows | undefined
 }) {
-  const definitions = useQuery(projectWorkflowsApi.queries.listDefinitions, {})
-  const installed = useQuery(projectWorkflowsApi.queries.listForProject, {
-    projectId,
-  })
-  const install = useMutation(projectWorkflowsApi.mutations.install)
   const [open, setOpen] = useState(false)
+  const definitions = useQuery(
+    projectWorkflowsApi.queries.listDefinitions,
+    open ? {} : "skip"
+  )
+  const install = useMutation(projectWorkflowsApi.mutations.install)
   const [pendingInstallId, setPendingInstallId] = useState<string | null>(null)
   const installedIds = useMemo(
     () => new Set((installed ?? []).map((row) => row.workflowId)),
@@ -103,7 +104,6 @@ export function ProjectWorkflowButton({
   )
   const availableDefinitions =
     definitions?.filter((definition) => !installedIds.has(definition.id)) ?? []
-  const isLoading = definitions === undefined || installed === undefined
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -112,7 +112,7 @@ export function ProjectWorkflowButton({
           type="button"
           size="lg"
           variant="outline"
-          disabled={isLoading || availableDefinitions.length === 0}
+          disabled={installed === undefined}
         >
           <WorkflowIcon />
           Add workflow
@@ -122,7 +122,11 @@ export function ProjectWorkflowButton({
         <Command>
           <CommandInput placeholder="Search workflows..." />
           <CommandList>
-            <CommandEmpty>No workflows available.</CommandEmpty>
+            <CommandEmpty>
+              {definitions === undefined
+                ? "Loading workflows…"
+                : "No workflows available."}
+            </CommandEmpty>
             <CommandGroup>
               {availableDefinitions.map((definition) => (
                 <CommandItem
@@ -166,17 +170,15 @@ function ProjectWorkflowCard({
   label,
   description,
   enabled,
+  latestRun,
 }: {
   canUpdate: boolean
   projectWorkflowId: Id<"projectWorkflows">
   label: string
   description: string
   enabled: boolean
+  latestRun: InstalledWorkflows[number]["latestRun"]
 }) {
-  const runs = useQuery(projectWorkflowsApi.queries.listRuns, {
-    projectWorkflowId,
-  })
-  const latestRun = runs?.at(-1)
   const runNow = useMutation(projectWorkflowsApi.mutations.runNow)
   const setEnabled = useMutation(projectWorkflowsApi.mutations.setEnabled)
   const remove = useMutation(projectWorkflowsApi.mutations.remove)
@@ -213,11 +215,7 @@ function ProjectWorkflowCard({
         <p className="text-sm text-muted-foreground">{description}</p>
       </IntegrationCardBody>
       <IntegrationCardBody>
-        {runs === undefined ? (
-          <span className="text-sm text-muted-foreground">Loading runs...</span>
-        ) : (
-          <WorkflowRunDetails latestRun={latestRun} />
-        )}
+        <WorkflowRunDetails latestRun={latestRun} />
       </IntegrationCardBody>
       <IntegrationCardActions>
         <Button
@@ -240,15 +238,11 @@ function ProjectWorkflowCard({
 
 export function ProjectWorkflowsCard({
   canUpdate,
-  projectId,
+  installed,
 }: {
   canUpdate: boolean
-  projectId: Id<"projects">
+  installed: InstalledWorkflows | undefined
 }) {
-  const installed = useQuery(projectWorkflowsApi.queries.listForProject, {
-    projectId,
-  })
-
   if (installed === undefined || installed.length === 0) {
     return null
   }
@@ -263,6 +257,7 @@ export function ProjectWorkflowsCard({
           label={row.definition.label}
           description={row.definition.description}
           enabled={row.enabled}
+          latestRun={row.latestRun}
         />
       ))}
     </>

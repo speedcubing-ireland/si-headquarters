@@ -1,17 +1,21 @@
+import type { CompetitionPageData } from "@/features/shared/page-data"
 import * as DateRangeSelector from "@/features/competitions/components/date-range-selector"
 import { api } from "@/convex/_generated/api"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
-import { PhaseProgressTrackerForOwner } from "@/features/phases/phase-progress-tracker"
+import {
+  PhaseProgressTracker,
+  type PhaseProgressData,
+} from "@/features/phases/phase-progress-tracker"
 import { ObjectDetailsCard } from "@/features/shared/object-details-card"
 import { useMutation } from "convex/react"
 
 export function CompetitionDetailsCard({
   comp,
-  competitionId,
+  progress,
 }: {
-  comp: Doc<"competitions">
-  competitionId: Id<"competitions">
+  progress: PhaseProgressData | undefined
+  comp: CompetitionPageData
 }) {
+  const competitionId = comp._id
   const setCompDates = useMutation(api.competitions.mutations.setCompDates)
   const updateDetails = useMutation(api.competitions.mutations.setCompDetails)
 
@@ -30,11 +34,7 @@ export function CompetitionDetailsCard({
           }}
         />
       }
-      phaseProgress={
-        <PhaseProgressTrackerForOwner
-          owner={{ type: "competitions", id: competitionId }}
-        />
-      }
+      phaseProgress={<PhaseProgressTracker data={progress} />}
       editDialog={{
         descriptionId: "competition-description",
         descriptionPlaceholder: "Add the competition description...",
@@ -46,6 +46,7 @@ export function CompetitionDetailsCard({
           void updateDetails({ id: competitionId, ...value })
         },
       }}
+      isWatching={comp.isWatching}
       watchObject={{ type: "competitions", id: competitionId }}
     />
   )

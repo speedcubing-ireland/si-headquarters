@@ -1,6 +1,7 @@
 import { query } from "@/convex/_generated/server"
 import { collectAll } from "@/convex/utils"
 import {
+  isDirector,
   requireCan,
   requirePrincipal,
   requireUserManagement,
@@ -9,15 +10,9 @@ import {
   isApplicationTeam,
   listMemberIdsForTeam,
   listAllApplicationTeamSummaries,
-  listApplicationTeamsForUser,
   toTeamSummary,
-  userCanAccessTeam,
 } from "@/convex/teams/model"
-import {
-  resolveTeamSidebarPages,
-  teamNavigationSummary,
-  teamSummary,
-} from "@/convex/teams/validators"
+import { teamSummary } from "@/convex/teams/validators"
 import { v } from "convex/values"
 
 export const list = query({
@@ -45,19 +40,6 @@ export const list = query({
   },
 })
 
-export const listForNavigation = query({
-  args: {},
-  returns: v.array(teamNavigationSummary),
-  handler: async (ctx) => {
-    const principal = await requirePrincipal(ctx)
-    const teams = await listApplicationTeamsForUser(ctx, principal.userId)
-    return teams.map((team) => ({
-      ...toTeamSummary(team),
-      sidebarPages: resolveTeamSidebarPages(team),
-    }))
-  },
-})
-
 export const listForTaskFilters = query({
   args: {},
   returns: v.array(teamSummary),
@@ -78,17 +60,9 @@ export const getAccessible = query({
       return null
     }
 
-    const allowed = await userCanAccessTeam(
-      ctx,
-      principal.userId,
-      args.teamId,
-      principal.teamNames
-    )
-    if (!allowed) {
-      return null
-    }
-
-    return { _id: team._id, name: team.name }
+    return isDirector(principal) || principal.teamIds.has(team._id)
+      ? toTeamSummary(team)
+      : null
   },
 })
 
