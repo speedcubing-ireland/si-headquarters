@@ -20,6 +20,13 @@ export const taskNudgeCooldownFields = {
   lastNudgedAt: v.number(),
 }
 
+export const discordOverdueSummaryMessageFields = {
+  ownerId: v.union(v.id("competitions"), v.id("projects")),
+  channelId: v.string(),
+  today: v.string(),
+  messageId: v.string(),
+}
+
 export const notificationTarget = v.union(
   v.object({
     kind: v.literal("user"),

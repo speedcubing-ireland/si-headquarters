@@ -1,9 +1,12 @@
 "use node"
 
+import { v } from "convex/values"
+import { z } from "zod"
 import { internal } from "@/convex/_generated/api"
-import { internalAction } from "@/convex/_generated/server"
+import { internalAction, type ActionCtx } from "@/convex/_generated/server"
 import {
   type NotificationAttachmentRequest,
+  type NotificationEvent,
   notificationEvent,
   type ResolvedNotificationDraft,
 } from "@/convex/notifications/validators"
@@ -25,6 +28,9 @@ const DISCORD_EMBED_FOOTER = {
 } as const
 const DISCORD_MAX_ACTION_ROWS = 5
 const DISCORD_MAX_BUTTONS_PER_ROW = 5
+const discordIdResponse = z.object({ id: z.string().min(1) })
+const discordRateLimit = z.object({ retry_after: z.number().positive() })
+const DELETE_RETRY_DELAYS_MS = [5_000, 30_000, 300_000]
 
 function discordBotToken(): string {
   return requireConvexEnv(
@@ -54,12 +60,11 @@ async function createDmChannel(discordUserId: string): Promise<string> {
       `Discord DM channel creation failed (${String(response.status)}).`
     )
   }
-  // eslint-disable-next-line typescript/consistent-type-assertions, typescript/no-unsafe-assignment
-  const body = (await response.json()) as { id?: string }
-  if (body.id === undefined) {
+  const body = discordIdResponse.safeParse(await response.json())
+  if (!body.success) {
     throw new Error("Discord DM channel response did not include an id.")
   }
-  return body.id
+  return body.data.id
 }
 
 async function fetchAttachment(url: string): Promise<Blob | null> {
@@ -216,6 +221,7 @@ async function sendDiscordMessage(
   if (!response.ok) {
     throw new Error(`Discord message send failed (${String(response.status)}).`)
   }
+  return response
 }
 
 async function sendDraft(draft: ResolvedNotificationDraft) {
@@ -223,8 +229,113 @@ async function sendDraft(draft: ResolvedNotificationDraft) {
     draft.target.kind === "discordChannel"
       ? draft.target.channelId
       : await createDmChannel(draft.target.discordUserId)
-  await sendDiscordMessage(channelId, draft)
+  return await sendDiscordMessage(channelId, draft)
 }
+
+async function recordOverdueSummary(
+  ctx: ActionCtx,
+  event: Extract<NotificationEvent, { kind: "ownerOverdueSummary" }>,
+  channelId: string,
+  response: Response
+) {
+  const message = discordIdResponse.safeParse(await response.json())
+  if (!message.success) {
+    throw new Error("Discord overdue summary response did not include an id.")
+  }
+
+  await ctx.runMutation(
+    internal.notifications.due.recordOverdueSummaryMessage,
+    {
+      ownerId: event.owner.id,
+      channelId,
+      today: event.today,
+      messageId: message.data.id,
+    }
+  )
+}
+
+async function discordRetryAfterMs(response: Response) {
+  const header = Number(response.headers.get("Retry-After"))
+  const body = discordRateLimit.safeParse(
+    await response.json().catch(() => null)
+  )
+  return Math.ceil(
+    Math.max(
+      Number.isFinite(header) ? header : 0,
+      body.success ? body.data.retry_after : 0
+    ) * 1000
+  )
+}
+
+export const deleteOverdueSummaryMessages = internalAction({
+  args: {
+    channelId: v.string(),
+    messages: v.array(
+      v.object({
+        _id: v.id("discordOverdueSummaryMessages"),
+        messageId: v.string(),
+      })
+    ),
+    attempt: v.number(),
+  },
+  handler: async (ctx, { channelId, messages, attempt }) => {
+    const headers = { Authorization: `Bot ${discordBotToken()}` }
+    const deletedIds = []
+    const pending = []
+    let retryAfterMs = 0
+
+    for (const [index, message] of messages.entries()) {
+      let response: Response
+      try {
+        response = await fetch(
+          `${DISCORD_API}/channels/${channelId}/messages/${message.messageId}`,
+          { method: "DELETE", headers, signal: AbortSignal.timeout(10_000) }
+        )
+      } catch (error) {
+        console.warn("Discord overdue summary deletion failed", error)
+        pending.push(message)
+        continue
+      }
+
+      if (response.ok || response.status === 404) {
+        deletedIds.push(message._id)
+      } else if (response.status === 429) {
+        // The remaining deletes share this channel's rate limit.
+        retryAfterMs = await discordRetryAfterMs(response)
+        pending.push(...messages.slice(index))
+        break
+      } else if (response.status === 408 || response.status >= 500) {
+        pending.push(message)
+      } else {
+        console.warn(
+          "Discord rejected overdue summary deletion",
+          response.status
+        )
+      }
+    }
+
+    if (deletedIds.length > 0) {
+      await ctx.runMutation(
+        internal.notifications.due.forgetDeletedOverdueSummaryMessages,
+        { ids: deletedIds }
+      )
+    }
+    if (pending.length === 0) return
+    const delay = DELETE_RETRY_DELAYS_MS.at(attempt)
+    if (delay === undefined) {
+      console.warn(
+        "Discord overdue summary deletion retries exhausted",
+        channelId
+      )
+      return
+    }
+    await ctx.scheduler.runAfter(
+      Math.max(delay, retryAfterMs),
+      internal.notifications.dispatch.deleteOverdueSummaryMessages,
+      { channelId, messages: pending, attempt: attempt + 1 }
+    )
+  },
+})
 
 function formatDispatchError(error: Error): string {
   return error.message
@@ -242,7 +353,18 @@ export const dispatchEvent = internalAction({
 
     for (const draft of drafts) {
       try {
-        await sendDraft(draft)
+        const response = await sendDraft(draft)
+        if (
+          args.event.kind === "ownerOverdueSummary" &&
+          draft.target.kind === "discordChannel"
+        ) {
+          await recordOverdueSummary(
+            ctx,
+            args.event,
+            draft.target.channelId,
+            response
+          )
+        }
         if (args.event.kind === "taskReminder") {
           reminderSendSucceeded = true
         }

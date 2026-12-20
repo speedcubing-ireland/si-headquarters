@@ -10,6 +10,7 @@ import {
   isConfiguredLocalTimeInWindow,
 } from "@/convex/notifications/localTime"
 import { scheduleNotificationEvent } from "@/convex/notifications/events"
+import { discordOverdueSummaryMessageFields } from "@/convex/notifications/validators"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { competitionOrProjectRef } from "@/convex/utils"
 import { v, type Infer } from "convex/values"
@@ -18,6 +19,7 @@ const DAILY_SCAN_STATE_KEY = "daily"
 const DUE_SOON_PAGE_SIZE = 100
 const OVERDUE_TASK_PAGE_SIZE = 8
 const SUMMARY_TASK_PREVIEW_LIMIT = 5
+const SUMMARY_MESSAGE_CLEANUP_LIMIT = 20
 const SCAN_WINDOW_START_HOUR = 8
 const SCAN_WINDOW_END_HOUR = 10
 
@@ -334,5 +336,45 @@ export const _scanOverdueOwnerTasks = internalMutation({
   args: { state: overdueScanStateValidator },
   handler: async (ctx, args) => {
     await scanOverdueOwnerTasks(ctx, args.state)
+  },
+})
+
+export const recordOverdueSummaryMessage = internalMutation({
+  args: discordOverdueSummaryMessageFields,
+  handler: async (ctx, args) => {
+    await ctx.db.insert("discordOverdueSummaryMessages", args)
+    const messages = await ctx.db
+      .query("discordOverdueSummaryMessages")
+      .withIndex("by_ownerId_and_channelId_and_today", (q) =>
+        q.eq("ownerId", args.ownerId).eq("channelId", args.channelId)
+      )
+      .order("desc")
+      .take(SUMMARY_MESSAGE_CLEANUP_LIMIT + 1)
+
+    // Keep the newest summary date even if an older dispatch finishes later.
+    if (messages.length > 1) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.notifications.dispatch.deleteOverdueSummaryMessages,
+        {
+          channelId: args.channelId,
+          messages: messages
+            .slice(1)
+            .map(({ _id, messageId }) => ({ _id, messageId })),
+          attempt: 0,
+        }
+      )
+    }
+  },
+})
+
+export const forgetDeletedOverdueSummaryMessages = internalMutation({
+  args: { ids: v.array(v.id("discordOverdueSummaryMessages")) },
+  handler: async (ctx, { ids }) => {
+    for (const id of ids) {
+      if (await ctx.db.get("discordOverdueSummaryMessages", id)) {
+        await ctx.db.delete("discordOverdueSummaryMessages", id)
+      }
+    }
   },
 })

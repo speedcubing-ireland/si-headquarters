@@ -33,6 +33,7 @@ import { taskBlockersFields } from "@/convex/tasks/blockers/validators"
 import { savedViewFields } from "@/convex/views/validators"
 import { pluginTables } from "@/convex/plugins/registry"
 import {
+  discordOverdueSummaryMessageFields,
   taskNudgeCooldownFields,
   taskReminderFields,
 } from "@/convex/notifications/validators"
@@ -174,6 +175,13 @@ const schema = defineSchema(
       key: v.string(),
       lastRunDate: v.string(),
     }).index("by_key", ["key"]),
+    discordOverdueSummaryMessages: defineTable(
+      discordOverdueSummaryMessageFields
+    ).index("by_ownerId_and_channelId_and_today", [
+      "ownerId",
+      "channelId",
+      "today",
+    ]),
     savedViews: defineTable(savedViewFields)
       .index("by_owner_entity_page", ["ownerId", "entity", "pageId"])
       .index("by_visibility_entity_page", ["visibility", "entity", "pageId"]),

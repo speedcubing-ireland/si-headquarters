@@ -10,6 +10,7 @@ export function applyDiscordNotificationTestEnv(): void {
 
 export function installDiscordApiFetchStub(): void {
   const originalFetch = globalThis.fetch.bind(globalThis)
+  let nextMessageId = 1
 
   globalThis.fetch = async (
     input: string | URL | Request,
@@ -23,6 +24,11 @@ export function installDiscordApiFetchStub(): void {
       return Response.json({ id: "test-discord-channel" })
     }
     if (url.includes("/channels/") && url.includes("/messages")) {
+      const method =
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      if (method === "POST" && url.endsWith("/messages")) {
+        return Response.json({ id: `test-message-${String(nextMessageId++)}` })
+      }
       return new Response(null, { status: 204 })
     }
     return new Response(null, { status: 404 })

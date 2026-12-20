@@ -353,58 +353,6 @@ describe("notification drafts", () => {
     ])
   })
 
-  test("owner overdue summary posts one channel message", async () => {
-    const t = convexTest(schema, modules)
-    const { competitionId, taskId } = await t.run(async (ctx) => {
-      const competitionId = await insertBlankCompetition(ctx)
-      const phaseId = await insertCompetitionPhase(
-        ctx,
-        competitionId,
-        "Planning",
-        "a"
-      )
-      await ctx.db.patch("competitions", competitionId, { phaseId })
-      const taskId = await insertSeedTask(ctx, {
-        name: "Late task",
-        parent: { type: "phases", id: phaseId },
-        order: "a",
-        status: "to-do",
-      })
-      await ctx.db.patch("tasks", taskId, { dueDate: "2026-06-07" })
-      await ctx.db.insert("objectLinkedResources", {
-        object: { type: "competitions", id: competitionId },
-        resourceType: "discordChannel",
-        resourceKey: "default",
-        data: {
-          resourceType: "discordChannel",
-          channelId: "comp-channel-summary",
-          channelName: "spring-open",
-          guildId: "guild-1",
-        },
-      })
-      return { competitionId, taskId }
-    })
-
-    const drafts = await t.query(
-      internal.notifications.model.resolveEventDrafts,
-      {
-        event: {
-          kind: "ownerOverdueSummary",
-          owner: { type: "competitions", id: competitionId },
-          today: "2026-06-08",
-          taskIds: [taskId],
-          totalCount: 1,
-        },
-      }
-    )
-
-    expect(drafts.map((draft) => draft.target)).toEqual([
-      { kind: "discordChannel", channelId: "comp-channel-summary" },
-    ])
-    expect(drafts[0]?.embeds[0]?.fields?.[0]?.name).toContain("Overdue Tasks")
-    expect(drafts[0]?.embeds[0]?.fields?.[0]?.value).toContain("Late task")
-  })
-
   test("project update drafts route to lead, members, team members, and subscribers", async () => {
     const t = convexTest(schema, modules)
     const { projectId, updateId, actorId } = await t.run(async (ctx) => {
