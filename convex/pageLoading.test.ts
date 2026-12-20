@@ -2,7 +2,7 @@ import { generateNKeysBetween } from "fractional-indexing"
 import type { QueryCtx } from "@/convex/_generated/server"
 import { convexTest } from "convex-test"
 import { expect, test } from "vitest"
-import { api, internal } from "@/convex/_generated/api"
+import { api } from "@/convex/_generated/api"
 import { dicebearInitialsUrl } from "@/convex/users/avatar"
 import {
   NON_APPLICATION_TEAM_NAME_SET,
@@ -17,6 +17,7 @@ import {
   insertProjectPhase,
   insertCompetitionPhase,
   insertSeedTask,
+  insertSeedBlocker,
   insertTestUser,
   seedVolunteerTestUser,
   withVolunteerTestClient,
@@ -91,6 +92,7 @@ test("task page shares flow and review context but isolates watch state and remi
       status: "to-do",
     })
     await ctx.db.insert("taskReviewers", {
+      phaseId,
       taskId: id,
       reviewer: { type: "users", id: otherId },
       approvedAt: null,
@@ -101,7 +103,11 @@ test("task page shares flow and review context but isolates watch state and remi
       name: "Operations",
       color: "slate",
     })
-    await ctx.db.insert("taskLabelAssignments", { taskId: id, labelId })
+    await ctx.db.insert("taskLabelAssignments", {
+      phaseId,
+      taskId: id,
+      labelId,
+    })
     await ctx.db.insert("subscriptions", {
       userId,
       object: { type: "tasks", id },
@@ -170,7 +176,7 @@ test.each(["flow", "standard"] as const)(
         order: "b",
         status: "to-do",
       })
-      await ctx.db.insert("taskBlockers", { blockingTaskId, blockedTaskId: id })
+      await insertSeedBlocker(ctx, { blockingTaskId, blockedTaskId: id })
       await insertSeedTask(ctx, {
         parent: { type: "tasks", id },
         order: "a",
@@ -215,7 +221,7 @@ test("phase tracker counts direct tasks, even when the displayed tree includes b
       order: "b",
       status: "to-do",
     })
-    await ctx.db.insert("taskBlockers", { blockedTaskId, blockingTaskId })
+    await insertSeedBlocker(ctx, { blockedTaskId, blockingTaskId })
     await insertSeedTask(ctx, {
       parent: { type: "tasks", id: blockedTaskId },
       order: "a",
@@ -263,28 +269,18 @@ test("trees larger than the preload limit still return every phase and row in or
     })
     return { id, lastId, first }
   })
-  const tree = await client.query(api.tasks.queries.getSubtaskView, {
-    owner: { type: "competitions", id },
-    today,
-  })
-  expect(tree.sections.map((section) => section.rows.length)).toEqual([200, 1])
-  expect(tree.sections[1].rows[0].task._id).toBe(lastId)
-  await t.mutation(internal.tasks.migrations.backfillTaskIndexes, {
-    cursor: null,
-    oneBatchOnly: true,
-    batchSize: 201,
-    dryRun: false,
-  })
-  await client.run(async (ctx) => {
-    const indexed = await ctx.runQuery(api.tasks.queries.getSubtaskView, {
+  const tree = await client.run(async (ctx) => {
+    const result = await ctx.runQuery(api.tasks.queries.getSubtaskView, {
       owner: { type: "competitions", id },
       today,
     })
-    expect(indexed).toEqual(tree)
     expect(
       (await ctx.meta.getTransactionMetrics()).databaseQueries.used
     ).toBeLessThan(30)
+    return result
   })
+  expect(tree.sections.map((section) => section.rows.length)).toEqual([200, 1])
+  expect(tree.sections[1].rows[0].task._id).toBe(lastId)
   const nested = await t.run(
     async (ctx) =>
       await insertSeedTask(ctx, {
@@ -337,8 +333,6 @@ test("indexed boards load only matching phase trees and still resolve external b
         parent: { type: "tasks", id: parentId },
         order: "a",
         status: "to-do",
-      })
-      await ctx.db.patch("tasks", blockedTaskId, {
         assigneeIds: [userId],
         owner: { type: "teams", id: teamId },
       })
@@ -347,7 +341,7 @@ test("indexed boards load only matching phase trees and still resolve external b
         order: "a",
         status: "to-do",
       })
-      await ctx.db.insert("taskBlockers", { blockedTaskId, blockingTaskId })
+      await insertSeedBlocker(ctx, { blockedTaskId, blockingTaskId })
       for (let i = 0; i < 40; i++)
         await insertSeedTask(ctx, {
           parent: { type: "phases", id: otherPhase },
@@ -594,12 +588,13 @@ test("task headers and children share indexed sibling status without loading boa
         name: "Reviewer " + order,
       })
       await ctx.db.insert("taskReviewers", {
+        phaseId,
         taskId,
         reviewer: { type: "teams", id: teamId },
         approvedAt: null,
         approvedBy: null,
       })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: taskId,
         blockingTaskId,
       })
@@ -617,39 +612,26 @@ test("task headers and children share indexed sibling status without loading boa
       }
     })
   }
-  const measureChildren = () =>
-    measure((ctx) =>
-      ctx.runQuery(api.tasks.queries.getRelatedWork, { id, today })
-    )
-  const before = await measureChildren()
-  expect(before.queries).toBeLessThan(220)
-  expect(before.reads).toBeLessThan(135)
-  const { children } = before.result
+  const related = await measure((ctx) =>
+    ctx.runQuery(api.tasks.queries.getRelatedWork, { id, today })
+  )
+  expect(related.queries).toBeLessThan(20)
+  expect(related.reads).toBeLessThan(150)
+  const { children } = related.result
   if (children.kind !== "standard") throw new Error("Expected standard tasks")
   const rows = children.view.sections[0].rows
-  expect(rows).toHaveLength(40)
+  expect(rows.map((row) => row.task.name)).toEqual(
+    generateNKeysBetween(null, null, 40).map((order) => "Task " + order)
+  )
   for (const row of rows) expect(row.openBlockers).toEqual(["Permit"])
-  const measureHeader = () =>
-    measure((ctx) =>
-      ctx.runQuery(api.tasks.queries.getPageRoot, { id: rows[0].task._id })
-    )
-  const beforeHeader = await measureHeader()
-  const backfill = (batchSize: number) =>
-    t.mutation(internal.tasks.migrations.backfillTaskIndexes, {
-      oneBatchOnly: true,
-      batchSize,
-      cursor: null,
-      dryRun: false,
-    })
-  await backfill(3)
-  expect((await measureChildren()).result).toEqual(before.result)
-  await backfill(50)
-  const after = await measureChildren()
-  expect(after.result).toEqual(before.result)
-  expect(after.queries).toBeLessThan(20)
-  expect(after.reads).toBeLessThan(150)
-  const afterHeader = await measureHeader()
-  expect(afterHeader.result).toEqual(beforeHeader.result)
-  expect(afterHeader.queries).toBeLessThan(20)
-  expect(afterHeader.reads).toBeLessThan(115)
+  const header = await measure((ctx) =>
+    ctx.runQuery(api.tasks.queries.getPageRoot, { id: rows[0].task._id })
+  )
+  expect(header.result.parent).toMatchObject({
+    type: "tasks",
+    _id: id,
+    progress: { total: 40 },
+  })
+  expect(header.queries).toBeLessThan(20)
+  expect(header.reads).toBeLessThan(115)
 })

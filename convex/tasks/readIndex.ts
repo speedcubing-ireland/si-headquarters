@@ -77,27 +77,12 @@ export async function loadStatusRelations(ctx: QueryCtx) {
   return { taskReviewers, taskReviewOverrides, taskBlockers }
 }
 
-export async function taskIndexesReady(ctx: QueryCtx) {
-  return (
-    (await ctx.db
-      .query("tasks")
-      .withIndex("by_readIndexVersion", (q) =>
-        q.eq("readIndexVersion", undefined)
-      )
-      .first()) === null
-  )
-}
-
 export async function assignedPhaseIds(ctx: QueryCtx, userId: Id<"users">) {
   const assignments = await ctx.db
     .query("taskAssignees")
     .withIndex("by_userId", (q) => q.eq("userId", userId))
     .collect()
   return new Set(assignments.map((row) => row.phaseId))
-}
-
-export function hasIndexedRelations(tasks: Doc<"tasks">[]) {
-  return tasks.every((task) => task.readIndexVersion === 1)
 }
 
 async function forPhases<T>(

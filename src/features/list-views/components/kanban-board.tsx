@@ -1,18 +1,19 @@
 import { Badge } from "@/components/ui/badge"
 import type { ItemGroup } from "@/features/list-views/group-items"
-import type { ReactNode } from "react"
+import { Fragment, type ReactNode } from "react"
+
+interface KanbanProps<TItem> {
+  renderCard: (item: TItem) => ReactNode
+  getItemKey: (item: TItem) => string
+  emptyLabel: string
+}
 
 function KanbanColumn<TItem>({
   group,
   renderCard,
   getItemKey,
   emptyLabel,
-}: {
-  group: ItemGroup<TItem>
-  renderCard: (item: TItem, index: number) => ReactNode
-  getItemKey: (item: TItem) => string
-  emptyLabel: string
-}) {
+}: KanbanProps<TItem> & { group: ItemGroup<TItem> }) {
   return (
     <section className="flex w-full flex-col rounded-xl border bg-muted/30">
       <div className="flex items-center gap-2 px-3 py-2.5">
@@ -25,16 +26,8 @@ function KanbanColumn<TItem>({
       </div>
       <div className="flex min-h-24 flex-col gap-2 px-2 pb-2">
         {group.items.length > 0 ? (
-          group.items.map((item, index) => (
-            <div
-              key={getItemKey(item)}
-              style={{
-                contentVisibility: "auto",
-                containIntrinsicSize: "auto 144px",
-              }}
-            >
-              {renderCard(item, index)}
-            </div>
+          group.items.map((item) => (
+            <Fragment key={getItemKey(item)}>{renderCard(item)}</Fragment>
           ))
         ) : (
           <div className="flex min-h-24 items-center justify-center rounded-lg border border-dashed px-2 py-6 text-center text-xs text-muted-foreground">
@@ -48,15 +41,8 @@ function KanbanColumn<TItem>({
 
 export function KanbanBoard<TItem>({
   groups,
-  renderCard,
-  getItemKey,
-  emptyLabel = "No items",
-}: {
-  groups: ItemGroup<TItem>[]
-  renderCard: (item: TItem, index: number) => ReactNode
-  getItemKey: (item: TItem) => string
-  emptyLabel?: string
-}) {
+  ...props
+}: KanbanProps<TItem> & { groups: ItemGroup<TItem>[] }) {
   return (
     <div className="flex snap-x snap-mandatory scroll-px-3 items-start gap-3 overflow-x-auto overscroll-x-contain p-3 @sm/main:scroll-px-4 @sm/main:p-4 @md/main:snap-none">
       {groups.map((group) => (
@@ -64,12 +50,7 @@ export function KanbanBoard<TItem>({
           key={group.key}
           className="w-full max-w-80 shrink-0 snap-start @md/main:w-80"
         >
-          <KanbanColumn
-            group={group}
-            renderCard={renderCard}
-            getItemKey={getItemKey}
-            emptyLabel={emptyLabel}
-          />
+          <KanbanColumn group={group} {...props} />
         </div>
       ))}
     </div>

@@ -27,6 +27,7 @@ export const taskOwnerRef = v.union(
 )
 
 export const tasksFields = {
+  readIndexVersion: v.literal(1),
   name: v.string(),
   description: v.nullable(v.string()),
   parent: taskParentRef,
@@ -39,10 +40,5 @@ export const tasksFields = {
   kind: taskKindType,
   status: taskStatusType,
   statusIntent: taskStatusIntentType,
-  /**
-   * Key of the template task this row was created from. Tasks can be freely
-   * renamed, so this is the only stable identifier automations (e.g. the
-   * sponsorship auction) can target. Absent on hand-created tasks.
-   */
   templateKey: v.optional(v.string()),
 }

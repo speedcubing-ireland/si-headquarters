@@ -318,7 +318,6 @@ import type * as tasks_labels_model from "../tasks/labels/model.js";
 import type * as tasks_labels_mutations from "../tasks/labels/mutations.js";
 import type * as tasks_labels_queries from "../tasks/labels/queries.js";
 import type * as tasks_labels_validators from "../tasks/labels/validators.js";
-import type * as tasks_migrations from "../tasks/migrations.js";
 import type * as tasks_model from "../tasks/model.js";
 import type * as tasks_mutations from "../tasks/mutations.js";
 import type * as tasks_overdue from "../tasks/overdue.js";
@@ -688,7 +687,6 @@ declare const fullApi: ApiFromModules<{
   "tasks/labels/mutations": typeof tasks_labels_mutations;
   "tasks/labels/queries": typeof tasks_labels_queries;
   "tasks/labels/validators": typeof tasks_labels_validators;
-  "tasks/migrations": typeof tasks_migrations;
   "tasks/model": typeof tasks_model;
   "tasks/mutations": typeof tasks_mutations;
   "tasks/overdue": typeof tasks_overdue;
@@ -769,7 +767,6 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
-  migrations: import("@convex-dev/migrations/_generated/component.js").ComponentApi<"migrations">;
   reactions: import("@convex/reactions/_generated/component.js").ComponentApi<"reactions">;
   comments: import("@hamzasaleemorg/convex-comments/_generated/component.js").ComponentApi<"comments">;
   resend: import("@convex-dev/resend/_generated/component.js").ComponentApi<"resend">;

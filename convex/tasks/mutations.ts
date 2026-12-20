@@ -3,7 +3,7 @@ import {
   requireTaskLabels,
 } from "@/convex/tasks/labels/model"
 import { listDirectTasks } from "@/convex/tasks/readIndex"
-import { assignTask, insertTask, reindexTask } from "@/convex/tasks/model"
+import { assignTask, insertTask, moveTaskRelations } from "@/convex/tasks/model"
 import { mutation } from "@/convex/_generated/server"
 import { scheduleTaskStatusNotifications } from "@/convex/notifications/events"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
@@ -109,7 +109,7 @@ async function patchDescendantRootContext(
     for (const child of children) {
       await ctx.db.patch("tasks", child._id, root)
       if (child.rootPhase.id !== root.rootPhase.id) {
-        await reindexTask(ctx, child, root.rootPhase.id)
+        await moveTaskRelations(ctx, child._id, root.rootPhase.id)
         // The same reorder can later move a child out of this subtree.
         if (siblingsById.has(child._id))
           siblingsById.set(child._id, { ...child, ...root })
@@ -345,7 +345,7 @@ export const reorderTaskSections = mutation({
           order,
         })
         if (task.rootPhase.id !== root.rootPhase.id) {
-          await reindexTask(ctx, task, root.rootPhase.id)
+          await moveTaskRelations(ctx, task._id, root.rootPhase.id)
           await patchDescendantRootContext(ctx, taskId, root, siblingsById)
         }
       }

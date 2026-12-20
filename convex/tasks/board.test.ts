@@ -150,8 +150,6 @@ describe("board loading cost and scoped results", () => {
         const taskId = await insertSeedTask(ctx, {
           parent: { type: "phases", id: phaseId },
           order: "a",
-        })
-        await ctx.db.patch("tasks", taskId, {
           owner: { type: "teams", id: teamId },
           assigneeIds: [userId],
         })
@@ -205,9 +203,13 @@ describe("board loading cost and scoped results", () => {
           parent: { type: "phases", id: phaseId },
           order: String(index).padStart(3, "0"),
           status: index > 0 && index % 2 === 0 ? "done" : "to-do",
+          assigneeIds: [userId],
         })
-        await ctx.db.patch("tasks", taskId, { assigneeIds: [userId] })
-        await ctx.db.insert("taskLabelAssignments", { taskId, labelId })
+        await ctx.db.insert("taskLabelAssignments", {
+          phaseId,
+          taskId,
+          labelId,
+        })
         taskIds.push(taskId)
       }
       return taskIds

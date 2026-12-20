@@ -14,6 +14,7 @@ import {
   insertBlankCompetition,
   insertCompetitionPhase,
   insertSeedTask,
+  insertSeedBlocker,
 } from "@/convex/testHelpers"
 
 const TEST_TODAY = "2026-06-08"
@@ -88,7 +89,7 @@ describe("task blockers", () => {
             : { blockedTaskId: leaf, blockingTaskId: hub }
         }
         for (let i = 0; i < 49; i++) {
-          await ctx.db.insert("taskBlockers", await edge(String(i)))
+          await insertSeedBlocker(ctx, await edge(String(i)))
         }
         return { last: await edge("b"), extra: await edge("c") }
       })
@@ -233,7 +234,7 @@ describe("task blockers", () => {
         status: "in-progress",
       })
 
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: blockedId,
         blockingTaskId: blockingId,
       })
@@ -347,7 +348,7 @@ describe("task blockers", () => {
         status: "in-progress",
       })
 
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: childId,
         blockingTaskId: blockingId,
       })
@@ -452,11 +453,11 @@ describe("task blockers", () => {
       })
 
       await Promise.all([
-        ctx.db.insert("taskBlockers", {
+        insertSeedBlocker(ctx, {
           blockedTaskId: childId,
           blockingTaskId: doneBlockerId,
         }),
-        ctx.db.insert("taskBlockers", {
+        insertSeedBlocker(ctx, {
           blockedTaskId: childId,
           blockingTaskId: openBlockerId,
         }),
@@ -613,7 +614,7 @@ describe("task blockers", () => {
         status: "in-progress",
       })
 
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: blockedChildId,
         blockingTaskId,
       })
@@ -666,11 +667,11 @@ describe("task blockers", () => {
       })
 
       await Promise.all([
-        ctx.db.insert("taskBlockers", {
+        insertSeedBlocker(ctx, {
           blockedTaskId: middleId,
           blockingTaskId: upstreamId,
         }),
-        ctx.db.insert("taskBlockers", {
+        insertSeedBlocker(ctx, {
           blockedTaskId: downstreamId,
           blockingTaskId: middleId,
         }),

@@ -11,7 +11,6 @@ import type { Doc, Id } from "@/convex/_generated/dataModel"
 import {
   tasksByRoot,
   tasksByPhase,
-  taskIndexesReady,
   loadStatusRelations,
   loadPhaseStatusRelations,
 } from "@/convex/tasks/readIndex"
@@ -89,20 +88,6 @@ async function homeCandidates(
     return { tasks: tasks.flat(), phases }
   }
 
-  if (!access.canReadAllTasks && !(await taskIndexesReady(ctx))) {
-    const [tasks, relations] = await Promise.all([
-      collectAll(ctx, "tasks"),
-      loadStatusRelations(ctx),
-    ])
-    return {
-      tasks,
-      relations,
-      loadedPhases: new Map<
-        Id<"competitions"> | Id<"projects">,
-        Doc<"phases">[]
-      >(),
-    }
-  }
   const [{ tasks, loadedPhases }, globalRelations] = await Promise.all([
     listRootAndParticipantTasks(ctx, principal, access, competitionTasks),
     access.canReadAllTasks ? loadStatusRelations(ctx) : null,

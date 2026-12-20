@@ -1325,7 +1325,8 @@ describe("status and review notifications", () => {
   test("awaiting review posts to user reviewer and competition channel", async () => {
     const t = convexTest(schema, modules)
     const { taskId, actorId } = await t.run(async (ctx) => {
-      const { taskId, competitionId } = await seedTaskInCompetition(ctx)
+      const { taskId, competitionId, phaseId } =
+        await seedTaskInCompetition(ctx)
       const actorId = await insertLinkedUser(ctx, "Actor", "discord-actor")
       const reviewerId = await insertLinkedUser(
         ctx,
@@ -1344,6 +1345,7 @@ describe("status and review notifications", () => {
         },
       })
       await ctx.db.insert("taskReviewers", {
+        phaseId,
         taskId,
         reviewer: { type: "users", id: reviewerId },
         approvedAt: null,
@@ -1351,6 +1353,7 @@ describe("status and review notifications", () => {
       })
       const teamId = await ensureTeamByName(ctx, TEAM_NAMES.DELEGATES)
       await ctx.db.insert("taskReviewers", {
+        phaseId,
         taskId,
         reviewer: { type: "teams", id: teamId },
         approvedAt: null,

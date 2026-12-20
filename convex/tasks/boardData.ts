@@ -12,9 +12,7 @@ import {
   tasksByRoot,
   tasksByPhase,
   assignedPhaseIds,
-  hasIndexedRelations,
   loadBoardPhaseRelations,
-  taskIndexesReady,
 } from "@/convex/tasks/readIndex"
 
 interface BoardScope {
@@ -44,7 +42,7 @@ async function participantPhases(ctx: QueryCtx, principal: Principal) {
     ),
   ])
   for (const task of owned.flat()) ids.add(task.rootPhase.id)
-  for (const { phaseId } of reviews.flat()) if (phaseId) ids.add(phaseId)
+  for (const { phaseId } of reviews.flat()) ids.add(phaseId)
   return ids
 }
 
@@ -107,7 +105,7 @@ async function loadBoardScope(
       type: "competitions",
       id: competitionId,
     }).collect()
-  if (assignedToMe && (await taskIndexesReady(ctx))) {
+  if (assignedToMe) {
     return listTasksForPhases(ctx, await assignedPhaseIds(ctx, userId))
   }
   if (teamId) {
@@ -117,7 +115,7 @@ async function loadBoardScope(
       new Set(owned.map((task) => task.rootPhase.id))
     )
   }
-  return assignedToMe ? collectAll(ctx, "tasks") : null
+  return null
 }
 
 async function loadAllBoardTasks(ctx: QueryCtx) {
@@ -190,9 +188,7 @@ async function boardSelection(
     const phaseIds = new Set(candidates.map((task) => task.rootPhase.id))
     const [roots, relations] = await Promise.all([
       loadBoardRoots(ctx, candidates),
-      hasIndexedRelations(scopedTasks)
-        ? loadBoardPhaseRelations(ctx, phaseIds)
-        : loadStatusRelations(ctx),
+      loadBoardPhaseRelations(ctx, phaseIds),
     ])
     const access = await loadBoardAccess(ctx, principal, roots)
     return { tasks: scopedTasks, candidates, roots, access, relations }
@@ -213,7 +209,7 @@ async function boardSelection(
   ])
   const roots = { competitions, projects }
   const access = await loadBoardAccess(ctx, principal, roots)
-  if (access.canReadAllTasks || !(await taskIndexesReady(ctx))) {
+  if (access.canReadAllTasks) {
     return { ...(await loadAllBoardTasks(ctx)), roots, access }
   }
 

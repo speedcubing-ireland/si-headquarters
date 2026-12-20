@@ -3,7 +3,6 @@ import {
   tasksByRoot,
   tasksByParent,
   tasksByPhase,
-  hasIndexedRelations,
   loadPhaseRelations,
   loadPhaseReviews,
 } from "@/convex/tasks/readIndex"
@@ -187,9 +186,10 @@ async function preloadTree(
   loadRelations: LoadPhaseRelations = loadPhaseRelations
 ): Promise<TaskReader> {
   if (tasks.length > PRELOAD_LIMIT) return createTaskReader(ctx)
-  const relations = hasIndexedRelations(tasks)
-    ? await loadRelations(ctx, new Set(tasks.map((task) => task.rootPhase.id)))
-    : undefined
+  const relations = await loadRelations(
+    ctx,
+    new Set(tasks.map((task) => task.rootPhase.id))
+  )
   return createTaskReader(ctx, tasks, relations, phaseIds)
 }
 
@@ -211,8 +211,7 @@ export async function createTaskPageReader(
     section === "header"
       ? task.parent
       : ({ type: "tasks", id: task._id } as const)
-  if (parent.type !== "tasks" || !task.readIndexVersion)
-    return createTaskReader(ctx)
+  if (parent.type !== "tasks") return createTaskReader(ctx)
   const children = await tasksByParent(ctx, parent).take(
     MIN_CHILDREN_FOR_PHASE_READ
   )

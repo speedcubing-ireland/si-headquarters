@@ -6,6 +6,7 @@ import {
   insertBlankCompetition,
   insertCompetitionPhase,
   insertSeedTask,
+  insertSeedBlocker,
   withVolunteerTestClient,
 } from "@/convex/testHelpers"
 import { modules } from "@/convex/test.setup"
@@ -42,6 +43,7 @@ describe("task deletion", () => {
         integrationIds: ["canva.certificates"],
       })
       const childId = await insertSeedTask(ctx, {
+        assigneeIds: [userId],
         parent: { type: "tasks", id: taskId },
         order: "a",
         status: "to-do",
@@ -51,30 +53,30 @@ describe("task deletion", () => {
         order: "b",
         status: "to-do",
       })
-      await ctx.db.patch("tasks", childId, { assigneeIds: [userId] })
-      await ctx.db.insert("taskAssignees", { taskId: childId, userId, phaseId })
       const labelId = await ctx.db.insert("taskLabels", {
         code: "ops",
         name: "Ops",
         color: "sky",
       })
-      await ctx.db.insert("taskLabelAssignments", { taskId, labelId })
+      await ctx.db.insert("taskLabelAssignments", { phaseId, taskId, labelId })
       await ctx.db.insert("taskReviewers", {
+        phaseId,
         taskId,
         reviewer: { type: "users", id: userId },
         approvedAt: null,
         approvedBy: null,
       })
       await ctx.db.insert("taskReviewOverrides", {
+        phaseId,
         taskId,
         overriddenAt: Date.now(),
         overriddenBy: userId,
       })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockingTaskId: taskId,
         blockedTaskId: outsideTaskId,
       })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockingTaskId: outsideTaskId,
         blockedTaskId: childId,
       })

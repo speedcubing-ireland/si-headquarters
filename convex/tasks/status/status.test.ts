@@ -10,6 +10,7 @@ import {
   insertBlankCompetition,
   insertCompetitionPhase,
   insertSeedTask,
+  seedTaskPhaseId,
   seedPhaseTask,
   insertTestUser,
   seedVolunteerTestUser,
@@ -209,6 +210,7 @@ describe("Task logic flow", () => {
           const assigneeId = await insertTestUser(ctx, "Assignee User")
           await Promise.all([
             ctx.db.insert("taskLabelAssignments", {
+              phaseId: await seedTaskPhaseId(ctx, stepId),
               taskId: stepId,
               labelId,
             }),
@@ -498,6 +500,7 @@ describe("Task logic flow", () => {
         })
         for (const taskId of [completedStepId, cancelledStepId]) {
           await ctx.db.insert("taskReviewers", {
+            phaseId: await seedTaskPhaseId(ctx, taskId),
             taskId,
             reviewer: { type: "users", id: reviewerId },
             approvedAt: Date.now(),
@@ -2202,6 +2205,7 @@ describe("Regression coverage", () => {
             status: "backlog",
           })
           await ctx.db.insert("taskReviewers", {
+            phaseId: await seedTaskPhaseId(ctx, firstStepId),
             taskId: firstStepId,
             reviewer: { type: "users", id: reviewerId },
             approvedAt: null,
@@ -2285,6 +2289,7 @@ describe("Regression coverage", () => {
             status: "in-progress",
           })
           await ctx.db.insert("taskReviewers", {
+            phaseId: await seedTaskPhaseId(ctx, firstStepId),
             taskId: firstStepId,
             reviewer: { type: "users", id: reviewerId },
             approvedAt: Date.now(),
@@ -2345,6 +2350,7 @@ describe("Regression coverage", () => {
             status: "in-progress",
           })
           await ctx.db.insert("taskReviewers", {
+            phaseId: await seedTaskPhaseId(ctx, firstStepId),
             taskId: firstStepId,
             reviewer: { type: "users", id: reviewerId },
             approvedAt: Date.now(),
@@ -2412,6 +2418,7 @@ describe("Regression coverage", () => {
           status: "to-do",
         })
         await ctx.db.insert("taskReviewers", {
+          phaseId: await seedTaskPhaseId(ctx, firstStepId),
           taskId: firstStepId,
           reviewer: { type: "users", id: reviewerId },
           approvedAt: Date.now(),
@@ -2517,12 +2524,14 @@ describe("Regression coverage", () => {
             status: "in-progress",
           })
           await ctx.db.insert("taskReviewers", {
+            phaseId: await seedTaskPhaseId(ctx, firstStepId),
             taskId: firstStepId,
             reviewer: { type: "users", id: reviewerId },
             approvedAt: null,
             approvedBy: null,
           })
           await ctx.db.insert("taskReviewOverrides", {
+            phaseId: await seedTaskPhaseId(ctx, firstStepId),
             taskId: firstStepId,
             overriddenAt: Date.now(),
             overriddenBy: actorId,

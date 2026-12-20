@@ -16,6 +16,7 @@ function makeParts(
     "overriddenAt" | "overriddenBy"
   > | null = null
 ): TaskReviewParts {
+  const phaseId = "fakePhaseId" as Id<"phases">
   const taskId = "fakeTaskId" as Id<"tasks">
   return {
     reviewers: reviewers.map((r, i) => ({
@@ -23,6 +24,7 @@ function makeParts(
       _id: `rev${String(i)}` as Id<"taskReviewers">,
       _creationTime: 0,
       taskId,
+      phaseId,
     })),
     override: override
       ? {
@@ -30,6 +32,7 @@ function makeParts(
           _id: "fakeOverrideId" as Id<"taskReviewOverrides">,
           _creationTime: 0,
           taskId,
+          phaseId,
         }
       : null,
   }

@@ -9,6 +9,8 @@ import { TEAM_NAMES } from "@/convex/permissions/shared"
 import schema from "@/convex/schema"
 import {
   insertSeedTask,
+  seedTaskPhaseId,
+  insertSeedBlocker,
   insertBlankCompetition,
   insertBlankProject,
   insertCompetitionPhase,
@@ -173,23 +175,26 @@ describe("dashboard home", () => {
         status: "cancelled",
       })
 
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: blockedTargetTaskId,
         blockingTaskId: assignedBlockingTaskId,
       })
       await ctx.db.insert("taskReviewers", {
+        phaseId: await seedTaskPhaseId(ctx, reviewTaskId),
         taskId: reviewTaskId,
         reviewer: { type: "users", id: userId },
         approvedAt: null,
         approvedBy: null,
       })
       await ctx.db.insert("taskReviewers", {
+        phaseId: await seedTaskPhaseId(ctx, globalReviewTaskId),
         taskId: globalReviewTaskId,
         reviewer: { type: "users", id: otherUserId },
         approvedAt: null,
         approvedBy: null,
       })
       await ctx.db.insert("taskReviewers", {
+        phaseId: await seedTaskPhaseId(ctx, assignedAwaitingOtherReviewTaskId),
         taskId: assignedAwaitingOtherReviewTaskId,
         reviewer: { type: "users", id: otherUserId },
         approvedAt: null,
@@ -286,6 +291,7 @@ describe("dashboard home", () => {
         status: "awaiting-review",
       })
       await ctx.db.insert("taskReviewers", {
+        phaseId: await seedTaskPhaseId(ctx, teamTaskId),
         taskId: teamTaskId,
         reviewer: { type: "teams", id: volunteerTeam._id },
         approvedAt: null,
@@ -465,7 +471,7 @@ describe("dashboard home", () => {
         order: "b",
         status: "to-do",
       })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: riskyBlockedTaskId,
         blockingTaskId: riskyBlockingTaskId,
       })
@@ -548,6 +554,7 @@ describe("dashboard home", () => {
         assigneeIds: [userId],
       })
       await ctx.db.insert("taskReviewers", {
+        phaseId: await seedTaskPhaseId(ctx, earlyReviewTaskId),
         taskId: earlyReviewTaskId,
         reviewer: { type: "users", id: userId },
         approvedAt: null,
@@ -602,7 +609,7 @@ describe("dashboard home", () => {
         order: "c",
         status: "to-do",
       })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: blockedTargetTaskId,
         blockingTaskId: blockingBacklogTaskId,
       })
@@ -839,7 +846,7 @@ describe("dashboard home", () => {
         order: "d",
         status: "to-do",
       })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: blockedTaskId,
         blockingTaskId: blockingTaskId,
       })

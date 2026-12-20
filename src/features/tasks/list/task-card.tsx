@@ -1,6 +1,5 @@
 import { useTaskFields } from "@/features/tasks/use-task-fields"
 import { memo } from "react"
-import { DeferredTask } from "@/features/tasks/components/deferred-task"
 import { SELECTOR_ICON_BUTTON_HOVER_CLASS } from "@/components/data-selectors/selector-layout"
 import * as TaskAssigneeSelector from "@/components/data-selectors/task-assignee-selector"
 import * as TaskDateSelector from "@/components/data-selectors/task-date-selector"
@@ -87,25 +86,7 @@ function TaskCardControls({ row }: { row: TaskBoardRow }) {
   )
 }
 
-export const TaskCard = memo(function TaskCard({
-  row,
-  defer = false,
-}: {
-  row: TaskBoardRow
-  defer?: boolean
-}) {
-  return (
-    <DeferredTask
-      defer={defer}
-      row={row}
-      className="block h-28 truncate rounded-xl border bg-card p-3 text-sm font-medium"
-    >
-      <TaskCardContent row={row} />
-    </DeferredTask>
-  )
-})
-
-function TaskCardContent({ row }: { row: TaskBoardRow }) {
+export const TaskCard = memo(function TaskCard({ row }: { row: TaskBoardRow }) {
   return (
     <Card
       size="sm"
@@ -134,4 +115,4 @@ function TaskCardContent({ row }: { row: TaskBoardRow }) {
       <TaskCardControls row={row} />
     </Card>
   )
-}
+})

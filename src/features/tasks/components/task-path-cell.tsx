@@ -1,10 +1,7 @@
 import type { useTaskFields } from "@/features/tasks/use-task-fields"
 import {
-  buildTaskPathCandidates,
   DEFAULT_TASK_PATH_FONT,
-  getLabelCandidatesFromInput,
-  selectTaskPathLayout,
-  type TaskPathLayoutInput,
+  resolveTaskPathLayout,
 } from "@/components/data-views/task-path-layout"
 import * as TaskLabelSelector from "@/components/data-selectors/task-label-selector"
 import type { TaskInlineRow } from "@/convex/tasks/inlineRow"
@@ -60,47 +57,31 @@ export function TaskPathCell({
   const [rootRef, rootMeasurement] = useMeasuredElement(DEFAULT_TASK_PATH_FONT)
   const primaryLabel = row.labels.at(0)
 
-  const pathInput = useMemo((): TaskPathLayoutInput => {
-    return {
-      taskTitle: row.task.name,
-      subtaskTitle: row.parent?.name ?? "",
-      subtaskIndicator: subtaskProgressText(row.statusView.progress),
-      hasBlockIndicator: row.openBlockers.length > 0,
-      labels: {
-        count: row.labels.length,
-        primaryName: primaryLabel?.name,
-      },
-      textFont: rootMeasurement.font,
-      subtaskTitleId: row.parent?.id ?? null,
-    }
-  }, [
-    primaryLabel?.name,
-    rootMeasurement.font,
-    row.openBlockers.length,
-    row.labels.length,
-    row.parent,
-    row.statusView.progress,
-    row.task.name,
-  ])
-
-  const pathCandidates = useMemo(
-    () => buildTaskPathCandidates(pathInput),
-    [pathInput]
-  )
-
-  const labelCandidates = useMemo(
-    () => getLabelCandidatesFromInput(pathInput),
-    [pathInput]
-  )
-
   const layout = useMemo(
     () =>
-      selectTaskPathLayout(
-        pathCandidates,
-        labelCandidates,
-        Math.max(0, rootMeasurement.width - TASK_PATH_CELL_TRAILING_PADDING_PX)
+      resolveTaskPathLayout(
+        {
+          taskTitle: row.task.name,
+          subtaskTitle: row.parent?.name ?? "",
+          subtaskIndicator: subtaskProgressText(row.statusView.progress),
+          hasBlockIndicator: row.openBlockers.length > 0,
+          labels: {
+            count: row.labels.length,
+            primaryName: primaryLabel?.name,
+          },
+          textFont: rootMeasurement.font,
+        },
+        rootMeasurement.width - TASK_PATH_CELL_TRAILING_PADDING_PX
       ),
-    [labelCandidates, pathCandidates, rootMeasurement.width]
+    [
+      primaryLabel?.name,
+      rootMeasurement,
+      row.openBlockers.length,
+      row.labels.length,
+      row.parent?.name,
+      row.statusView.progress,
+      row.task.name,
+    ]
   )
 
   const showLabelTooltip =

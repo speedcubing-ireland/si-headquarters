@@ -15,6 +15,7 @@ import {
   insertBlankCompetition,
   insertCompetitionPhase,
   insertSeedTask,
+  seedTaskPhaseId,
   seedVolunteerTestUser,
   withVolunteerTestClient,
 } from "@/convex/testHelpers"
@@ -395,6 +396,7 @@ describe("task reviews", () => {
     })
     await t.run(async (ctx) => {
       await ctx.db.insert("taskReviewers", {
+        phaseId: await seedTaskPhaseId(ctx, taskId),
         taskId,
         reviewer: { type: "users", id: disabledId },
         approvedAt: null,
@@ -516,6 +518,7 @@ describe("task reviews", () => {
           `Reviewer ${String(index)}`
         )
         await ctx.db.insert("taskReviewers", {
+          phaseId: await seedTaskPhaseId(ctx, taskId),
           taskId,
           reviewer: { type: "users", id: reviewerId },
           approvedAt: null,

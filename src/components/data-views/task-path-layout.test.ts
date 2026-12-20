@@ -4,7 +4,6 @@ import {
   DEFAULT_TASK_PATH_FONT,
   getLabelCandidateTexts,
   measureIndicatorsWidth,
-  measurePathWidth,
   resolveTaskPathLayout,
   selectTaskPathLayout,
 } from "./task-path-layout"
@@ -35,13 +34,6 @@ const testGlobal = globalThis as unknown as {
 testGlobal.OffscreenCanvas ??= TestOffscreenCanvas
 
 describe("getLabelCandidateTexts", () => {
-  test("keeps legacy compact count labels without ellipsis candidates", () => {
-    expect(getLabelCandidateTexts("+2 Labels", "+2")).toEqual([
-      "+2 Labels",
-      "+2",
-    ])
-  })
-
   test("truncates a single label to four graphemes before count fallback", () => {
     expect(
       getLabelCandidateTexts({ count: 1, primaryName: "Purchasing" })
@@ -76,29 +68,27 @@ describe("getLabelCandidateTexts", () => {
   })
 })
 
-describe("measurePathWidth", () => {
+describe("task path width", () => {
   test("groups progress and block indicators into one flex segment", () => {
-    const textFont = DEFAULT_TASK_PATH_FONT
-    const shared = {
-      task: "New subtask",
-      subtask: "",
-      textFont,
+    function measurePathWidth(
+      subtaskIndicator: string | null,
+      hasBlockIndicator: boolean
+    ) {
+      return resolveTaskPathLayout(
+        {
+          taskTitle: "New subtask",
+          subtaskTitle: "",
+          labels: { count: 0 },
+          textFont: DEFAULT_TASK_PATH_FONT,
+          subtaskIndicator,
+          hasBlockIndicator,
+        },
+        400
+      ).pathWidth
     }
-    const taskOnly = measurePathWidth({
-      ...shared,
-      subtaskIndicator: "1/1",
-      hasBlockIndicator: true,
-    })
-    const progressOnly = measurePathWidth({
-      ...shared,
-      subtaskIndicator: "1/1",
-      hasBlockIndicator: false,
-    })
-    const blockOnly = measurePathWidth({
-      ...shared,
-      subtaskIndicator: null,
-      hasBlockIndicator: true,
-    })
+    const taskOnly = measurePathWidth("1/1", true)
+    const progressOnly = measurePathWidth("1/1", false)
+    const blockOnly = measurePathWidth(null, true)
     expect(measureIndicatorsWidth("1/1", true)).toBe(
       measureIndicatorsWidth("1/1", false) +
         measureIndicatorsWidth(null, true) +
@@ -118,17 +108,17 @@ describe("buildTaskPathCandidates", () => {
     subtaskIndicator = null,
     subtaskTitle = "Design Certificates Long Ah Name Hello Task",
     taskTitle = "New subtask",
-    subtaskTitleId = "parent",
   }: Partial<Parameters<typeof buildTaskPathCandidates>[0]> = {}) {
-    return buildTaskPathCandidates({
-      taskTitle,
-      subtaskTitle,
-      subtaskIndicator,
-      hasBlockIndicator,
-      labels,
-      textFont: DEFAULT_TASK_PATH_FONT,
-      subtaskTitleId,
-    })
+    return Array.from(
+      buildTaskPathCandidates({
+        taskTitle,
+        subtaskTitle,
+        subtaskIndicator,
+        hasBlockIndicator,
+        labels,
+        textFont: DEFAULT_TASK_PATH_FONT,
+      })
+    )
   }
 
   function resolveAtWidth(
@@ -140,7 +130,6 @@ describe("buildTaskPathCandidates", () => {
         ...input,
         labels: input.labels ?? { count: 0 },
         textFont: DEFAULT_TASK_PATH_FONT,
-        subtaskTitleId: input.subtaskTitleId ?? "parent",
         taskTitle: input.taskTitle ?? "New subtask",
         subtaskTitle: input.subtaskTitle ?? "",
         subtaskIndicator: input.subtaskIndicator ?? null,
@@ -149,6 +138,16 @@ describe("buildTaskPathCandidates", () => {
       width
     )
   }
+
+  test("keeps the full title and compact label until the first width measurement", () => {
+    expect(
+      resolveAtWidth({
+        width: 0,
+        taskTitle: "Review registrations",
+        labels: { count: 1, primaryName: "Operations" },
+      })
+    ).toMatchObject({ taskText: "Review registrations", labelText: "+1" })
+  })
 
   test("caps the parent segment before truncating the focal task", () => {
     const candidates = buildCandidates()
@@ -207,15 +206,16 @@ describe("buildTaskPathCandidates", () => {
   })
 
   test("keeps direct subtask view rows on task-only truncation", () => {
-    const candidates = buildTaskPathCandidates({
-      taskTitle: "Design Certificates Long Ah Name Hello Task",
-      subtaskTitle: "",
-      subtaskIndicator: "0/4",
-      hasBlockIndicator: true,
-      labels: { count: 0 },
-      textFont: DEFAULT_TASK_PATH_FONT,
-      subtaskTitleId: null,
-    })
+    const candidates = Array.from(
+      buildTaskPathCandidates({
+        taskTitle: "Design Certificates Long Ah Name Hello Task",
+        subtaskTitle: "",
+        subtaskIndicator: "0/4",
+        hasBlockIndicator: true,
+        labels: { count: 0 },
+        textFont: DEFAULT_TASK_PATH_FONT,
+      })
+    )
     const firstTruncated = candidates.find(
       (candidate) =>
         candidate.taskText.endsWith("...") &&
@@ -318,7 +318,6 @@ describe("buildTaskPathCandidates", () => {
       subtaskIndicator: "1/1",
       hasBlockIndicator: true,
       labels: { count: 1, primaryName: "MECC26" },
-      subtaskTitleId: null,
       width: 191,
     })
 
@@ -336,7 +335,6 @@ describe("buildTaskPathCandidates", () => {
         subtaskIndicator: "1/1",
         hasBlockIndicator: true,
         labels: { count: 1, primaryName: "MECC26" },
-        subtaskTitleId: null,
         width,
       })
     )

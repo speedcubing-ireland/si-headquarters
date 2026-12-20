@@ -9,6 +9,7 @@ import {
   ensureVolunteerMembership,
   insertCompetitionPhase,
   insertSeedTask,
+  insertSeedBlocker,
 } from "@/convex/testHelpers"
 import { modules } from "@/convex/test.setup"
 import { convexTest } from "convex-test"
@@ -288,11 +289,11 @@ describe("competition queries", () => {
         status: "in-progress",
       })
 
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: doneWithBlockerId,
         blockingTaskId: openBlockerId,
       })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: openBlockedId,
         blockingTaskId: completedBlockerId,
       })
@@ -339,7 +340,7 @@ describe("competition queries", () => {
         status: "in-progress",
       })
 
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: blockedId,
         blockingTaskId: blockerId,
       })

@@ -1,130 +1,19 @@
 import { convexTest } from "convex-test"
-import { z } from "zod"
-import migrations from "@convex-dev/migrations/test"
-import { expect, test, vi } from "vitest"
-import { api, internal } from "@/convex/_generated/api"
+import { expect, test } from "vitest"
+import { api } from "@/convex/_generated/api"
 import schema from "@/convex/schema"
 import { modules } from "@/convex/test.setup"
 import {
   insertBlankCompetition,
   insertCompetitionPhase,
   insertSeedTask,
+  insertSeedBlocker,
   insertTestUser,
   linkOwnerDiscordChannel,
   withVolunteerTestClient,
 } from "@/convex/testHelpers"
-import { reindexTask } from "@/convex/tasks/model"
 
 const today = "2026-12-19"
-const migration = internal.tasks.migrations.backfillTaskIndexes
-const batchResult = z.object({
-  continueCursor: z.string(),
-  isDone: z.boolean(),
-  processed: z.number(),
-})
-const firstBatch = { oneBatchOnly: true, cursor: null, dryRun: false }
-
-test("a rolled-back, partial, resumed or repeated backfill preserves board, tree and Home results", async () => {
-  const t = convexTest({ schema, modules, transactionLimits: true })
-  const { client, userId } = await withVolunteerTestClient(t)
-  const { id, phaseId, taskId } = await t.run(async (ctx) => {
-    const id = await insertBlankCompetition(ctx)
-    const phaseId = await insertCompetitionPhase(ctx, id, "First", "a")
-    const otherPhase = await insertCompetitionPhase(ctx, id, "Second", "b")
-    await ctx.db.patch("competitions", id, { phaseId })
-    const taskId = await insertSeedTask(ctx, {
-      parent: { type: "phases", id: phaseId },
-      order: "a",
-      status: "to-do",
-    })
-    await ctx.db.patch("tasks", taskId, { assigneeIds: [userId, userId] })
-    const labelId = await ctx.db.insert("taskLabels", {
-      code: "OPS",
-      name: "Operations",
-      color: "slate",
-    })
-    await ctx.db.insert("taskLabelAssignments", { taskId, labelId })
-    await ctx.db.insert("taskReviewers", {
-      taskId,
-      reviewer: { type: "users", id: userId },
-      approvedAt: null,
-      approvedBy: null,
-    })
-    await ctx.db.insert("taskReviewOverrides", {
-      taskId,
-      overriddenBy: userId,
-      overriddenAt: 1,
-    })
-    const other = await insertSeedTask(ctx, {
-      parent: { type: "phases", id: otherPhase },
-      order: "a",
-      status: "to-do",
-    })
-    const sibling = await insertSeedTask(ctx, {
-      parent: { type: "phases", id: phaseId },
-      order: "b",
-      status: "to-do",
-    })
-    await ctx.db.insert("taskBlockers", {
-      blockedTaskId: taskId,
-      blockingTaskId: sibling,
-    })
-    await ctx.db.insert("taskBlockers", {
-      blockedTaskId: taskId,
-      blockingTaskId: other,
-    })
-    await ctx.db.insert("taskBlockers", {
-      blockedTaskId: other,
-      blockingTaskId: sibling,
-    })
-    return { id, phaseId, taskId }
-  })
-  const results = async () => ({
-    page: await client.query(api.tasks.queries.getPageRoot, { id: taskId }),
-    mine: await client.query(api.tasks.board.listForBoard, {
-      assignedToMe: true,
-    }),
-    phase: await client.query(api.tasks.board.listForBoard, { phaseId }),
-    root: await client.query(api.tasks.board.listForBoard, {
-      competitionId: id,
-    }),
-    tree: await client.query(api.tasks.queries.getSubtaskView, {
-      owner: { type: "competitions", id },
-      today,
-    }),
-    home: await client.query(api.dashboard.queries.getHome, { today }),
-  })
-  const before = await results()
-  expect(before.mine).toHaveLength(1)
-  expect(before.mine[0].openBlockers.length).toBe(2)
-  await expect(
-    t.mutation(migration, { ...firstBatch, dryRun: true })
-  ).rejects.toThrow("DRY RUN")
-  expect(await t.query(internal.tasks.migrations.ready, {})).toBe(false)
-  const edges = async () =>
-    await t.run(async (ctx) => await ctx.db.query("taskAssignees").collect())
-  expect(await edges()).toEqual([])
-  const batch = batchResult.parse(
-    await t.mutation(migration, { ...firstBatch, batchSize: 1 })
-  )
-  expect(batch.isDone).toBe(false)
-  expect(await t.query(internal.tasks.migrations.ready, {})).toBe(false)
-  expect(await results()).toEqual(before)
-  const last = batchResult.parse(
-    await t.mutation(migration, {
-      ...firstBatch,
-      cursor: batch.continueCursor,
-    })
-  )
-  expect(last.isDone).toBe(true)
-  expect(await t.query(internal.tasks.migrations.ready, {})).toBe(true)
-  expect(await results()).toEqual(before)
-  const indexed = await edges()
-  expect(indexed).toHaveLength(1)
-  await t.mutation(migration, firstBatch)
-  expect(await edges()).toEqual(indexed)
-  expect(await results()).toEqual(before)
-})
 
 test("task writes maintain both blocker endpoints, descendants and unique assignment rows", async () => {
   const t = convexTest({ schema, modules, transactionLimits: true })
@@ -196,7 +85,6 @@ test("task writes maintain both blocker endpoints, descendants and unique assign
     blockedTaskId: fixed,
     blockingTaskId: root,
   })
-  expect(await t.query(internal.tasks.migrations.ready, {})).toBe(true)
   const mine = async () =>
     await client.query(api.tasks.board.listForBoard, { assignedToMe: true })
   expect((await mine()).map((row) => row.task._id)).toEqual([root, child])
@@ -236,7 +124,12 @@ test("task writes maintain both blocker endpoints, descendants and unique assign
   expect((await mine()).map((row) => row.phaseId)).toEqual([first, second])
   await client.mutation(api.tasks.mutations.setTaskAssignees, {
     id: child,
-    assigneeIds: [other, other],
+    assigneeIds: [userId, other, other],
+  })
+  expect((await mine()).map((row) => row.task._id)).toEqual([root, child])
+  await client.mutation(api.tasks.mutations.setTaskAssignees, {
+    id: child,
+    assigneeIds: [other],
   })
   await client.mutation(api.tasks.mutations.setTaskAssignees, {
     id: root,
@@ -262,22 +155,20 @@ test("scoped reads stay independent of unrelated task and review volume and tree
     )
     for (let i = 0; i < 120; i++) {
       const taskId = await insertSeedTask(ctx, {
+        assigneeIds: i === 0 ? [userId] : null,
         parent: { type: "phases", id: i < 30 ? phaseId : unrelated },
         order: String(i),
         status: "to-do",
       })
-      if (i === 0)
-        await ctx.db.patch("tasks", taskId, { assigneeIds: [userId] })
       if (i >= 30)
         await ctx.db.insert("taskReviewers", {
           taskId,
+          phaseId: unrelated,
           reviewer: { type: "users", id: userId },
           approvedAt: null,
           approvedBy: null,
         })
     }
-    for (const task of await ctx.db.query("tasks").collect())
-      await reindexTask(ctx, task)
     return id
   })
   await client.run(async (ctx) => {
@@ -302,7 +193,7 @@ test("scoped reads stay independent of unrelated task and review volume and tree
 test("Home skips only dormant future template phases, keeping overdue, flow and blocker context", async () => {
   const t = convexTest({ schema, modules, transactionLimits: true })
   const { client, userId } = await withVolunteerTestClient(t)
-  const { current, target, flow, active, earlier } = await t.run(
+  const { current, target, flow, active, earlier, step } = await t.run(
     async (ctx) => {
       const id = await insertBlankCompetition(ctx)
       const previous = await insertCompetitionPhase(ctx, id, "Past", "a")
@@ -312,10 +203,10 @@ test("Home skips only dormant future template phases, keeping overdue, flow and 
       await ctx.db.patch("phases", previous, { templateKey: "concept" })
       await ctx.db.patch("phases", future, { templateKey: "announced" })
       const earlier = await insertSeedTask(ctx, {
+        assigneeIds: [userId],
         parent: { type: "phases", id: previous },
         order: "a",
       })
-      await ctx.db.patch("tasks", earlier, { assigneeIds: [userId] })
       const active = await insertSeedTask(ctx, {
         parent: { type: "phases", id: current },
         order: "a",
@@ -328,21 +219,24 @@ test("Home skips only dormant future template phases, keeping overdue, flow and 
         order: "a",
       })
       const step = await insertSeedTask(ctx, {
+        assigneeIds: [userId],
         parent: { type: "tasks", id: flow },
         order: "a",
       })
-      await ctx.db.patch("tasks", step, { assigneeIds: [userId] })
-      await ctx.db.insert("taskBlockers", {
+      await insertSeedBlocker(ctx, {
         blockedTaskId: active,
         blockingTaskId: flow,
       })
       for (let i = 0; i < 20; i++)
         await insertSeedTask(ctx, { parent, order: "b" + String(i) })
-      const target = await insertSeedTask(ctx, { parent, order: "c" })
-      await ctx.db.patch("tasks", target, { assigneeIds: [userId] })
+      const target = await insertSeedTask(ctx, {
+        assigneeIds: [userId],
+        parent,
+        order: "c",
+      })
       for (let i = 0; i < 20; i++)
         await insertSeedTask(ctx, { parent, order: "d" + String(i) })
-      return { current, target, flow, active, earlier }
+      return { current, target, flow, active, earlier, step }
     }
   )
   async function measure(templated: boolean) {
@@ -391,56 +285,17 @@ test("Home skips only dormant future template phases, keeping overdue, flow and 
     await ctx.db.patch("tasks", target, {
       statusIntent: { type: "manual", status: "backlog" },
     })
-    await ctx.db.patch("tasks", flow, { assigneeIds: [userId] })
-    await ctx.db.patch("tasks", active, { assigneeIds: [userId] })
-    const [step] = await ctx.db
-      .query("tasks")
-      .withIndex("by_parent_type_and_parent_id_and_order", (q) =>
-        q.eq("parent.type", "tasks").eq("parent.id", flow)
-      )
-      .collect()
-    await ctx.db.patch("tasks", step._id, { status: "done" })
+    await ctx.db.patch("tasks", step, { status: "done" })
   })
+  for (const id of [flow, active])
+    await client.mutation(api.tasks.mutations.setTaskAssignees, {
+      id,
+      assigneeIds: [userId],
+    })
   expect((await measure(true)).home).toEqual((await measure(false)).home)
 })
 
-test("the migration component schedules all batches and can restart safely", async () => {
-  const t = convexTest({ schema, modules, transactionLimits: true })
-  migrations.register(t)
-  const { userId } = await withVolunteerTestClient(t)
-  await t.run(async (ctx) => {
-    const phaseId = await insertCompetitionPhase(
-      ctx,
-      await insertBlankCompetition(ctx),
-      "Main",
-      "a"
-    )
-    for (let i = 0; i < 13; i++) {
-      const taskId = await insertSeedTask(ctx, {
-        parent: { type: "phases", id: phaseId },
-        order: String(i),
-      })
-      await ctx.db.patch("tasks", taskId, { assigneeIds: [userId] })
-    }
-  })
-  vi.useFakeTimers()
-  try {
-    for (const args of [{}, { reset: true }]) {
-      await t.mutation(migration, args)
-      await t.finishAllScheduledFunctions(() => vi.runAllTimers())
-      expect(await t.query(internal.tasks.migrations.ready, {})).toBe(true)
-      expect(
-        await t.run(
-          async (ctx) => await ctx.db.query("taskAssignees").collect()
-        )
-      ).toHaveLength(13)
-    }
-  } finally {
-    vi.useRealTimers()
-  }
-})
-
-test("participant Home and All Tasks read only relevant phases and relationships after backfill", async () => {
+test("participant Home and All Tasks read only relevant phases and relationships", async () => {
   const t = convexTest({ schema, modules, transactionLimits: true })
   const viewer = await t.run(async (ctx) => {
     const viewer = await insertTestUser(ctx, "Reviewer")
@@ -456,6 +311,7 @@ test("participant Home and All Tasks read only relevant phases and relationships
       })
       await ctx.db.insert("taskReviewers", {
         taskId,
+        phaseId: index === 0 ? visible : unrelated,
         reviewer: { type: "users", id: index === 0 ? viewer : other },
         approvedAt: null,
         approvedBy: null,
@@ -464,21 +320,15 @@ test("participant Home and All Tasks read only relevant phases and relationships
     return viewer
   })
   const client = t.withIdentity({ subject: viewer })
-  const before = await client.query(api.dashboard.queries.getHome, { today })
-  expect(before.actionNeeded).toMatchObject([{ reason: "review" }])
-  const board = await client.query(api.tasks.board.listForBoard, {})
-  expect(board).toHaveLength(1)
-  await t.mutation(migration, { ...firstBatch, batchSize: 60 })
   await client.run(async (ctx) => {
-    expect(await ctx.runQuery(api.tasks.board.listForBoard, {})).toEqual(board)
+    expect(await ctx.runQuery(api.tasks.board.listForBoard, {})).toHaveLength(1)
     expect(
       (await ctx.meta.getTransactionMetrics()).documentsRead.used
     ).toBeLessThan(15)
   })
   await client.run(async (ctx) => {
-    expect(
-      await ctx.runQuery(api.dashboard.queries.getHome, { today })
-    ).toEqual(before)
+    const home = await ctx.runQuery(api.dashboard.queries.getHome, { today })
+    expect(home.actionNeeded).toMatchObject([{ reason: "review" }])
     expect(
       (await ctx.meta.getTransactionMetrics()).documentsRead.used
     ).toBeLessThan(15)

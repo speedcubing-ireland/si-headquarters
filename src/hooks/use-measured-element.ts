@@ -1,21 +1,11 @@
-import { useCallback, useLayoutEffect, useState } from "react"
-
-export interface ElementMeasurement {
-  width: number
-  font: string
-}
+import { useCallback, useState } from "react"
 
 export function useMeasuredElement(defaultFont: string) {
-  const [node, setNode] = useState<HTMLElement | null>(null)
-  const [measurement, setMeasurement] = useState<ElementMeasurement>({
+  const [measurement, setMeasurement] = useState({
     width: 0,
     font: defaultFont,
   })
-  const ref = useCallback((nextNode: HTMLElement | null) => {
-    setNode(nextNode)
-  }, [])
-
-  useLayoutEffect(() => {
+  const ref = useCallback((node: HTMLElement | null) => {
     if (!node) {
       return
     }
@@ -49,12 +39,9 @@ export function useMeasuredElement(defaultFont: string) {
       cancelled = true
       resizeObserver.disconnect()
     }
-  }, [node])
+  }, [])
 
-  return [ref, measurement] as const satisfies readonly [
-    (node: HTMLElement | null) => void,
-    ElementMeasurement,
-  ]
+  return [ref, measurement] as const
 }
 
 function getFont(computedStyle: CSSStyleDeclaration) {

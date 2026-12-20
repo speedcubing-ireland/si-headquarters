@@ -2,7 +2,7 @@
 
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
-import { api, internal } from "@/convex/_generated/api"
+import { api } from "@/convex/_generated/api"
 import schema from "@/convex/schema"
 import { modules } from "@/convex/test.setup"
 import {
@@ -50,32 +50,33 @@ describe("board participant access", () => {
                     "Main",
                     "a"
                   )
+            const owner =
+              role === "user-owner"
+                ? ({ type: "users", id: userId } as const)
+                : role === "team-owner"
+                  ? ({ type: "teams", id: teamId } as const)
+                  : null
+            const reviewing =
+              role === "user-reviewer" || role === "team-reviewer"
             const taskId = await insertSeedTask(ctx, {
               parent: { type: "phases", id: phaseId },
               order: "a",
-              status: "to-do",
+              owner,
+              assigneeIds: owner
+                ? "assignable"
+                : role === "assignee"
+                  ? [userId]
+                  : null,
+              status: reviewing ? "done" : "to-do",
             })
             const unrelatedId = await insertSeedTask(ctx, {
               parent: { type: "phases", id: phaseId },
               order: "b",
               status: "to-do",
             })
-            if (role === "assignee") {
-              await ctx.db.patch("tasks", taskId, { assigneeIds: [userId] })
-            } else if (role === "user-owner" || role === "team-owner") {
-              await ctx.db.patch("tasks", taskId, {
-                assigneeIds: "assignable",
-                owner:
-                  role === "user-owner"
-                    ? { type: "users", id: userId }
-                    : { type: "teams", id: teamId },
-              })
-            } else {
-              await ctx.db.patch("tasks", taskId, {
-                status: "done",
-                statusIntent: { type: "manual", status: "done" },
-              })
+            if (reviewing) {
               await ctx.db.insert("taskReviewers", {
+                phaseId,
                 taskId,
                 reviewer:
                   role === "user-reviewer"
@@ -90,7 +91,11 @@ describe("board participant access", () => {
               name: "Operations",
               color: "slate",
             })
-            await ctx.db.insert("taskLabelAssignments", { taskId, labelId })
+            await ctx.db.insert("taskLabelAssignments", {
+              phaseId,
+              taskId,
+              labelId,
+            })
             return { userId, taskId, unrelatedId, teamId }
           }
         )
@@ -119,19 +124,6 @@ describe("board participant access", () => {
             parent: null,
             root: row.root,
           }))
-        )
-        await t.mutation(internal.tasks.migrations.backfillTaskIndexes, {
-          cursor: null,
-          oneBatchOnly: true,
-          dryRun: false,
-        })
-        expect(
-          await client.query(api.dashboard.queries.getHome, {
-            today: "2026-10-07",
-          })
-        ).toEqual(home)
-        expect(await client.query(api.tasks.board.listForBoard, {})).toEqual(
-          rows
         )
         expect(
           await client.query(api.tasks.board.listForBoard, {
@@ -178,8 +170,8 @@ describe("board participant access", () => {
         parent: { type: "phases", id: phaseId },
         order: "a",
         status: "to-do",
+        assigneeIds: [userId],
       })
-      await ctx.db.patch("tasks", taskId, { assigneeIds: [userId] })
       return { projectId, phaseId, taskId }
     })
     const measure = async () =>
@@ -235,8 +227,6 @@ describe("board participant access", () => {
           parent: { type: "phases", id: phaseId },
           order: String(taskIds.length),
           status: "to-do",
-        })
-        await ctx.db.patch("tasks", taskId, {
           assigneeIds: [userId],
           owner: { type: "teams", id: teamId },
         })
@@ -246,11 +236,6 @@ describe("board participant access", () => {
     })
     const all = await client.query(api.tasks.board.listForBoard, {})
     expect(all.map((row) => row.task._id)).toEqual(taskIds)
-    await t.mutation(internal.tasks.migrations.backfillTaskIndexes, {
-      cursor: null,
-      oneBatchOnly: true,
-      dryRun: false,
-    })
     for (const scope of [
       { teamId },
       { assignedToMe: true },

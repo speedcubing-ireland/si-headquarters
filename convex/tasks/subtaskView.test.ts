@@ -59,6 +59,7 @@ describe("subtask view", () => {
         })
         await Promise.all([
           ctx.db.insert("taskLabelAssignments", {
+            phaseId,
             taskId: childId,
             labelId,
           }),

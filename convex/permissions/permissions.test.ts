@@ -7,8 +7,8 @@ import {
   insertBlankProject,
   insertTestUser,
   seedVolunteerTestUser,
+  seedPhaseTask,
 } from "@/convex/testHelpers"
-import { deriveTaskRootContextFromParent } from "@/convex/tasks/hierarchy"
 import { modules } from "@/convex/test.setup"
 import { convexTest } from "convex-test"
 import { describe, expect, test } from "vitest"
@@ -298,26 +298,9 @@ describe("permissions", () => {
       const userId = await insertTestUser(ctx, "Disabled Volunteer")
       await addUserToTeam(ctx, userId, TEAM_NAMES.VOLUNTEER)
       await ctx.db.patch("users", userId, { disabled: true })
-      const competitionId = await insertBlankCompetition(ctx)
-      const phaseId = await ctx.db.insert("phases", {
-        name: "Phase",
-        color: "gray",
-        owner: { type: "competitions", id: competitionId },
-        sortKey: "a0",
-      })
-      const parent = { type: "phases", id: phaseId } as const
-      const taskId = await ctx.db.insert("tasks", {
+      const taskId = await seedPhaseTask(ctx, {
         name: "Blocked task",
-        description: null,
-        parent,
-        ...(await deriveTaskRootContextFromParent(ctx, parent)),
-        kind: "standard",
-        status: "backlog",
-        statusIntent: { type: "manual", status: "backlog" },
         order: "a0",
-        dueDate: null,
-        assigneeIds: null,
-        owner: null,
       })
       return { disabledId: userId, taskId }
     })

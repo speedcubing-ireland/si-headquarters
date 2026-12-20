@@ -8,6 +8,7 @@ export const taskLabelsFields = {
 }
 
 export const taskLabelAssignments = {
+  phaseId: v.id("phases"),
   taskId: v.id("tasks"),
   labelId: v.id("taskLabels"),
 }

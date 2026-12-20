@@ -114,11 +114,7 @@ const schema = defineSchema(
     })
       .index("by_userId", ["userId"])
       .index("by_taskId", ["taskId"]),
-    tasks: defineTable({
-      ...tasksFields,
-      readIndexVersion: v.optional(v.literal(1)),
-    })
-      .index("by_readIndexVersion", ["readIndexVersion"])
+    tasks: defineTable(tasksFields)
       .index("by_parent_type_and_parent_id_and_order", [
         "parent.type",
         "parent.id",
@@ -140,17 +136,11 @@ const schema = defineSchema(
       .index("by_dueDate", ["dueDate"])
       .searchIndex("search_name", { searchField: "name" }),
     taskLabels: defineTable(taskLabelsFields).index("by_code", ["code"]),
-    taskLabelAssignments: defineTable({
-      ...taskLabelAssignments,
-      phaseId: v.optional(v.id("phases")),
-    })
+    taskLabelAssignments: defineTable(taskLabelAssignments)
       .index("by_phaseId", ["phaseId"])
       .index("by_taskId_and_labelId", ["taskId", "labelId"])
       .index("by_labelId_and_taskId", ["labelId", "taskId"]),
-    taskReviewers: defineTable({
-      ...taskReviewerFields,
-      phaseId: v.optional(v.id("phases")),
-    })
+    taskReviewers: defineTable(taskReviewerFields)
       .index("by_phaseId", ["phaseId"])
       .index("by_taskId", ["taskId"])
       .index("by_reviewer_type_and_reviewer_id_and_taskId", [
@@ -158,17 +148,10 @@ const schema = defineSchema(
         "reviewer.id",
         "taskId",
       ]),
-    taskReviewOverrides: defineTable({
-      ...taskReviewOverrideFields,
-      phaseId: v.optional(v.id("phases")),
-    })
+    taskReviewOverrides: defineTable(taskReviewOverrideFields)
       .index("by_phaseId", ["phaseId"])
       .index("by_taskId", ["taskId"]),
-    taskBlockers: defineTable({
-      ...taskBlockersFields,
-      blockedPhaseId: v.optional(v.id("phases")),
-      blockingPhaseId: v.optional(v.id("phases")),
-    })
+    taskBlockers: defineTable(taskBlockersFields)
       .index("by_blockedPhaseId", ["blockedPhaseId"])
       .index("by_blockingPhaseId", ["blockingPhaseId"])
       .index("by_blockedTaskId_and_blockingTaskId", [

@@ -122,7 +122,7 @@ describe("project workflows", () => {
         name: "Certificates",
         color: "sky",
       })
-      await ctx.db.insert("taskLabelAssignments", { taskId, labelId })
+      await ctx.db.insert("taskLabelAssignments", { phaseId, taskId, labelId })
       return { projectId, leadId }
     })
     const asLead = t.withIdentity({ subject: leadId })

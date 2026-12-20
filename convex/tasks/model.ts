@@ -56,7 +56,14 @@ export async function assignTask(
 
   await ctx.db.patch("tasks", task._id, { assigneeIds })
   if (!previous.length && !next.length) return
-  await syncTaskAssignees(ctx, task._id, task.rootPhase.id, assigneeIds)
+  const remaining = new Set(next)
+  if (previous.length) {
+    for (const row of await taskAssignments(ctx, task._id)) {
+      if (!remaining.delete(row.userId))
+        await ctx.db.delete("taskAssignees", row._id)
+    }
+  }
+  await insertAssignees(ctx, task._id, task.rootPhase.id, remaining)
   await scheduleNotificationEvent(ctx, {
     kind: "taskAssigned",
     taskId: task._id,
@@ -76,65 +83,46 @@ async function insertAssignees(
     await ctx.db.insert("taskAssignees", { taskId, userId, phaseId })
 }
 
-async function syncTaskAssignees(
-  ctx: MutationCtx,
-  taskId: Id<"tasks">,
-  phaseId: Id<"phases">,
-  assigneeIds: Doc<"tasks">["assigneeIds"]
-) {
-  const remaining = new Set(concreteAssigneeIds(assigneeIds))
-  const existing = await ctx.db
+function taskAssignments(ctx: MutationCtx, taskId: Id<"tasks">) {
+  return ctx.db
     .query("taskAssignees")
     .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
     .collect()
-  for (const row of existing) {
-    if (!remaining.delete(row.userId))
-      await ctx.db.delete("taskAssignees", row._id)
-    else if (row.phaseId !== phaseId)
-      await ctx.db.patch("taskAssignees", row._id, { phaseId })
-  }
-  await insertAssignees(ctx, taskId, phaseId, remaining)
 }
 
-// Each endpoint can move or migrate independently. Patch only its own phase.
-export async function reindexTask(
+export async function moveTaskRelations(
   ctx: MutationCtx,
-  task: Doc<"tasks">,
-  phaseId = task.rootPhase.id
+  taskId: Id<"tasks">,
+  phaseId: Id<"phases">
 ) {
-  const taskId = task._id
-  const [labels, reviewers, overrides, incoming, outgoing] = await Promise.all([
-    ctx.db
-      .query("taskLabelAssignments")
-      .withIndex("by_taskId_and_labelId", (q) => q.eq("taskId", taskId))
-      .collect(),
-    ctx.db
-      .query("taskReviewers")
-      .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
-      .collect(),
-    ctx.db
-      .query("taskReviewOverrides")
-      .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
-      .collect(),
-    incomingBlockers(ctx, taskId).collect(),
-    outgoingBlockers(ctx, taskId).collect(),
-    syncTaskAssignees(ctx, taskId, phaseId, task.assigneeIds),
-  ])
+  const [assignments, labels, reviewers, overrides, incoming, outgoing] =
+    await Promise.all([
+      taskAssignments(ctx, taskId),
+      ctx.db
+        .query("taskLabelAssignments")
+        .withIndex("by_taskId_and_labelId", (q) => q.eq("taskId", taskId))
+        .collect(),
+      ctx.db
+        .query("taskReviewers")
+        .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
+        .collect(),
+      ctx.db
+        .query("taskReviewOverrides")
+        .withIndex("by_taskId", (q) => q.eq("taskId", taskId))
+        .collect(),
+      incomingBlockers(ctx, taskId).collect(),
+      outgoingBlockers(ctx, taskId).collect(),
+    ])
+  for (const row of assignments)
+    await ctx.db.patch("taskAssignees", row._id, { phaseId })
   for (const row of labels)
-    if (row.phaseId !== phaseId)
-      await ctx.db.patch("taskLabelAssignments", row._id, { phaseId })
+    await ctx.db.patch("taskLabelAssignments", row._id, { phaseId })
   for (const row of reviewers)
-    if (row.phaseId !== phaseId)
-      await ctx.db.patch("taskReviewers", row._id, { phaseId })
+    await ctx.db.patch("taskReviewers", row._id, { phaseId })
   for (const row of overrides)
-    if (row.phaseId !== phaseId)
-      await ctx.db.patch("taskReviewOverrides", row._id, { phaseId })
+    await ctx.db.patch("taskReviewOverrides", row._id, { phaseId })
   for (const row of incoming)
-    if (row.blockedPhaseId !== phaseId)
-      await ctx.db.patch("taskBlockers", row._id, { blockedPhaseId: phaseId })
+    await ctx.db.patch("taskBlockers", row._id, { blockedPhaseId: phaseId })
   for (const row of outgoing)
-    if (row.blockingPhaseId !== phaseId)
-      await ctx.db.patch("taskBlockers", row._id, { blockingPhaseId: phaseId })
-  if (task.readIndexVersion !== 1)
-    await ctx.db.patch("tasks", taskId, { readIndexVersion: 1 })
+    await ctx.db.patch("taskBlockers", row._id, { blockingPhaseId: phaseId })
 }

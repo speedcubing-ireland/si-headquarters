@@ -17,7 +17,6 @@ import {
   writeSubtaskDisplayOptions,
   type SubtaskDisplayOptions,
 } from "@/features/subtasks/subtask-display-storage"
-import { DeferredTask } from "@/features/tasks/components/deferred-task"
 import { TaskInlineDataRow } from "@/features/tasks/components/task-inline-data-row"
 import { AddTaskDialog } from "@/features/tasks/components/add-task-dialog"
 import type { TaskInlineRow } from "@/convex/tasks/inlineRow"
@@ -99,25 +98,15 @@ function PhaseSection({
       <CollapsibleContent>
         <div className="mt-2 border-y bg-background">
           {visible.rows.length > 0 ? (
-            visible.rows.map((row, index) => (
+            visible.rows.map((row) => (
               <div
                 key={row.task._id}
-                style={{
-                  contentVisibility: "auto",
-                  containIntrinsicSize: "auto 48px",
-                }}
                 className={cn(
                   "grid min-h-12 min-w-0 items-center gap-x-1 overflow-hidden border-b px-4 py-2 last:border-b-0",
                   SUBTASK_LIST_GRID_CLASS
                 )}
               >
-                <DeferredTask
-                  defer={index >= 20}
-                  row={row}
-                  className="col-span-full truncate font-medium"
-                >
-                  <TaskInlineDataRow row={row} />
-                </DeferredTask>
+                <TaskInlineDataRow row={row} />
               </div>
             ))
           ) : (

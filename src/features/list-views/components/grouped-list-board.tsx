@@ -7,63 +7,10 @@ import {
 import type { ItemGroup } from "@/features/list-views/group-items"
 import type { ReactNode } from "react"
 
-function InsetListRows<TItem>({
-  items,
-  renderRow,
-  getRowKey,
-}: {
-  items: TItem[]
-  renderRow: (item: TItem, index: number) => ReactNode
+interface ListProps<TItem> {
+  renderRow: (item: TItem) => ReactNode
   getRowKey: (item: TItem) => string
-}) {
-  return (
-    <>
-      {items.map((item, index) => (
-        <div
-          key={getRowKey(item)}
-          style={{
-            contentVisibility: "auto",
-            containIntrinsicSize: "auto 48px",
-          }}
-          className="border-b border-border last:border-b-0"
-        >
-          {renderRow(item, index)}
-        </div>
-      ))}
-    </>
-  )
-}
-
-function GroupBody<TItem>({
-  group,
-  renderRow,
-  getRowKey,
-}: {
-  group: ItemGroup<TItem>
-  renderRow: (item: TItem, index: number) => ReactNode
-  getRowKey: (item: TItem) => string
-}) {
-  if (group.items.length === 0) {
-    return (
-      <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-        No items in this group
-      </p>
-    )
-  }
-
-  const rows = (
-    <InsetListRows
-      items={group.items}
-      renderRow={renderRow}
-      getRowKey={getRowKey}
-    />
-  )
-
-  if (group.key === "all") {
-    return <div className="bg-background">{rows}</div>
-  }
-
-  return <div className="mt-2 border-y bg-background">{rows}</div>
+  itemLabel: (count: number) => string
 }
 
 function GroupSection<TItem>({
@@ -71,15 +18,28 @@ function GroupSection<TItem>({
   renderRow,
   getRowKey,
   itemLabel,
-}: {
-  group: ItemGroup<TItem>
-  renderRow: (item: TItem, index: number) => ReactNode
-  getRowKey: (item: TItem) => string
-  itemLabel: (count: number) => string
-}) {
-  const body = (
-    <GroupBody group={group} renderRow={renderRow} getRowKey={getRowKey} />
-  )
+}: ListProps<TItem> & { group: ItemGroup<TItem> }) {
+  const body =
+    group.items.length === 0 ? (
+      <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+        No items in this group
+      </p>
+    ) : (
+      <div
+        className={
+          group.key === "all" ? "bg-background" : "mt-2 border-y bg-background"
+        }
+      >
+        {group.items.map((item) => (
+          <div
+            key={getRowKey(item)}
+            className="border-b border-border last:border-b-0"
+          >
+            {renderRow(item)}
+          </div>
+        ))}
+      </div>
+    )
 
   if (group.key === "all") {
     return (
@@ -111,25 +71,12 @@ function GroupSection<TItem>({
 
 export function GroupedListBoard<TItem>({
   groups,
-  renderRow,
-  getRowKey,
-  itemLabel,
-}: {
-  groups: ItemGroup<TItem>[]
-  renderRow: (item: TItem, index: number) => ReactNode
-  getRowKey: (item: TItem) => string
-  itemLabel: (count: number) => string
-}) {
+  ...props
+}: ListProps<TItem> & { groups: ItemGroup<TItem>[] }) {
   return (
     <div className="flex flex-col gap-3 p-3 @sm/main:p-4">
       {groups.map((group) => (
-        <GroupSection
-          key={group.key}
-          group={group}
-          renderRow={renderRow}
-          getRowKey={getRowKey}
-          itemLabel={itemLabel}
-        />
+        <GroupSection key={group.key} group={group} {...props} />
       ))}
     </div>
   )

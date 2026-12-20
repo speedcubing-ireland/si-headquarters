@@ -1,3 +1,5 @@
+import { insertTask } from "@/convex/tasks/model"
+import { insertBlocker } from "@/convex/tasks/blockers/loader"
 import { api } from "@/convex/_generated/api"
 import { requireTaskReadAccess } from "@/convex/tasks/access"
 import {
@@ -170,24 +172,52 @@ export async function insertSeedTask(
   const status = seed.status ?? "backlog"
   const statusIntent: TaskStatusIntent = { type: "manual", status }
 
-  const taskId = await ctx.db.insert("tasks", {
-    name: seed.name ?? `Task ${seed.order}`,
-    description: null,
-    parent: seed.parent,
-    ...(await deriveTaskRootContextFromParent(ctx, seed.parent)),
-    order: seed.order,
-    assigneeIds: seed.assigneeIds ?? null,
-    owner: seed.owner ?? null,
-    dueDate: seed.dueDate ?? null,
-    kind: seed.kind ?? "standard",
-    status,
-    statusIntent,
-    templateKey: seed.templateKey,
-  })
+  const taskId = await insertTask(
+    ctx,
+    {
+      name: seed.name ?? `Task ${seed.order}`,
+      description: null,
+      parent: seed.parent,
+      ...(await deriveTaskRootContextFromParent(ctx, seed.parent)),
+      order: seed.order,
+      assigneeIds: seed.assigneeIds ?? null,
+      owner: seed.owner ?? null,
+      dueDate: seed.dueDate ?? null,
+      kind: seed.kind ?? "standard",
+      status,
+      statusIntent,
+      templateKey: seed.templateKey,
+    },
+    null
+  )
   await attachConfiguredIntegrationsForTask(ctx, taskId, {
     integrationIds: seed.integrationIds,
   })
   return taskId
+}
+
+export async function seedTaskPhaseId(ctx: MutationCtx, taskId: Id<"tasks">) {
+  const task = await ctx.db.get("tasks", taskId)
+  if (!task) throw new Error("Missing test task")
+  return task.rootPhase.id
+}
+
+export async function insertSeedBlocker(
+  ctx: MutationCtx,
+  {
+    blockedTaskId,
+    blockingTaskId,
+  }: Pick<Doc<"taskBlockers">, "blockedTaskId" | "blockingTaskId">
+) {
+  const [blockedPhaseId, blockingPhaseId] = await Promise.all([
+    seedTaskPhaseId(ctx, blockedTaskId),
+    seedTaskPhaseId(ctx, blockingTaskId),
+  ])
+  return insertBlocker(
+    ctx,
+    { taskId: blockedTaskId, phaseId: blockedPhaseId },
+    { taskId: blockingTaskId, phaseId: blockingPhaseId }
+  )
 }
 
 export async function seedPhaseTask(

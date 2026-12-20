@@ -104,7 +104,7 @@ function TaskListPageBody({
     return (
       <KanbanBoard
         groups={groups}
-        renderCard={(row, index) => <TaskCard row={row} defer={index >= 10} />}
+        renderCard={(row) => <TaskCard row={row} />}
         getItemKey={(row) => row.task._id}
         emptyLabel="No tasks in this column"
       />
@@ -114,7 +114,7 @@ function TaskListPageBody({
   return (
     <GroupedListBoard
       groups={groups}
-      renderRow={(row, index) => <TaskRow row={row} defer={index >= 24} />}
+      renderRow={(row) => <TaskRow row={row} />}
       getRowKey={(row) => row.task._id}
       itemLabel={(count) => `${String(count)} task${count === 1 ? "" : "s"}`}
     />

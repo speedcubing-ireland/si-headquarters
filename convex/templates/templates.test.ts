@@ -143,7 +143,6 @@ describe("competition templates", () => {
       const phaseByTask = new Map(
         tasks.map((task) => [task._id, task.rootPhase.id])
       )
-      expect(tasks.every((task) => task.readIndexVersion === 1)).toBe(true)
       expect(taskByName.get("WCA Page updated")?.assigneeIds).toEqual([
         compLeadId,
       ])

@@ -4,6 +4,8 @@ import { taskStatusType } from "@/convex/tasks/status/validators"
 import { publicUserValidator } from "@/convex/users/validators"
 
 export const taskBlockersFields = {
+  blockedPhaseId: v.id("phases"),
+  blockingPhaseId: v.id("phases"),
   blockingTaskId: v.id("tasks"),
   blockedTaskId: v.id("tasks"),
 }

@@ -5,6 +5,7 @@ import { objectRef } from "@/convex/utils"
 export const taskReviewerRef = v.union(objectRef("users"), objectRef("teams"))
 
 export const taskReviewerFields = {
+  phaseId: v.id("phases"),
   taskId: v.id("tasks"),
   reviewer: taskReviewerRef,
   approvedAt: v.union(v.number(), v.null()),
@@ -12,6 +13,7 @@ export const taskReviewerFields = {
 }
 
 export const taskReviewOverrideFields = {
+  phaseId: v.id("phases"),
   taskId: v.id("tasks"),
   overriddenAt: v.number(),
   overriddenBy: v.id("users"),
