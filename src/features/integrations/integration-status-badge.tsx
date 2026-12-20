@@ -1,6 +1,11 @@
-import { Badge } from "@/components/ui/badge"
+import { Badge, type badgeVariants } from "@/components/ui/badge"
 import type { TaskIntegrationStatus } from "@/convex/integrations/taskIntegrations/validators"
 import { cn } from "@/lib/utils"
+import type { VariantProps } from "class-variance-authority"
+
+export type IntegrationStatusBadgeVariant = VariantProps<
+  typeof badgeVariants
+>["variant"]
 
 const STATUS_LABELS = {
   idle: "Idle",
@@ -14,20 +19,23 @@ const STATUS_LABELS = {
 export function IntegrationStatusBadge({
   status,
   label,
+  variant: variantOverride,
   className,
 }: {
   status: TaskIntegrationStatus
   label?: string
+  variant?: IntegrationStatusBadgeVariant
   className?: string
 }) {
   const variant =
-    status === "error"
+    variantOverride ??
+    (status === "error"
       ? "destructive"
       : status === "completed"
         ? "default"
         : status === "running"
           ? "secondary"
-          : "outline"
+          : "outline")
 
   return (
     <Badge variant={variant} className={cn("text-sm", className)}>

@@ -9,6 +9,7 @@ import {
 } from "@/features/integrations/integration-card-parts"
 import type { api } from "@/convex/_generated/api"
 import type { TaskIntegrationStatus } from "@/convex/integrations/taskIntegrations/validators"
+import type { IntegrationStatusBadgeVariant } from "@/features/integrations/integration-status-badge"
 import { isIntegrationStatus } from "@/features/integrations/integration-status"
 import { useTaskIntegrationActions } from "@/features/integrations/use-task-integration-actions"
 import { cn } from "@/lib/utils"
@@ -38,22 +39,26 @@ export function TaskIntegrationCardShell({
   row,
   showLastMessage = true,
   statusLabel,
+  statusVariant,
   title,
 }: {
   actions?: (context: TaskIntegrationCardContext) => ReactNode
   alert?: (context: TaskIntegrationCardContext) => ReactNode
-  children?: ReactNode
+  children?: ReactNode | ((context: TaskIntegrationCardContext) => ReactNode)
   icon: ReactNode
   lastMessageClassName?: string
   row: TaskIntegrationCardRow
   showLastMessage?: boolean
   statusLabel?: string
+  statusVariant?: IntegrationStatusBadgeVariant
   title?: string
 }) {
   const actions = useTaskIntegrationActions(row)
   const status = isIntegrationStatus(row.status) ? row.status : "idle"
   const context = { actions, row, status }
   const resolvedAlert = alert?.(context)
+  const resolvedChildren =
+    typeof children === "function" ? children(context) : children
   const resolvedActions = renderActions?.(context)
 
   return (
@@ -63,6 +68,7 @@ export function TaskIntegrationCardShell({
         title={title ?? row.definition.label}
         status={status}
         statusLabel={statusLabel}
+        statusVariant={statusVariant}
       >
         <IntegrationCardDeleteButton
           disabled={actions.pending === "delete"}
@@ -78,8 +84,8 @@ export function TaskIntegrationCardShell({
           </IntegrationCardAlertDescription>
         </IntegrationCardAlert>
       ) : null}
-      {isFilled(children) ? (
-        <IntegrationCardBody>{children}</IntegrationCardBody>
+      {isFilled(resolvedChildren) ? (
+        <IntegrationCardBody>{resolvedChildren}</IntegrationCardBody>
       ) : null}
       {showLastMessage && row.lastMessage !== null ? (
         <IntegrationCardBody>

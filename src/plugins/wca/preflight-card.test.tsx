@@ -155,3 +155,87 @@ test("omits edit links when the linked WCA URL is unavailable", () => {
   expect(html).not.toContain("Edit on WCA:")
   expect(html).not.toContain("Edit Tabs")
 })
+
+test("uses neutral badge without counts when findings exist and green badge when clean", () => {
+  vi.mocked(useQuery).mockReturnValue({
+    competitionId: "Test2027",
+    competitionUrl:
+      "https://www.worldcubeassociation.org/competitions/Test2027",
+    configured: true,
+  })
+
+  const withWarning = renderToStaticMarkup(<PreflightCard row={row} />)
+  expect(withWarning).toContain('data-variant="outline"')
+  expect(withWarning).toContain(">Report ready<")
+
+  const clean = renderToStaticMarkup(
+    <PreflightCard
+      row={{
+        ...row,
+        output: {
+          kind: "wca_preflight",
+          competitionId: "Test2027",
+          policyVersion: "5.5",
+          model: "gemini-helium",
+          report: {
+            summary: "Looks good.",
+            passedChecks: ["Name, short name, ID & whitespace"],
+            findings: [],
+          },
+        },
+      }}
+    />
+  )
+  expect(clean).toContain('data-slot="badge" data-variant="default"')
+  expect(clean).toContain("No issues flagged")
+})
+
+test("dims previous report while running and shows expand control for multiple findings", () => {
+  vi.mocked(useQuery).mockReturnValue({
+    competitionId: "Test2027",
+    competitionUrl:
+      "https://www.worldcubeassociation.org/competitions/Test2027",
+    configured: true,
+  })
+  const multiRow: TaskIntegrationCardRow = {
+    ...row,
+    status: "running",
+    output: {
+      kind: "wca_preflight",
+      competitionId: "Test2027",
+      policyVersion: "5.5",
+      model: "gemini-helium",
+      report: {
+        summary: "Fix the event first.",
+        passedChecks: [],
+        findings: [
+          {
+            severity: "error",
+            category: "events",
+            wcaArea: "events",
+            source: "auto",
+            title: "Invalid event",
+            evidence: "fto is unofficial.",
+            location: "Events tab",
+            reference: "Policy 1",
+            recommendation: "Remove fto.",
+          },
+          {
+            severity: "warning",
+            category: "tabs",
+            wcaArea: "tabs",
+            source: "ai",
+            title: "Check results link",
+            evidence: "External link found.",
+            location: "Results tab",
+            reference: "Additional checks",
+            recommendation: "Use ILR.",
+          },
+        ],
+      },
+    },
+  }
+  const html = renderToStaticMarkup(<PreflightCard row={multiRow} />)
+  expect(html).toContain("opacity-60")
+  expect(html).toContain("Collapse all")
+})

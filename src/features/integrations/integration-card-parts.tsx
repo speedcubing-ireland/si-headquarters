@@ -1,4 +1,15 @@
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -7,7 +18,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { IntegrationStatusBadge } from "@/features/integrations/integration-status-badge"
+import {
+  IntegrationStatusBadge,
+  type IntegrationStatusBadgeVariant,
+} from "@/features/integrations/integration-status-badge"
 import type { TaskIntegrationStatus } from "@/convex/integrations/taskIntegrations/validators"
 import { cn } from "@/lib/utils"
 import { TrashIcon } from "lucide-react"
@@ -28,12 +42,14 @@ export function IntegrationCardHeader({
   title,
   status,
   statusLabel,
+  statusVariant,
   children,
 }: {
   icon: ReactNode
   title: string
   status?: TaskIntegrationStatus
   statusLabel?: string
+  statusVariant?: IntegrationStatusBadgeVariant
   children?: ReactNode
 }) {
   return (
@@ -42,7 +58,11 @@ export function IntegrationCardHeader({
         {icon}
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {status !== undefined ? (
-          <IntegrationStatusBadge status={status} label={statusLabel} />
+          <IntegrationStatusBadge
+            status={status}
+            label={statusLabel}
+            variant={statusVariant}
+          />
         ) : null}
         {children}
       </CardTitle>
@@ -58,15 +78,27 @@ export function IntegrationCardDeleteButton({
   onDelete: () => void
 }) {
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="icon"
-      disabled={disabled}
-      onClick={onDelete}
-    >
-      <TrashIcon className="size-4 text-destructive" />
-    </Button>
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button type="button" variant="outline" size="icon" disabled={disabled}>
+          <TrashIcon className="size-4 text-destructive" />
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent size="sm">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Remove integration?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This detaches it from this task and clears its saved output.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onDelete}>
+            Remove
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
