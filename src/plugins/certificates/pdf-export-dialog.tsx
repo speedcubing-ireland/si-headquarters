@@ -48,6 +48,14 @@ async function triggerBrowserDownload(url: string, filename: string) {
   }
 }
 
+async function triggerBrowserDownloadAndReport(url: string, filename: string) {
+  try {
+    await triggerBrowserDownload(url, filename)
+  } catch (caught) {
+    toast.error(unknownErrorMessage(caught))
+  }
+}
+
 function ExportRow({
   row,
   projectId,
@@ -193,13 +201,9 @@ function ExportRow({
                 variant="outline"
                 size="xs"
                 onClick={() => {
-                  const fileUrl = state.urls[0]
+                  const fileUrl = state.urls.at(0)
                   if (fileUrl === undefined) return
-                  void triggerBrowserDownload(fileUrl, state.filename).catch(
-                    (caught: unknown) => {
-                      toast.error(unknownErrorMessage(caught))
-                    }
-                  )
+                  void triggerBrowserDownloadAndReport(fileUrl, state.filename)
                 }}
               >
                 <DownloadIcon />
@@ -268,13 +272,9 @@ export function PdfExportDialog({
           pageNumber,
         },
       }))
-      const fileUrl = result.urls[0]
+      const fileUrl = result.urls.at(0)
       if (fileUrl !== undefined) {
-        await triggerBrowserDownload(fileUrl, result.filename).catch(
-          (caught: unknown) => {
-            toast.error(unknownErrorMessage(caught))
-          }
-        )
+        await triggerBrowserDownloadAndReport(fileUrl, result.filename)
       }
     } catch (caught) {
       setStates((prev) => ({
