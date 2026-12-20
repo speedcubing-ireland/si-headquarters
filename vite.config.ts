@@ -28,6 +28,11 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
     ],
     resolve: {
+      // Nested Radix controls must share the dialog's dismissal and focus stacks.
+      dedupe: [
+        "@radix-ui/react-dismissable-layer",
+        "@radix-ui/react-focus-scope",
+      ],
       alias: {
         "@/convex": path.resolve(import.meta.dirname, "./convex"),
         "@/config": path.resolve(import.meta.dirname, "./config"),

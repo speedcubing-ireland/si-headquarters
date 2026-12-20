@@ -22,7 +22,6 @@ import {
   createContext,
   use,
   useLayoutEffect,
-  useRef,
   useState,
   useSyncExternalStore,
   type ComponentProps,
@@ -102,13 +101,9 @@ const visualViewportStyle = {
   "--responsive-modal-viewport-width": "100dvw",
 } as CSSProperties
 
-function useMobileVisualViewport(
-  contentRef: React.RefObject<HTMLDivElement | null>,
-  isMobile: boolean
-) {
+function useMobileVisualViewport(content: HTMLDivElement | null) {
   useLayoutEffect(() => {
-    const content = contentRef.current
-    if (!isMobile || content === null) return
+    if (content === null) return
 
     const syncViewport = () => {
       const viewportBox = getVisualViewportBox(window.visualViewport, {
@@ -156,7 +151,7 @@ function useMobileVisualViewport(
       content.style.removeProperty("--responsive-modal-viewport-width")
       delete content.dataset.keyboardOpen
     }
-  }, [contentRef, isMobile])
+  }, [content])
 }
 
 function Content({
@@ -171,37 +166,41 @@ function Content({
   mobileClassName?: string
 }) {
   const { isMobile } = useResponsiveModal()
-  const contentRef = useRef<HTMLDivElement>(null)
-  const [portalContainer, setPortalContainer] =
-    useState<HTMLDivElement | null>(null)
-  useMobileVisualViewport(contentRef, isMobile)
+  // Radix mounts the dialog element only while open. Track the node itself so
+  // viewport listeners also attach on subsequent opens.
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
+  useMobileVisualViewport(isMobile ? content : null)
 
   return (
     <DialogContent
-      ref={contentRef}
+      ref={setContent}
       style={visualViewportStyle}
       tabIndex={-1}
       onOpenAutoFocus={(event) => {
-        if (!isMobile) return
+        if (!isMobile || !(event.target instanceof HTMLElement)) return
 
         event.preventDefault()
-        contentRef.current?.focus({ preventScroll: true })
+        event.target.focus({ preventScroll: true })
+      }}
+      onEscapeKeyDown={(event) => {
+        // Radix handles Escape in capture, before Base UI can dismiss its picker.
+        if (
+          event.target instanceof Element &&
+          event.target.closest('[data-slot="combobox-content"]')
+        ) {
+          event.preventDefault()
+        }
       }}
       className={cn(
-        "group/responsive-modal flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col gap-0 overflow-hidden p-0",
+        "group/responsive-modal flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col gap-0 p-0",
         isMobile &&
-          "top-(--responsive-modal-viewport-top) left-(--responsive-modal-viewport-left) h-(--responsive-modal-viewport-height) max-h-none w-(--responsive-modal-viewport-width) max-w-none translate-x-0 translate-y-0 rounded-none ring-0 duration-0 data-open:zoom-in-100 data-closed:zoom-out-100 [&_input]:text-base [&_select]:text-base [&_textarea]:text-base [&_[contenteditable=true]]:text-base",
+          "top-(--responsive-modal-viewport-top) left-(--responsive-modal-viewport-left) h-(--responsive-modal-viewport-height) max-h-none w-(--responsive-modal-viewport-width) max-w-none translate-x-0 translate-y-0 rounded-none ring-0 duration-0 sm:max-w-none data-open:zoom-in-100 data-closed:zoom-out-100 [&_input]:text-base [&_select]:text-base [&_textarea]:text-base [&_[contenteditable=true]]:text-base",
         className,
         isMobile ? mobileClassName : desktopClassName
       )}
     >
-      <div ref={setPortalContainer} className="contents" />
-      <ComboboxPortalContainerProvider
-        container={portalContainer ?? undefined}
-      >
-        <PopoverPortalContainerProvider
-          container={portalContainer ?? undefined}
-        >
+      <ComboboxPortalContainerProvider container={content ?? undefined}>
+        <PopoverPortalContainerProvider container={content ?? undefined}>
           {children}
         </PopoverPortalContainerProvider>
       </ComboboxPortalContainerProvider>
@@ -213,7 +212,7 @@ function Form({ className, ...props }: FormHTMLAttributes<HTMLFormElement>) {
   return (
     <form
       className={cn(
-        "flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+        "flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[inherit]",
         className
       )}
       {...props}
