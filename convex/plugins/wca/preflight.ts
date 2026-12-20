@@ -20,6 +20,11 @@ import {
 
 const GEMINI_INTERACTIONS_URL =
   "https://generativelanguage.googleapis.com/v1/interactions"
+const GEMINI_TIMEOUT_MS = 5 * 60_000
+const GEMINI_RETRY_DELAYS_MS = [2_000, 5_000, 12_000, 25_000] as const
+const GEMINI_RETRY_JITTER_MS = 1_000
+const GEMINI_BUSY_MESSAGE =
+  "Gemini is temporarily busy due to high demand. Wait a moment and run the checks again."
 
 const instructions = `You are a senior WCA Competition Announcement Team (WCAT) pre-flight reviewer inspecting a competition draft before submission.
 
@@ -197,15 +202,107 @@ function extractOutputText(
   return trailingText.length > 0 ? trailingText.join("") : null
 }
 
+const geminiErrorEnvelope = z.object({
+  error: z.object({
+    code: z.number().optional(),
+    status: z.string().optional(),
+    message: z.string().optional(),
+  }),
+})
+
+function parseRetryAfterMs(headerValue: string | null): number {
+  if (headerValue === null) return 0
+  const trimmed = headerValue.trim()
+  if (trimmed === "") return 0
+  const seconds = Number(trimmed)
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.ceil(seconds * 1000)
+  }
+  const dateMs = Date.parse(trimmed)
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, dateMs - Date.now())
+  }
+  return 0
+}
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new Error("Request aborted."))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error("Request aborted."))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
+async function readGeminiErrorSummary(response: Response): Promise<{
+  code?: number
+  status?: string
+  message?: string
+}> {
+  const text = await response.text().catch(() => "")
+  const parsed = geminiErrorEnvelope.safeParse(tryParseJsonObject(text))
+  if (!parsed.success) return {}
+  return {
+    code: parsed.data.error.code,
+    status: parsed.data.error.status,
+    message: parsed.data.error.message?.slice(0, 200),
+  }
+}
+
+class GeminiBusyError extends Error {
+  readonly retryAfterMs: number
+  constructor(retryAfterMs: number) {
+    super(GEMINI_BUSY_MESSAGE)
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
 async function requestReport(
   apiKey: string,
   model: string,
   thinkingLevel: string,
   content: string
 ) {
-  const signal = AbortSignal.timeout(5 * 60_000)
+  const deadline = Date.now() + GEMINI_TIMEOUT_MS
+  const signal = AbortSignal.timeout(GEMINI_TIMEOUT_MS)
+  const maxAttempts = GEMINI_RETRY_DELAYS_MS.length + 1
   try {
-    return await fetchReport(apiKey, model, thinkingLevel, content, signal)
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await fetchReport(
+          apiKey,
+          model,
+          thinkingLevel,
+          content,
+          signal,
+          attempt
+        )
+      } catch (error) {
+        if (!(error instanceof GeminiBusyError)) {
+          throw error
+        }
+        const baseDelay = GEMINI_RETRY_DELAYS_MS.at(attempt - 1)
+        if (baseDelay === undefined) {
+          throw error
+        }
+        const jitter = Math.floor(Math.random() * GEMINI_RETRY_JITTER_MS)
+        const delayMs = Math.max(baseDelay + jitter, error.retryAfterMs)
+        const remainingMs = deadline - Date.now()
+        if (delayMs >= remainingMs) {
+          throw error
+        }
+        await sleepWithAbort(delayMs, signal)
+      }
+    }
+    throw new Error(GEMINI_BUSY_MESSAGE)
   } catch (error) {
     if (signal.aborted) {
       throw new Error(
@@ -227,7 +324,8 @@ async function fetchReport(
   model: string,
   thinkingLevel: string,
   content: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  attempt: number
 ) {
   const response = await fetch(GEMINI_INTERACTIONS_URL, {
     method: "POST",
@@ -251,14 +349,23 @@ async function fetchReport(
       },
     }),
   })
+  if (!response.ok) {
+    const errorSummary = await readGeminiErrorSummary(response)
+    console.warn("WCA preflight Gemini request failed", {
+      model,
+      attempt,
+      httpStatus: response.status,
+      ...errorSummary,
+    })
+  }
   if (response.status === 429) {
     throw new Error(
       "Gemini rate limit reached. Wait a few minutes before running the checks again."
     )
   }
   if (response.status === 503) {
-    throw new Error(
-      "Gemini is temporarily busy due to high demand. Wait a moment and run the checks again."
+    throw new GeminiBusyError(
+      parseRetryAfterMs(response.headers.get("Retry-After"))
     )
   }
   if (response.status === 401 || response.status === 403) {

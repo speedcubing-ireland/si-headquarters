@@ -89,7 +89,16 @@ async function setup({
   relinkDuringFetch = false,
   requirements = policy,
   regulations = regulationsDoc,
-  response = geminiInteraction(JSON.stringify(aiReport)),
+  response = () => geminiInteraction(JSON.stringify(aiReport)),
+}: {
+  linked?: boolean
+  tabsFail?: boolean
+  stableRounds?: boolean
+  page?: typeof details
+  relinkDuringFetch?: boolean
+  requirements?: string
+  regulations?: string
+  response?: Response | (() => Response)
 } = {}) {
   const t = convexTest(schema, modules)
   const { userId, competitionId, taskId } = await t.run(async (ctx) => {
@@ -139,7 +148,7 @@ async function setup({
       if (request.url === regulationsUrl) return new Response(regulations)
       if (request.url === GEMINI_URL) {
         request.signal.throwIfAborted()
-        return response
+        return typeof response === "function" ? response() : response.clone()
       }
       const base = `https://staging.worldcubeassociation.org/api/v0/competitions/${details.id}`
       switch (request.url) {
@@ -244,8 +253,8 @@ async function setup({
     )
     return row
   }
-  const finish = async () => {
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0))
+  const finish = async (stepMs = 0) => {
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(stepMs))
     return read()
   }
   return {
@@ -260,9 +269,9 @@ async function setup({
     competitionId,
     status: () =>
       user.query(api.plugins.wca.preflightStatus.forTask, { taskId }),
-    run: async () => {
+    run: async (stepMs = 0) => {
       await start()
-      return finish()
+      return finish(stepMs)
     },
   }
 }
@@ -513,6 +522,86 @@ describe("WCA preflight task (Gemini Helium)", () => {
     expect(requests.some((request) => request.url === GEMINI_URL)).toBe(false)
   })
 
+  test("retries transient 503 responses and succeeds when Gemini recovers", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const warn = vi.spyOn(console, "warn").mockImplementation(vi.fn())
+    let geminiCalls = 0
+    const { start, read, t, requests } = await setup({
+      response: () => {
+        geminiCalls += 1
+        if (geminiCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 503,
+                status: "UNAVAILABLE",
+                message: "This model is currently experiencing high demand.",
+              },
+            }),
+            { status: 503, headers: { "Retry-After": "3" } }
+          )
+        }
+        return geminiInteraction(JSON.stringify(aiReport))
+      },
+    })
+    await start()
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1_000))
+    const row = await read()
+    expect(geminiCalls).toBe(2)
+    expect(requests.filter((r) => r.url === GEMINI_URL)).toHaveLength(2)
+    expect(warn).toHaveBeenCalledWith(
+      "WCA preflight Gemini request failed",
+      expect.objectContaining({
+        model: "gemini-helium",
+        attempt: 1,
+        httpStatus: 503,
+        status: "UNAVAILABLE",
+      })
+    )
+    expect(row.status).toBe("completed")
+    expect(row.lastMessage).toBeNull()
+  })
+
+  test("fails immediately without sleeping if Retry-After exceeds the timeout budget", async () => {
+    vi.spyOn(console, "warn").mockImplementation(vi.fn())
+    let geminiCalls = 0
+    const { run } = await setup({
+      response: () => {
+        geminiCalls += 1
+        return new Response("secret-record", {
+          status: 503,
+          headers: { "Retry-After": "600" },
+        })
+      },
+    })
+    const row = await run()
+    expect(geminiCalls).toBe(1)
+    expect(row).toMatchObject({ status: "error", output: null })
+    expect(row.lastMessage).toBe(
+      "Gemini is temporarily busy due to high demand. Wait a moment and run the checks again."
+    )
+    expect(row.lastMessage).not.toContain("secret-record")
+  })
+
+  test("gives up after exhausting retries on persistent 503 responses", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    vi.spyOn(console, "warn").mockImplementation(vi.fn())
+    let geminiCalls = 0
+    const { run } = await setup({
+      response: () => {
+        geminiCalls += 1
+        return new Response("secret-record", { status: 503 })
+      },
+    })
+    const row = await run(30_000)
+    expect(geminiCalls).toBe(5)
+    expect(row).toMatchObject({ status: "error", output: null })
+    expect(row.lastMessage).toBe(
+      "Gemini is temporarily busy due to high demand. Wait a moment and run the checks again."
+    )
+    expect(row.lastMessage).not.toContain("secret-record")
+  })
+
   test.each([
     [
       "incomplete",
@@ -526,11 +615,12 @@ describe("WCA preflight task (Gemini Helium)", () => {
         geminiInteraction(JSON.stringify({ summary: "ok", findings: [{}] })),
     ],
     ["rate limited", () => new Response("secret-record", { status: 429 })],
-    ["temporarily busy", () => new Response("secret-record", { status: 503 })],
     ["unauthorized", () => new Response("secret-record", { status: 403 })],
   ] as const)("rejects a %s provider response", async (_, makeResponse) => {
-    const { run } = await setup({ response: makeResponse() })
+    vi.spyOn(console, "warn").mockImplementation(vi.fn())
+    const { run, requests } = await setup({ response: makeResponse() })
     const row = await run()
+    expect(requests.filter((r) => r.url === GEMINI_URL)).toHaveLength(1)
     expect(row).toMatchObject({ status: "error", output: null })
     expect(row.lastMessage).toContain("Gemini")
     expect(row.lastMessage).not.toContain("secret-record")
