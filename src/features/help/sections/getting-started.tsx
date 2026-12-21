@@ -274,6 +274,14 @@ export function WorkingOnATask() {
         the task with a date and a short message. You will be notified then, and
         you can cancel it in the meantime.
       </p>
+      {isFeatureEnabled("discord") ? (
+        <Note>
+          Directors can pause Discord messages over a break. Reminders and
+          nudges are not lost: a reminder that falls in the pause arrives on the
+          first morning after it, and nudges, assignments, review requests and
+          mentions come together in one catch-up message that morning.
+        </Note>
+      ) : null}
     </Prose>
   )
 }
@@ -485,6 +493,11 @@ export function FindingYourWork() {
         preset — the quickest way for a team to see what nobody has picked up
         yet.
       </p>
+      <Note>
+        From 1 December to 6 January HQ puts up a few Christmas decorations. To
+        take them down in your browser, open the theme menu at the bottom of the
+        sidebar and untick <Ui>Festive decorations</Ui>.
+      </Note>
     </Prose>
   )
 }

@@ -6,6 +6,7 @@ import type {
   AppSettingKey,
   CanvaPresetSettings,
   CanvaSettingsPresetKey,
+  DiscordPauseSettings,
 } from "@/convex/settings/validators"
 
 type AppSettingDoc = Doc<"appSettings">
@@ -25,7 +26,7 @@ function isSetting<K extends AppSettingKey>(
 }
 
 export async function loadAppSetting<K extends AppSettingKey>(
-  ctx: QueryCtx,
+  ctx: Pick<QueryCtx, "db">,
   key: K
 ): Promise<AppSetting<K> | null> {
   const row = await ctx.db
@@ -112,6 +113,32 @@ export function normalizeSiteUrl(value: string, label: string): string {
     badRequest(`${label} must start with https:// or http://.`)
   }
   return trimmed.replace(/\/+$/, "")
+}
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  )
+}
+
+/** A pause may already have started, but not already be over. */
+export function normalizeDiscordPause(
+  value: DiscordPauseSettings,
+  today: string
+): DiscordPauseSettings {
+  const { startDate, endDate } = value
+  if (!isCalendarDate(startDate) || !isCalendarDate(endDate)) {
+    badRequest("Choose both the first and the last day of the pause.")
+  }
+  if (endDate < startDate) {
+    badRequest("The last day of the pause cannot be before the first.")
+  }
+  if (endDate < today) {
+    badRequest("The last day of the pause has already passed.")
+  }
+  return { startDate, endDate }
 }
 
 export function normalizeCanvaPreset(

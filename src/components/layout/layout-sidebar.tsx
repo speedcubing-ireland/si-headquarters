@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/sidebar"
 import { SidebarTeamsNav } from "./sidebar-teams-nav"
 import { SidebarUser } from "./layout-sidebar-user"
+import { FestiveMenuItem } from "@/components/festive/festive-menu-item"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { env } from "@/env"
 import { UserImpersonationBanner } from "@/features/impersonation/impersonation-banner"
@@ -192,7 +193,9 @@ function SidebarThemeToggle() {
               <span>{label}</span>
             </SidebarMenuButton>
           )}
-        />
+        >
+          <FestiveMenuItem />
+        </ThemeToggle>
       </SidebarMenuItem>
     </SidebarMenu>
   )

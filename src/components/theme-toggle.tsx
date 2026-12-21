@@ -28,6 +28,8 @@ type ThemeToggleOption = (typeof builtInThemes)[number]
 
 interface ThemeToggleProps {
   trigger?: (theme: ThemeToggleOption) => React.ReactNode
+  /** Menu items to show below the themes. */
+  children?: React.ReactNode
   contentAlign?: React.ComponentProps<typeof DropdownMenuContent>["align"]
   contentClassName?: string
   contentSide?: React.ComponentProps<typeof DropdownMenuContent>["side"]
@@ -45,6 +47,7 @@ function getThemeOption(theme: string): ThemeToggleOption {
 
 export function ThemeToggle({
   trigger,
+  children,
   contentAlign = "end",
   contentClassName,
   contentSide,
@@ -98,6 +101,7 @@ export function ThemeToggle({
             {theme === value ? <CheckIcon className="ml-auto size-4" /> : null}
           </DropdownMenuItem>
         ))}
+        {children}
       </DropdownMenuContent>
     </DropdownMenu>
   )

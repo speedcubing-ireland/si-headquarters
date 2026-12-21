@@ -35,6 +35,7 @@ import { taskWorkbenchData } from "@/convex/workbenches/validators"
 import { pluginTables } from "@/convex/plugins/registry"
 import {
   discordOverdueSummaryMessageFields,
+  heldDiscordMessageFields,
   taskNudgeCooldownFields,
   taskReminderFields,
 } from "@/convex/notifications/validators"
@@ -185,6 +186,10 @@ const schema = defineSchema(
       "channelId",
       "today",
     ]),
+    heldDiscordMessages: defineTable(heldDiscordMessageFields).index(
+      "by_targetKey",
+      ["targetKey"]
+    ),
     savedViews: defineTable(savedViewFields)
       .index("by_owner_entity_page", ["ownerId", "entity", "pageId"])
       .index("by_visibility_entity_page", ["visibility", "entity", "pageId"]),
