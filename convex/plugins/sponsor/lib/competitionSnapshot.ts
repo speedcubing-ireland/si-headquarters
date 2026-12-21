@@ -1,6 +1,7 @@
 import { v, type Infer } from "convex/values"
 import type { Doc } from "@/convex/_generated/dataModel"
 import { competitionStartEnd } from "@/convex/competitions/dates"
+import { auctionSubjectName } from "./auctionSubject"
 
 export const sponsorshipCompetitionSummarySource = v.union(
   v.literal("competition_record"),
@@ -71,6 +72,39 @@ export function resolveCompetitionSummaryView(
   return {
     summary: snapshot?.summary ?? buildCompetitionRecordSummary(fallback),
     source: snapshot?.source ?? "competition_record",
+    fetchedAt: snapshot?.fetchedAt,
+  }
+}
+
+/**
+ * Resolve the auctioned-property summary, tolerating auctions that have no HQ
+ * competition (WCA-direct or standalone custom offerings) by falling back to the
+ * snapshot that is always seeded at creation time.
+ */
+export function resolveAuctionSummaryView(
+  auction: Doc<"sponsorshipAuctions">,
+  competition: Doc<"competitions"> | null
+): {
+  summary: SponsorshipCompetitionSummary
+  source: SponsorshipCompetitionSummarySource
+  fetchedAt: number | undefined
+} {
+  if (competition) {
+    return resolveCompetitionSummaryView(
+      auction.competitionSnapshot,
+      competition
+    )
+  }
+  const snapshot = auction.competitionSnapshot
+  return {
+    summary:
+      snapshot?.summary ??
+      buildCustomOfferingSummary({
+        name: auctionSubjectName(auction),
+        startsAt: auction.startsAt,
+        endsAt: auction.endsAt,
+      }),
+    source: snapshot?.source ?? "custom",
     fetchedAt: snapshot?.fetchedAt,
   }
 }

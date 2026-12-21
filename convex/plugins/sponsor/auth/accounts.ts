@@ -27,6 +27,7 @@ interface SponsorAuthSessionDoc {
   _id: string
   token: string
   userId: string
+  isImpersonating: boolean
   expiresAt: number
   createdAt: number
   updatedAt: number
@@ -130,6 +131,11 @@ function parseSponsorAuthSessionDoc(
     _id: value._id,
     token: value.token,
     userId: value.userId,
+    // Even a partially populated impersonation session must stay restricted.
+    isImpersonating:
+      value.impersonationSessionId != null ||
+      value.impersonatedByUserId != null ||
+      value.impersonationExpiresAt != null,
     expiresAt: value.expiresAt,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,

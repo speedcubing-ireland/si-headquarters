@@ -1,162 +1,183 @@
-import { SponsorInlineLoading } from "@/plugins/sponsor/components/sponsor-ui"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from "@/components/ui/collapsible"
+import {
+  Item,
+  ItemContent,
+  ItemTitle,
+  ItemDescription,
+  ItemActions,
+} from "@/components/ui/item"
+import { ChevronDown, ChevronRight } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { SponsorInlineLoading } from "@/plugins/sponsor/components/sponsor-ui"
 import { formatDateTime } from "@/lib/format/dates"
 import {
   auctionFrameworkLabel,
-  type SponsorshipAuctionFramework,
+  isProxyAuctionFramework,
 } from "@/convex/plugins/sponsor/lib/types"
 import {
   formatAuctionTablePrice,
-  formatEuroFromCents,
+  formatCurrencyFromCents,
   sponsorshipStateBadgeVariant,
   sponsorshipStateLabel,
 } from "@/plugins/sponsor/lib/sponsorship-ui"
-
-export interface ManagerAuctionRow {
-  id: Id<"sponsorshipAuctions">
-  subjectName: string
-  subjectKind: "hq_competition" | "wca_competition" | "custom"
-  associatedCompetitionId?: Id<"competitions">
-  competitionName?: string
-  competitionPhaseName?: string
-  competitionCompStart?: string
-  framework: SponsorshipAuctionFramework
-  state: Doc<"sponsorshipAuctions">["state"]
-  startsAt: number
-  endsAt: number
-  startPriceCents: number
-  currentPriceCents?: number
-  settlementAmountCents?: number
-}
-
-const auctionSubjectKindLabel: Record<
-  ManagerAuctionRow["subjectKind"],
-  string
-> = {
-  hq_competition: "HQ competition",
-  wca_competition: "WCA competition",
-  custom: "Custom offering",
-}
+import type { ManagerAuction } from "../manager-types"
+import {
+  useSponsors,
+  useSponsorshipAuctionManagerView,
+} from "../../hooks/use-sponsorship"
+import { attachSponsorNames } from "../sponsorship-admin-derivations"
+import { AuctionBidStatusSection } from "./auction-bid-status-section"
 
 export function AuctionTable({
   rows,
-  emptyText,
   selectedId,
-  actionLabel,
   onSelect,
-  isLoading,
 }: {
-  rows: ManagerAuctionRow[]
-  emptyText: string
-  selectedId: Id<"sponsorshipAuctions"> | null
-  actionLabel: string
-  onSelect: (auctionId: Id<"sponsorshipAuctions">) => void
-  isLoading: boolean
+  rows: ManagerAuction[]
+  selectedId?: ManagerAuction["id"]
+  onSelect: (auction: ManagerAuction) => void
 }) {
-  if (isLoading) {
-    return <SponsorInlineLoading className="py-10" />
-  }
-
-  if (rows.length === 0) {
-    return <p className="text-sm text-muted-foreground">{emptyText}</p>
-  }
-
+  const { sponsors } = useSponsors(rows.some((row) => row.state === "closed"))
+  const names = new Map(sponsors.map((sponsor) => [sponsor.id, sponsor.name]))
+  const { managerView, isLoading } = useSponsorshipAuctionManagerView(
+    selectedId ?? null
+  )
   return (
-    <div className="rounded-md border">
-      <Table>
-        <TableHeader>
-          <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead>Auction</TableHead>
-            <TableHead>Source</TableHead>
-            <TableHead>State</TableHead>
-            <TableHead>Framework</TableHead>
-            <TableHead>Window</TableHead>
-            <TableHead>Price</TableHead>
-            <TableHead className="text-right">Action</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((auction) => {
-            const isSelected = selectedId === auction.id
-            const { amountCents, showWinningBidLabel } =
-              formatAuctionTablePrice(auction)
-
-            return (
-              <TableRow
-                key={auction.id}
-                data-state={isSelected ? "selected" : undefined}
-              >
-                <TableCell className="align-top whitespace-normal">
-                  <div className="space-y-0.5">
-                    <p className="font-medium">{auction.subjectName}</p>
-                    {auction.competitionCompStart !== undefined &&
-                    auction.competitionCompStart.length > 0 ? (
-                      <p className="text-xs text-muted-foreground">
-                        {auction.competitionCompStart}
-                      </p>
-                    ) : null}
-                  </div>
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">
-                  {auctionSubjectKindLabel[auction.subjectKind]}
-                  {auction.competitionPhaseName !== undefined ? (
-                    <>
-                      <br />
-                      {auction.competitionPhaseName}
-                    </>
-                  ) : null}
-                </TableCell>
-                <TableCell>
-                  <Badge variant={sponsorshipStateBadgeVariant(auction.state)}>
-                    {sponsorshipStateLabel(auction.state)}
+    <Card className="gap-0 divide-y py-0">
+      {rows.map((auction) => {
+        const {
+          id,
+          framework,
+          state,
+          subjectName,
+          startsAt,
+          endsAt,
+          winnerSponsorId,
+        } = auction
+        const selected = id === selectedId
+        const closed = state === "closed"
+        const active = state === "active"
+        const { amountCents, showWinningBidLabel } =
+          formatAuctionTablePrice(auction)
+        const price = formatCurrencyFromCents(amountCents, auction.currency)
+        const priceLabel = showWinningBidLabel
+          ? "Final price"
+          : active &&
+              isProxyAuctionFramework(framework) &&
+              auction.currentPriceCents !== undefined
+            ? "Current price"
+            : "Minimum"
+        const action = closed
+          ? selected
+            ? "Hide details"
+            : "Details"
+          : active
+            ? "View responses"
+            : state === "draft"
+              ? "Continue draft"
+              : "Edit schedule"
+        const trigger = (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`${action} for ${subjectName}`}
+            onClick={
+              closed
+                ? undefined
+                : () => {
+                    onSelect(auction)
+                  }
+            }
+          >
+            {action}
+            {selected ? <ChevronDown /> : <ChevronRight />}
+          </Button>
+        )
+        const row = (
+          <Item>
+            <ItemContent className="min-w-40">
+              <ItemTitle className="flex-wrap wrap-anywhere">
+                {subjectName}
+                {!closed ? (
+                  <Badge variant={sponsorshipStateBadgeVariant(state)}>
+                    {sponsorshipStateLabel(state)}
                   </Badge>
-                </TableCell>
-                <TableCell>
-                  {auctionFrameworkLabel(auction.framework)}
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">
-                  {formatDateTime(auction.startsAt)}
-                  <br />
-                  {formatDateTime(auction.endsAt)}
-                </TableCell>
-                <TableCell>
-                  <div className="space-y-0.5">
-                    <p className="tabular-nums">
-                      {formatEuroFromCents(amountCents)}
-                    </p>
-                    {showWinningBidLabel ? (
-                      <p className="text-xs text-muted-foreground">
-                        Winning bid
-                      </p>
-                    ) : null}
-                  </div>
-                </TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      onSelect(auction.id)
-                    }}
-                  >
-                    {actionLabel}
-                  </Button>
-                </TableCell>
-              </TableRow>
-            )
-          })}
-        </TableBody>
-      </Table>
-    </div>
+                ) : null}
+              </ItemTitle>
+              <ItemDescription>
+                {auctionFrameworkLabel(framework)}
+                {!closed || showWinningBidLabel
+                  ? ` · ${priceLabel} ${price}`
+                  : null}
+              </ItemDescription>
+            </ItemContent>
+            <ItemContent className="basis-full @3xl/main:basis-1/3">
+              {closed ? (
+                <ItemTitle>
+                  {winnerSponsorId
+                    ? (names.get(winnerSponsorId) ?? "Unknown sponsor")
+                    : "No winner"}
+                </ItemTitle>
+              ) : null}
+              <ItemDescription>
+                {closed
+                  ? "Ended"
+                  : active
+                    ? "Ends"
+                    : state === "draft"
+                      ? "Planned start"
+                      : "Starts"}{" "}
+                {formatDateTime(closed || active ? endsAt : startsAt)}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions className="ml-auto @3xl/main:w-36 @3xl/main:justify-end">
+              {closed ? (
+                <CollapsibleTrigger asChild>{trigger}</CollapsibleTrigger>
+              ) : (
+                trigger
+              )}
+            </ItemActions>
+          </Item>
+        )
+        if (!closed) return <div key={id}>{row}</div>
+        return (
+          <Collapsible
+            key={id}
+            open={selected}
+            onOpenChange={() => {
+              onSelect(auction)
+            }}
+          >
+            {row}
+            <CollapsibleContent className="space-y-3 px-4 pb-3">
+              <p className="text-xs text-muted-foreground">
+                Started {formatDateTime(startsAt)} · Minimum{" "}
+                {formatCurrencyFromCents(
+                  auction.startPriceCents,
+                  auction.currency
+                )}
+              </p>
+              {isLoading ? (
+                <SponsorInlineLoading />
+              ) : managerView ? (
+                <AuctionBidStatusSection
+                  closed
+                  outcomes={attachSponsorNames(
+                    managerView.sponsorOutcomes,
+                    (sponsorId) => names.get(sponsorId) ?? "Unknown sponsor"
+                  )}
+                />
+              ) : null}
+            </CollapsibleContent>
+          </Collapsible>
+        )
+      })}
+    </Card>
   )
 }

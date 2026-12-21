@@ -157,6 +157,11 @@ export const sponsorTables = {
     mode: sponsorshipBidIntentMode,
     amountCents: v.number(),
     maxAmountCents: v.optional(v.number()),
+    // Older intents predate bidder attribution. Never expose this identity to clients.
+    privateBidder: v.optional(
+      v.object({ authUserId: v.string(), email: v.string() })
+    ),
+    privateBidSetAt: v.optional(v.number()),
     isValid: v.boolean(),
     createdAt: v.number(),
   })

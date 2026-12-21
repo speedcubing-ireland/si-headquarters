@@ -151,10 +151,13 @@ export async function closeAuctionInternal(
         settlementAmountCents: undefined,
       }
 
+  const now = Date.now()
   await ctx.db.patch("sponsorshipAuctions", auction._id, {
     state: "closed",
     ...outcomePatch,
-    updatedAt: Date.now(),
+    // Both result pages use endsAt, including when a manager ends bidding early.
+    ...(auction.state === "active" && now < auction.endsAt && { endsAt: now }),
+    updatedAt: now,
   })
 
   const closedAuction = await ctx.db.get("sponsorshipAuctions", auction._id)
@@ -347,6 +350,13 @@ export const start = mutation({
     })
     if (targetState === "noop") {
       return null
+    }
+
+    if (auction.endsAt <= now) {
+      throw new ConvexError({
+        code: "BAD_REQUEST",
+        message: "Choose a closing time in the future.",
+      })
     }
 
     const readinessSnapshot = await assertAuctionStartReadiness(ctx, auction)

@@ -1,11 +1,10 @@
 import { collectAll } from "@/convex/utils"
 import { ConvexError, v } from "convex/values"
 import { mutation, query } from "@/convex/_generated/server"
-import type { MutationCtx } from "@/convex/_generated/server"
+import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import { requireSponsorPortalAdmin } from "@/convex/permissions/principal"
 import { assertWcaIntegrationEnabled } from "@/convex/plugins/sponsor/lib/wcaIntegration"
-import { compareBidIntentChronologyWithIdTieBreak } from "../../lib/auctionState"
 import { competitionStartEnd } from "@/convex/competitions/dates"
 import { sponsorshipAuctionFramework } from "@/convex/plugins/sponsor/lib/validators"
 import {
@@ -18,17 +17,15 @@ import {
 } from "../../lib/auctionSubject"
 import {
   buildCustomOfferingSnapshot,
-  buildCustomOfferingSummary,
   buildWcaPlaceholderSnapshot,
-  resolveCompetitionSummaryView,
+  resolveAuctionSummaryView,
   sponsorshipCompetitionSummary,
   sponsorshipCompetitionSummarySource,
   type SponsorshipCompetitionSnapshot,
-  type SponsorshipCompetitionSummary,
-  type SponsorshipCompetitionSummarySource,
 } from "../../lib/competitionSnapshot"
 import {
   auctionForManager,
+  managerAuctionResult,
   auctionTableRowForManager,
   competitionForSponsorshipManager,
   DEFAULT_SCHEDULE_WINDOW_MS,
@@ -235,39 +232,6 @@ async function resolveCreateSubjectFields(
       },
     },
     snapshot: buildCustomOfferingSnapshot({ name, startsAt, endsAt }),
-  }
-}
-
-/**
- * Resolve the auctioned-property summary, tolerating auctions that have no HQ
- * competition (WCA-direct or standalone custom offerings) by falling back to the
- * snapshot that is always seeded at creation time.
- */
-function resolveAuctionSummaryView(
-  auction: Doc<"sponsorshipAuctions">,
-  competition: Doc<"competitions"> | null
-): {
-  summary: SponsorshipCompetitionSummary
-  source: SponsorshipCompetitionSummarySource
-  fetchedAt: number | undefined
-} {
-  if (competition) {
-    return resolveCompetitionSummaryView(
-      auction.competitionSnapshot,
-      competition
-    )
-  }
-  const snapshot = auction.competitionSnapshot
-  return {
-    summary:
-      snapshot?.summary ??
-      buildCustomOfferingSummary({
-        name: auctionSubjectName(auction),
-        startsAt: auction.startsAt,
-        endsAt: auction.endsAt,
-      }),
-    source: snapshot?.source ?? "custom",
-    fetchedAt: snapshot?.fetchedAt,
   }
 }
 
@@ -602,11 +566,7 @@ export const listForManager = query({
           startsAt: auction.startsAt,
           endsAt: auction.endsAt,
           startPriceCents: auction.startPriceCents,
-          currentPriceCents: auction.currentPriceCents,
-          currentLeaderSponsorId: auction.currentLeaderSponsorId,
-          winnerSponsorId: auction.winnerSponsorId,
-          settlementAmountCents: auction.settlementAmountCents,
-          updatedAt: auction.updatedAt,
+          ...managerAuctionResult(auction),
         }
       })
       .sort((a, b) => {
@@ -616,6 +576,20 @@ export const listForManager = query({
       })
   },
 })
+
+async function validBidderIds(
+  ctx: QueryCtx,
+  auctionId: Id<"sponsorshipAuctions">
+) {
+  const bidders = new Set<Id<"sponsors">>()
+  const intents = ctx.db
+    .query("sponsorshipBidIntents")
+    .withIndex("by_auction", (q) => q.eq("auctionId", auctionId))
+  for await (const intent of intents) {
+    if (intent.isValid) bidders.add(intent.sponsorId)
+  }
+  return bidders
+}
 
 export const getManagerView = query({
   args: { auctionId: v.id("sponsorshipAuctions") },
@@ -627,20 +601,12 @@ export const getManagerView = query({
       competitionSummaryFetchedAt: v.optional(v.number()),
       competitionWcaCompetitionId: v.optional(v.string()),
       inviteSponsorIds: v.array(v.id("sponsors")),
-      intentCount: v.number(),
-      eventCount: v.number(),
       sponsorOutcomes: v.array(
         v.object({
           sponsorId: v.id("sponsors"),
           isInvited: v.boolean(),
           isWinner: v.boolean(),
-          totalBidCount: v.number(),
-          validBidCount: v.number(),
-          latestValidBidCents: v.optional(v.number()),
-          latestValidBidAt: v.optional(v.number()),
-          latestValidBidMode: v.optional(
-            v.union(v.literal("manual"), v.literal("proxy"))
-          ),
+          hasBid: v.boolean(),
         })
       ),
     }),
@@ -650,7 +616,7 @@ export const getManagerView = query({
     await requireSponsorPortalAdmin(ctx)
     const auction = await ctx.db.get("sponsorshipAuctions", args.auctionId)
     if (!auction) return null
-    const [competition, invites, intents, events] = await Promise.all([
+    const [competition, invites, bidders] = await Promise.all([
       auction.competitionId !== undefined
         ? ctx.db.get("competitions", auction.competitionId)
         : Promise.resolve(null),
@@ -658,14 +624,7 @@ export const getManagerView = query({
         .query("sponsorshipAuctionInvites")
         .withIndex("by_auction", (q) => q.eq("auctionId", auction._id))
         .collect(),
-      ctx.db
-        .query("sponsorshipBidIntents")
-        .withIndex("by_auction", (q) => q.eq("auctionId", auction._id))
-        .collect(),
-      ctx.db
-        .query("sponsorshipBidEvents")
-        .withIndex("by_auction", (q) => q.eq("auctionId", auction._id))
-        .collect(),
+      validBidderIds(ctx, auction._id),
     ])
     const {
       summary: competitionSummary,
@@ -674,62 +633,17 @@ export const getManagerView = query({
     } = resolveAuctionSummaryView(auction, competition)
     const inviteSponsorIds = invites.map((invite) => invite.sponsorId)
     const invitedSponsorSet = new Set<Id<"sponsors">>(inviteSponsorIds)
-    const totalBidCountBySponsor = new Map<Id<"sponsors">, number>()
-    const validBidCountBySponsor = new Map<Id<"sponsors">, number>()
-    const latestValidIntentBySponsor = new Map<
-      Id<"sponsors">,
-      Doc<"sponsorshipBidIntents">
-    >()
-    for (const intent of intents) {
-      totalBidCountBySponsor.set(
-        intent.sponsorId,
-        (totalBidCountBySponsor.get(intent.sponsorId) ?? 0) + 1
-      )
-      if (!intent.isValid) continue
-      validBidCountBySponsor.set(
-        intent.sponsorId,
-        (validBidCountBySponsor.get(intent.sponsorId) ?? 0) + 1
-      )
-      const latestIntent = latestValidIntentBySponsor.get(intent.sponsorId)
-      if (
-        !latestIntent ||
-        compareBidIntentChronologyWithIdTieBreak(intent, latestIntent) > 0
-      ) {
-        latestValidIntentBySponsor.set(intent.sponsorId, intent)
-      }
-    }
-    const outcomeSponsorIds = new Set<Id<"sponsors">>(inviteSponsorIds)
-    for (const intent of intents) {
-      outcomeSponsorIds.add(intent.sponsorId)
-    }
-    const sponsorOutcomes = [...outcomeSponsorIds]
-      .map((sponsorId) => {
-        const latestValidIntent = latestValidIntentBySponsor.get(sponsorId)
-        return {
-          sponsorId,
-          isInvited: invitedSponsorSet.has(sponsorId),
-          isWinner: auction.winnerSponsorId === sponsorId,
-          totalBidCount: totalBidCountBySponsor.get(sponsorId) ?? 0,
-          validBidCount: validBidCountBySponsor.get(sponsorId) ?? 0,
-          latestValidBidCents: latestValidIntent?.amountCents,
-          latestValidBidAt: latestValidIntent?.createdAt,
-          latestValidBidMode: latestValidIntent?.mode,
-        }
-      })
-      .sort((a, b) => {
-        if (a.isWinner && !b.isWinner) return -1
-        if (!a.isWinner && b.isWinner) return 1
-        const aBid = a.latestValidBidCents ?? -1
-        const bBid = b.latestValidBidCents ?? -1
-        if (aBid !== bBid) return bBid - aBid
-        if (a.validBidCount !== b.validBidCount) {
-          return b.validBidCount - a.validBidCount
-        }
-        if (a.totalBidCount !== b.totalBidCount) {
-          return b.totalBidCount - a.totalBidCount
-        }
-        return String(a.sponsorId).localeCompare(String(b.sponsorId))
-      })
+    // Neither amounts nor their ordering, revision counts or timestamps belong
+    // in the manager response. This also covers hidden proxy limit changes.
+    const sponsorOutcomes = [...new Set([...inviteSponsorIds, ...bidders])]
+      .sort()
+      .map((sponsorId) => ({
+        sponsorId,
+        isInvited: invitedSponsorSet.has(sponsorId),
+        isWinner:
+          auction.state === "closed" && auction.winnerSponsorId === sponsorId,
+        hasBid: bidders.has(sponsorId),
+      }))
 
     return {
       auction: toManagerAuction(auction),
@@ -741,8 +655,6 @@ export const getManagerView = query({
           ? auction.wcaCompetitionId
           : (competition?.wcaCompetitionId ?? undefined),
       inviteSponsorIds,
-      intentCount: intents.length,
-      eventCount: events.length,
       sponsorOutcomes,
     }
   },

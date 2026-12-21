@@ -1,128 +1,51 @@
 import { useState } from "react"
 import { toast } from "sonner"
 import type { Id } from "@/convex/_generated/dataModel"
-import { useSponsorshipAuctionMutations } from "@/plugins/sponsor/hooks/use-sponsorship"
+import { useSponsorshipAuctionMutations } from "../../hooks/use-sponsorship"
 
-export function useAuctionLifecycleActions({
-  onDeleted,
-}: {
-  onDeleted?: (auctionId: Id<"sponsorshipAuctions">) => void
-} = {}) {
+export function useAuctionLifecycleActions() {
   const {
     refreshCompetitionSnapshot,
     startAuction,
     closeAuction,
     deleteBeforeOpen,
   } = useSponsorshipAuctionMutations()
-  const [busyAuctionId, setBusyAuctionId] =
-    useState<Id<"sponsorshipAuctions"> | null>(null)
-  const [refreshingAuctionId, setRefreshingAuctionId] =
-    useState<Id<"sponsorshipAuctions"> | null>(null)
-
-  const onRefreshAuctionCompetitionData = async (
-    auctionId: Id<"sponsorshipAuctions">,
-    notify = true
-  ) => {
-    setRefreshingAuctionId(auctionId)
+  const [busy, setBusy] = useState(false)
+  const refresh = async (id: Id<"sponsorshipAuctions">) => {
+    const result = await refreshCompetitionSnapshot(id)
+    if (result.status !== "ready") throw new Error(result.message)
+  }
+  async function run<T>(action: () => Promise<T>, success: string) {
+    setBusy(true)
     try {
-      const result = await refreshCompetitionSnapshot(auctionId)
-      if (notify) {
-        if (result.status === "ready") {
-          toast.success("Competition details synced from WCA.")
-        } else {
-          toast.error(result.message)
-        }
-      }
-      return result
+      await action()
+      toast.success(success)
+      return true
     } catch (error) {
-      const message =
+      toast.error(
         error instanceof Error
           ? error.message
-          : "Failed to refresh competition details."
-      if (notify) {
-        toast.error(message)
-      }
-      throw error
-    } finally {
-      setRefreshingAuctionId(null)
-    }
-  }
-
-  const onStartAuction = async (
-    auctionId: Id<"sponsorshipAuctions">,
-    hasPendingEdits: boolean
-  ) => {
-    if (hasPendingEdits) {
-      toast.error("Save pending changes before starting this auction.")
-      return
-    }
-    setBusyAuctionId(auctionId)
-    try {
-      const refreshResult = await onRefreshAuctionCompetitionData(
-        auctionId,
-        false
+          : "Could not update this auction."
       )
-      if (refreshResult.status !== "ready") {
-        toast.error(refreshResult.message)
-        return
-      }
-      await startAuction(auctionId)
-      toast.success("Auction scheduled.")
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to schedule auction."
-      toast.error(message)
+      return false
     } finally {
-      setBusyAuctionId(null)
+      setBusy(false)
     }
   }
-
-  const onCloseAuction = async (
-    auctionId: Id<"sponsorshipAuctions">,
-    hasPendingEdits: boolean
-  ) => {
-    if (hasPendingEdits) {
-      toast.error("Save pending changes before closing this auction.")
-      return
-    }
-    setBusyAuctionId(auctionId)
-    try {
-      await closeAuction(auctionId)
-      toast.success("Auction closed.")
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to close auction."
-      toast.error(message)
-    } finally {
-      setBusyAuctionId(null)
-    }
-  }
-
-  const onDeleteBeforeOpen = async (auctionId: Id<"sponsorshipAuctions">) => {
-    const shouldDelete = window.confirm(
-      "Delete this draft/scheduled auction? This cannot be undone."
-    )
-    if (!shouldDelete) return
-    setBusyAuctionId(auctionId)
-    try {
-      await deleteBeforeOpen(auctionId)
-      toast.success("Auction deleted.")
-      onDeleted?.(auctionId)
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to delete auction."
-      toast.error(message)
-    } finally {
-      setBusyAuctionId(null)
-    }
-  }
-
   return {
-    busyAuctionId,
-    refreshingAuctionId,
-    onRefreshAuctionCompetitionData,
-    onStartAuction,
-    onCloseAuction,
-    onDeleteBeforeOpen,
+    busy,
+    launch: async (id: Id<"sponsorshipAuctions">, startsAt: number) => {
+      await refresh(id)
+      await startAuction(id)
+      toast.success(
+        startsAt <= Date.now() ? "Bidding is open." : "Auction scheduled."
+      )
+    },
+    refresh: (id: Id<"sponsorshipAuctions">) =>
+      run(() => refresh(id), "Competition details synced from WCA."),
+    close: (id: Id<"sponsorshipAuctions">) =>
+      run(() => closeAuction(id), "Auction closed."),
+    remove: (id: Id<"sponsorshipAuctions">) =>
+      run(() => deleteBeforeOpen(id), "Auction deleted."),
   }
 }

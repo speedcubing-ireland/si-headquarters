@@ -4,6 +4,7 @@ import {
   attachSponsorNames,
   filterAuctionsBySearch,
   filterPreviousClosedAuctionsForSubject,
+  findExistingAuction,
   groupUnsponsoredCompetitionsByPhase,
 } from "./sponsorship-admin-derivations"
 
@@ -73,6 +74,46 @@ describe("attachSponsorNames", () => {
       (id) => (id === ("s1" as Id<"sponsors">) ? "Acme" : "Unknown sponsor")
     )
     expect(result).toEqual([{ sponsorId: "s1", sponsorName: "Acme" }])
+  })
+})
+
+describe("findExistingAuction", () => {
+  const competitionId = "comp" as Id<"competitions">
+  const wcaCompetitionId = "DublinOpen2027"
+  const hq = {
+    id: "hq" as Id<"sponsorshipAuctions">,
+    subjectKind: "hq_competition",
+    state: "draft",
+    competitionId,
+    wcaCompetitionId,
+  } as const
+
+  it("matches an open auction through either the HQ or WCA competition", () => {
+    expect(findExistingAuction([hq], competitionId)).toBe(hq)
+    expect(findExistingAuction([hq], null, wcaCompetitionId)).toBe(hq)
+    const direct = {
+      ...hq,
+      competitionId: undefined,
+      subjectKind: "wca_competition",
+      state: "scheduled",
+    } as const
+    expect(findExistingAuction([direct], competitionId, wcaCompetitionId)).toBe(
+      direct
+    )
+    expect(findExistingAuction([direct])).toBeUndefined()
+  })
+
+  it("allows another auction after closure or for an associated custom offering", () => {
+    expect(
+      findExistingAuction(
+        [
+          { ...hq, state: "closed" },
+          { ...hq, subjectKind: "custom" },
+        ],
+        competitionId,
+        wcaCompetitionId
+      )
+    ).toBeUndefined()
   })
 })
 

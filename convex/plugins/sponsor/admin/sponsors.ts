@@ -318,6 +318,9 @@ export const update = mutation({
 
     const authUserId = primary.authUserId ?? sponsor.authUserId
     if (authUserId !== undefined) {
+      if (nextEmail !== sponsor.emailNormalized) {
+        await revokeSponsorAuthSessions(ctx, authUserId)
+      }
       await syncSponsorAuthUserProfile(ctx, {
         authUserId,
         name: nextName,

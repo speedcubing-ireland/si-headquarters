@@ -59,19 +59,44 @@ export function createDraftFromManagerView(
   }
 }
 
+export type AuctionSchedule = Pick<
+  EditableAuctionSnapshot["auction"],
+  "startsAt" | "endsAt"
+>
+
+export function readAuctionDraftSchedule(
+  draft: Pick<AuctionEditorDraft, "startsAtInput" | "endsAtInput">,
+  original?: AuctionSchedule
+) {
+  function read(value: string, timestamp: number | undefined) {
+    // Preserve the exact instant for unchanged fields, including repeated clock times.
+    if (
+      timestamp !== undefined &&
+      value === toDatetimeLocalInput(new Date(timestamp))
+    ) {
+      return timestamp
+    }
+    return parseDatetimeLocalInput(value)
+  }
+  return {
+    startsAt: read(draft.startsAtInput, original?.startsAt),
+    endsAt: read(draft.endsAtInput, original?.endsAt),
+  }
+}
+
 export function isAuctionDraftDirty(
   draft: AuctionEditorDraft,
   snapshot: EditableAuctionSnapshot
 ): boolean {
+  const { startsAt, endsAt } = readAuctionDraftSchedule(draft, snapshot.auction)
   const startPrice = Number(draft.startPriceEuros)
   const startPriceCents = Number.isFinite(startPrice)
     ? Math.round(startPrice * 100)
     : null
   return (
     draft.framework !== snapshot.auction.framework ||
-    parseDatetimeLocalInput(draft.startsAtInput) !==
-      snapshot.auction.startsAt ||
-    parseDatetimeLocalInput(draft.endsAtInput) !== snapshot.auction.endsAt ||
+    startsAt !== snapshot.auction.startsAt ||
+    endsAt !== snapshot.auction.endsAt ||
     startPriceCents !== snapshot.auction.startPriceCents ||
     !hasSameIdSet(draft.invitedSponsorIds, snapshot.inviteSponsorIds) ||
     (snapshot.auction.subject.kind === "custom" &&
@@ -93,13 +118,13 @@ export type AuctionFormValidation =
   | { ok: false; error: string }
 
 export function validateAuctionFormInputs(
-  draft: AuctionEditorDraft
+  draft: AuctionEditorDraft,
+  original?: AuctionSchedule
 ): AuctionFormValidation {
   if (draft.invitedSponsorIds.length === 0) {
     return { ok: false, error: "Select at least one invited sponsor." }
   }
-  const startsAt = parseDatetimeLocalInput(draft.startsAtInput)
-  const endsAt = parseDatetimeLocalInput(draft.endsAtInput)
+  const { startsAt, endsAt } = readAuctionDraftSchedule(draft, original)
   if (startsAt === null || endsAt === null || endsAt <= startsAt) {
     return { ok: false, error: "Enter a valid start/end range." }
   }

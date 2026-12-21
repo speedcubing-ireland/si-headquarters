@@ -1,6 +1,10 @@
-import { formatDistance, formatDistanceToNow } from "date-fns"
+import { formatDistanceToNow, formatDuration } from "date-fns"
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz"
 import type { Doc } from "@/convex/_generated/dataModel"
-import { sponsorshipConfig } from "@/config/lib/organisation"
+import {
+  organisationConfig,
+  sponsorshipConfig,
+} from "@/config/lib/organisation"
 import {
   SPONSORSHIP_AUCTION_FRAMEWORKS,
   isSealedAuctionFramework,
@@ -209,6 +213,11 @@ export function competitionPropertyStatusLabel(
 }
 
 export function displayAuctionPriceCents(auction: AuctionPriceFields): number {
+  if (isSealedAuctionFramework(auction.framework)) {
+    return auction.state === "closed"
+      ? (auction.settlementAmountCents ?? auction.startPriceCents)
+      : auction.startPriceCents
+  }
   return auction.state === "closed"
     ? (auction.settlementAmountCents ??
         auction.currentPriceCents ??
@@ -221,9 +230,7 @@ export function formatAuctionTablePrice(auction: AuctionPriceFields): {
   showWinningBidLabel: boolean
 } {
   const showWinningBidLabel =
-    auction.state === "closed" &&
-    (isSealedAuctionFramework(auction.framework) ||
-      auction.settlementAmountCents !== undefined)
+    auction.state === "closed" && auction.settlementAmountCents !== undefined
 
   return { amountCents: displayAuctionPriceCents(auction), showWinningBidLabel }
 }
@@ -240,33 +247,29 @@ export function hasSameIdSet<T>(left: T[], right: T[]): boolean {
 }
 
 export function toDatetimeLocalInput(date: Date): string {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-  return local.toISOString().slice(0, 16)
+  return formatInTimeZone(
+    date,
+    organisationConfig.regional.timeZone,
+    "yyyy-MM-dd'T'HH:mm"
+  )
 }
 
 export function parseDatetimeLocalInput(value: string): number | null {
-  const millis = new Date(value).getTime()
-  return Number.isFinite(millis) ? millis : null
+  const date = fromZonedTime(value, organisationConfig.regional.timeZone)
+  // A local time in the spring clock change can silently roll to another hour.
+  return Number.isFinite(date.getTime()) && toDatetimeLocalInput(date) === value
+    ? date.getTime()
+    : null
 }
 
-export function auctionScheduleDraftLabels(
-  startsAtInput: string,
-  endsAtInput: string
-): { opensIn: string | null; duration: string | null } {
-  const startMs = parseDatetimeLocalInput(startsAtInput)
-  const endMs = parseDatetimeLocalInput(endsAtInput)
-
-  const opensIn =
-    startMs !== null
-      ? `Opens ${formatDistanceToNow(new Date(startMs), { addSuffix: true })}`
-      : null
-
-  const duration =
-    startMs !== null && endMs !== null && endMs > startMs
-      ? formatDistance(new Date(startMs), new Date(endMs))
-      : null
-
-  return { opensIn, duration }
+export function formatAuctionDuration(durationMs: number): string {
+  const minutes = Math.floor(durationMs / 60_000)
+  if (minutes === 0) return "less than a minute"
+  return formatDuration({
+    days: Math.floor(minutes / 1440),
+    hours: Math.floor(minutes / 60) % 24,
+    minutes: minutes % 60,
+  })
 }
 
 export function centsToEuroInput(cents: number | undefined): string {

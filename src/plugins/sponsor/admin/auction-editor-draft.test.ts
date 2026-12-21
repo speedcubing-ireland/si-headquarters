@@ -44,6 +44,33 @@ describe("createDraftFromManagerView", () => {
     expect(isAuctionDraftDirty(draft, snapshot)).toBe(false)
   })
 
+  it("preserves the original instants during the autumn clock change", () => {
+    const original = {
+      ...snapshot,
+      auction: {
+        ...snapshot.auction,
+        startsAt: Date.UTC(2026, 9, 25, 0, 30, 45),
+        endsAt: Date.UTC(2026, 9, 25, 1, 30, 45),
+      },
+    }
+    const draft = createDraftFromManagerView(original)
+    expect(draft.startsAtInput).toBe(draft.endsAtInput)
+    expect(isAuctionDraftDirty(draft, original)).toBe(false)
+    expect(
+      validateAuctionFormInputs(
+        { ...draft, startPriceEuros: "125" },
+        original.auction
+      )
+    ).toMatchObject({
+      ok: true,
+      values: {
+        startsAt: original.auction.startsAt,
+        endsAt: original.auction.endsAt,
+        startPriceCents: 12_500,
+      },
+    })
+  })
+
   it("hydrates custom offering fields", () => {
     const draft = createDraftFromManagerView(customSnapshot)
     expect(draft.isCustomOffering).toBe(true)

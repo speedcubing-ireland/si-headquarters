@@ -1,18 +1,18 @@
 import { ConvexError, v } from "convex/values"
 import { mutation, query } from "@/convex/_generated/server"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
-import type { MutationCtx } from "@/convex/_generated/server"
-import { compareBidIntentChronology } from "../lib/auctionState"
+import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
+import { normalizeEmail } from "../sanitize"
+import { compareBidIntentChronologyWithIdTieBreak } from "../lib/auctionState"
 import { placeSponsorshipBid } from "../lib/bidPlacement"
-import {
-  resolveCompetitionSummaryView,
-  type SponsorshipCompetitionSummary,
-  type SponsorshipCompetitionSummarySource,
-} from "@/convex/plugins/sponsor/lib/competitionSnapshot"
+import { resolveAuctionSummaryView } from "../lib/competitionSnapshot"
 import { auctionSubjectName } from "@/convex/plugins/sponsor/lib/auctionSubject"
 import { getCompetitionSponsorOverride } from "@/convex/plugins/sponsor/lib/competitionSponsorOverrides"
 import { resolveCompetitionSponsorPropertyStatus } from "@/convex/plugins/sponsor/lib/competitionSponsorStatus"
-import { isProxyAuctionFramework } from "@/convex/plugins/sponsor/lib/types"
+import {
+  isProxyAuctionFramework,
+  isSealedAuctionFramework,
+} from "@/convex/plugins/sponsor/lib/types"
 import { competitionSponsorPropertyStatus } from "@/convex/plugins/sponsor/lib/validators"
 import { sendEbayAuctionOutbidEmail } from "../admin/auctions/emails"
 import { scheduleAuctionClosure } from "../admin/auctions/lifecycle"
@@ -70,86 +70,118 @@ export function sponsorBidEventLabel(input: {
   return "Bidder"
 }
 
+type SponsorViewer = Awaited<ReturnType<typeof requireSponsorSession>>
+
+function ownsPrivateBid(
+  viewer: SponsorViewer,
+  intent: Doc<"sponsorshipBidIntents">
+): boolean {
+  if (intent.privateBidder === undefined) {
+    // Older intents identify only the sponsor. A new or edited contact cannot inherit access.
+    return (
+      (viewer.contact ?? viewer.sponsor).updatedAt <=
+      (intent.privateBidSetAt ?? intent.createdAt)
+    )
+  }
+  return (
+    intent.privateBidder.authUserId === viewer.user._id &&
+    intent.privateBidder.email === normalizeEmail(viewer.user.email)
+  )
+}
+
+async function latestValidSponsorBid(
+  ctx: QueryCtx,
+  auctionId: Id<"sponsorshipAuctions">,
+  sponsorId: Id<"sponsors">
+) {
+  const intents = ctx.db
+    .query("sponsorshipBidIntents")
+    .withIndex("by_auction_and_sponsor", (q) =>
+      q.eq("auctionId", auctionId).eq("sponsorId", sponsorId)
+    )
+  let latest: Doc<"sponsorshipBidIntents"> | undefined
+  for await (const intent of intents) {
+    if (
+      intent.isValid &&
+      (!latest || compareBidIntentChronologyWithIdTieBreak(intent, latest) > 0)
+    ) {
+      latest = intent
+    }
+  }
+  return latest
+}
+
+async function hasValidBid(
+  ctx: QueryCtx,
+  auctionId: Id<"sponsorshipAuctions">
+) {
+  const intents = ctx.db
+    .query("sponsorshipBidIntents")
+    .withIndex("by_auction", (q) => q.eq("auctionId", auctionId))
+  for await (const intent of intents) {
+    if (intent.isValid) return true
+  }
+  return false
+}
+
+async function readSponsorBidState(
+  ctx: QueryCtx,
+  auction: Doc<"sponsorshipAuctions">,
+  viewer: SponsorViewer
+) {
+  const sponsorId = viewer.sponsor._id
+  const { isImpersonating } = viewer.session
+  const isSealed = isSealedAuctionFramework(auction.framework)
+  const [latestIntent, hasAnyValidBid] = await Promise.all([
+    isSealed && isImpersonating
+      ? undefined
+      : latestValidSponsorBid(ctx, auction._id, sponsorId),
+    // Only proxy prices depend on whether anyone else has bid.
+    isSealed ? false : hasValidBid(ctx, auction._id),
+  ])
+  return {
+    latestIntent,
+    status: {
+      sponsorId,
+      hasAnyValidBid,
+      hasSponsorValidBid: latestIntent !== undefined,
+      isImpersonating,
+    },
+  }
+}
+
 export const listAuctions = query({
   args: { sessionToken: v.string() },
   returns: v.array(sponsorAuctionListItem),
   handler: async (ctx, args) => {
-    const { sponsor } = await requireSponsorSession(ctx, args.sessionToken)
-    const auctionDocs = await listInvitedVisibleAuctions(ctx, sponsor._id)
-    const competitions = await Promise.all(
-      auctionDocs.map((auction) =>
-        auction.competitionId !== undefined
-          ? ctx.db.get("competitions", auction.competitionId)
-          : Promise.resolve(null)
-      )
+    const viewer = await requireSponsorSession(ctx, args.sessionToken)
+    const auctionDocs = await listInvitedVisibleAuctions(
+      ctx,
+      viewer.sponsor._id
     )
-    const intentsByAuction = await Promise.all(
-      auctionDocs.map((auction) =>
-        ctx.db
-          .query("sponsorshipBidIntents")
-          .withIndex("by_auction", (q) => q.eq("auctionId", auction._id))
-          .collect()
-      )
-    )
-    const competitionById = new Map<Id<"competitions">, Doc<"competitions">>()
-    for (const competition of competitions) {
-      if (!competition) continue
-      competitionById.set(competition._id, competition)
-    }
-    const hasAnyValidBidByAuctionId = new Map<
-      Id<"sponsorshipAuctions">,
-      boolean
-    >()
-    const hasSponsorValidBidByAuctionId = new Map<
-      Id<"sponsorshipAuctions">,
-      boolean
-    >()
-    for (const [index, auction] of auctionDocs.entries()) {
-      const intents = intentsByAuction[index] ?? []
-      hasAnyValidBidByAuctionId.set(
-        auction._id,
-        intents.some((intent) => intent.isValid)
-      )
-      hasSponsorValidBidByAuctionId.set(
-        auction._id,
-        intents.some(
-          (intent) => intent.isValid && intent.sponsorId === sponsor._id
-        )
-      )
-    }
-
-    return auctionDocs
-      .sort((a, b) => b.endsAt - a.endsAt)
-      .map((auction) => {
-        const competitionName = auctionSubjectName(auction)
-        const competition =
-          auction.competitionId !== undefined
-            ? competitionById.get(auction.competitionId)
-            : undefined
-        const {
-          summary: competitionSummary,
-          source: competitionSummarySource,
-        } = resolveCompetitionSummaryView(
-          auction.competitionSnapshot,
-          competition ?? {
-            name: competitionName,
-            compDates: {
-              from: new Date(auction.startsAt).toISOString().slice(0, 10),
-              to: new Date(auction.endsAt).toISOString().slice(0, 10),
-            },
-          }
-        )
-        return toSponsorAuctionListItem({
-          auction,
-          competitionName,
-          competitionSummary,
-          competitionSummarySource,
-          hasAnyValidBid: hasAnyValidBidByAuctionId.get(auction._id) ?? false,
-          sponsorId: sponsor._id,
-          hasSponsorValidBid:
-            hasSponsorValidBidByAuctionId.get(auction._id) ?? false,
+    return Promise.all(
+      auctionDocs
+        .sort((a, b) => b.endsAt - a.endsAt)
+        .map(async (auction) => {
+          const [competition, { status }] = await Promise.all([
+            auction.competitionId !== undefined
+              ? ctx.db.get("competitions", auction.competitionId)
+              : null,
+            readSponsorBidState(ctx, auction, viewer),
+          ])
+          const { summary, source } = resolveAuctionSummaryView(
+            auction,
+            competition
+          )
+          return toSponsorAuctionListItem({
+            auction,
+            competitionName: auctionSubjectName(auction),
+            competitionSummary: summary,
+            competitionSummarySource: source,
+            ...status,
+          })
         })
-      })
+    )
   },
 })
 
@@ -164,6 +196,7 @@ export const getAuction = query({
       events: v.array(sponsorBidEventForUI),
       bidHistoryVisible: v.boolean(),
       sponsorPropertyStatus: competitionSponsorPropertyStatus,
+      privateBidHidden: v.boolean(),
       myLastBidCents: v.optional(v.number()),
       myMaxBidCents: v.optional(v.number()),
       canBid: v.boolean(),
@@ -171,84 +204,51 @@ export const getAuction = query({
     v.null()
   ),
   handler: async (ctx, args) => {
-    const { sponsor, permissions } = await requireSponsorSession(
-      ctx,
-      args.sessionToken
-    )
-    await requireAuctionInvite(ctx, args.auctionId, sponsor._id)
-
-    const auction = await ctx.db.get("sponsorshipAuctions", args.auctionId)
+    const viewer = await requireSponsorSession(ctx, args.sessionToken)
+    const { sponsor, permissions } = viewer
+    const [auction] = await Promise.all([
+      ctx.db.get("sponsorshipAuctions", args.auctionId),
+      requireAuctionInvite(ctx, args.auctionId, sponsor._id),
+    ])
     if (!auction || !isSponsorVisibleAuctionState(auction.state)) {
       return null
     }
-    const competition =
-      auction.competitionId !== undefined
-        ? await ctx.db.get("competitions", auction.competitionId)
-        : null
 
+    const { competitionId } = auction
     const bidHistoryVisible = isBidHistoryVisibleToSponsor(auction)
-    const [events, auctionIntents] = await Promise.all([
-      bidHistoryVisible
-        ? ctx.db
-            .query("sponsorshipBidEvents")
-            .withIndex("by_auction_and_created_at", (q) =>
-              q.eq("auctionId", auction._id)
-            )
-            .collect()
-        : Promise.resolve([]),
-      ctx.db
-        .query("sponsorshipBidIntents")
-        .withIndex("by_auction", (q) => q.eq("auctionId", auction._id))
-        .collect(),
-    ])
-    const sponsorIntents = auctionIntents.filter(
-      (intent) => intent.sponsorId === sponsor._id
-    )
-    const hasAnyValidBid = auctionIntents.some((intent) => intent.isValid)
-    const latestValidSponsorIntent = sponsorIntents
-      .filter((intent) => intent.isValid)
-      .sort(compareBidIntentChronology)
-      .at(-1)
-    const myLastBidCents = latestValidSponsorIntent?.amountCents
-    const myMaxBidCents = latestValidSponsorIntent?.maxAmountCents
-    const hasSponsorValidBid = sponsorIntents.some((intent) => intent.isValid)
-    const override =
-      auction.competitionId !== undefined
-        ? await getCompetitionSponsorOverride(ctx, auction.competitionId)
-        : null
+    const [competition, override, events, { latestIntent, status }] =
+      await Promise.all([
+        competitionId ? ctx.db.get("competitions", competitionId) : null,
+        competitionId
+          ? getCompetitionSponsorOverride(ctx, competitionId)
+          : null,
+        bidHistoryVisible
+          ? ctx.db
+              .query("sponsorshipBidEvents")
+              .withIndex("by_auction_and_created_at", (q) =>
+                q.eq("auctionId", auction._id)
+              )
+              .collect()
+          : [],
+        readSponsorBidState(ctx, auction, viewer),
+      ])
     const sponsorPropertyStatus = resolveCompetitionSponsorPropertyStatus({
       override,
       auctions: [auction],
     })
-    let competitionSummary: SponsorshipCompetitionSummary
-    let competitionSummarySource: SponsorshipCompetitionSummarySource
-    if (competition) {
-      const view = resolveCompetitionSummaryView(
-        auction.competitionSnapshot,
-        competition
-      )
-      competitionSummary = view.summary
-      competitionSummarySource = view.source
-    } else {
-      competitionSummary = auction.competitionSnapshot?.summary ?? {
-        name: auctionSubjectName(auction),
-        address: "",
-        startDate: new Date(auction.startsAt).toISOString().slice(0, 10),
-        endDate: new Date(auction.endsAt).toISOString().slice(0, 10),
-        eventIds: [],
-      }
-      competitionSummarySource = auction.competitionSnapshot?.source ?? "custom"
-    }
+    const { summary, source } = resolveAuctionSummaryView(auction, competition)
+    const privateBidHidden =
+      status.isImpersonating ||
+      (latestIntent !== undefined && !ownsPrivateBid(viewer, latestIntent))
+    const visibleIntent = privateBidHidden ? undefined : latestIntent
 
     return {
       auction: toSponsorAuctionListItem({
         auction,
         competitionName: auctionSubjectName(auction),
-        competitionSummary,
-        competitionSummarySource,
-        hasAnyValidBid,
-        sponsorId: sponsor._id,
-        hasSponsorValidBid,
+        competitionSummary: summary,
+        competitionSummarySource: source,
+        ...status,
       }),
       events: events.map((event) =>
         toSponsorBidEventForUI({
@@ -262,8 +262,11 @@ export const getAuction = query({
       ),
       bidHistoryVisible,
       sponsorPropertyStatus,
-      myLastBidCents,
-      myMaxBidCents,
+      privateBidHidden,
+      myLastBidCents: visibleIntent?.amountCents,
+      myMaxBidCents: isProxyAuctionFramework(auction.framework)
+        ? visibleIntent?.maxAmountCents
+        : undefined,
       canBid: permissions.canBid,
     }
   },
@@ -321,7 +324,7 @@ async function submitSponsorshipBid(
     maxAmountCents?: number
   }
 ): Promise<SponsorBidMutationResult> {
-  const { sponsor } = await requireSponsorCanBid(ctx, args.sessionToken)
+  const { sponsor, user } = await requireSponsorCanBid(ctx, args.sessionToken)
   await requireAuctionInvite(ctx, args.auctionId, sponsor._id)
 
   const auction = await ctx.db.get("sponsorshipAuctions", args.auctionId)
@@ -343,6 +346,7 @@ async function submitSponsorshipBid(
   const result = await placeSponsorshipBid(ctx, {
     auction,
     sponsorId: sponsor._id,
+    privateBidder: { authUserId: user._id, email: normalizeEmail(user.email) },
     amountCents: args.amountCents,
     maxAmountCents: args.maxAmountCents,
   })

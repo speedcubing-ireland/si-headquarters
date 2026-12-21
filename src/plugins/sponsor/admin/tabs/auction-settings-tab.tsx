@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from "react"
+import { useId, useState, type SubmitEvent } from "react"
 import { toast } from "sonner"
 import {
   Card,
@@ -7,7 +7,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
+import { Field, FieldLabel, FieldGroup } from "@/components/ui/field"
+import {
+  InputGroup,
+  InputGroupInput,
+  InputGroupAddon,
+} from "@/components/ui/input-group"
+import { SponsorInlineLoading } from "../../components/sponsor-ui"
 import { Button } from "@/components/ui/button"
 import {
   useAuctionSettings,
@@ -18,18 +24,17 @@ export function AuctionSettingsTab() {
   const { settings, isLoading } = useAuctionSettings()
   const { updateAuctionSettings } = useAuctionSettingsMutations()
 
-  const [startDelayHours, setStartDelayHours] = useState<string>("")
-  const [durationHours, setDurationHours] = useState<string>("")
+  const [startDelayHours, setStartDelayHours] = useState<string>()
+  const [durationHours, setDurationHours] = useState<string>()
   const [isSaving, setIsSaving] = useState(false)
 
+  if (isLoading || !settings) return <SponsorInlineLoading />
   const effectiveStartDelay =
-    startDelayHours !== ""
-      ? startDelayHours
-      : String(settings?.startDelayHours ?? "")
-  const effectiveDuration =
-    durationHours !== "" ? durationHours : String(settings?.durationHours ?? "")
-
-  const isDirty = startDelayHours !== "" || durationHours !== ""
+    startDelayHours ?? String(settings.startDelayHours)
+  const effectiveDuration = durationHours ?? String(settings.durationHours)
+  const isDirty =
+    Number(effectiveStartDelay) !== settings.startDelayHours ||
+    Number(effectiveDuration) !== settings.durationHours
 
   const onSave = async (event: SubmitEvent) => {
     event.preventDefault()
@@ -50,8 +55,8 @@ export function AuctionSettingsTab() {
         durationHours: parsedDuration,
       })
       toast.success("Auction settings saved.")
-      setStartDelayHours("")
-      setDurationHours("")
+      setStartDelayHours(undefined)
+      setDurationHours(undefined)
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to save settings."
@@ -62,62 +67,72 @@ export function AuctionSettingsTab() {
   }
 
   return (
-    <Card>
+    <Card className="max-w-xl">
       <CardHeader>
-        <CardTitle>Auction Settings</CardTitle>
+        <CardTitle>Auction defaults</CardTitle>
         <CardDescription>
-          Default timing applied when creating a new auction draft.
+          New auctions start with these timings. You can adjust them for each
+          auction.
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        ) : (
-          <form
-            className="space-y-4"
-            onSubmit={(event) => {
-              void onSave(event)
-            }}
-          >
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                Auction start delay (hours)
-              </p>
-              <Input
-                type="number"
-                min="1"
-                step="1"
+        <form onSubmit={(event) => void onSave(event)}>
+          <FieldGroup>
+            <div className="grid gap-4 @lg/main:grid-cols-2">
+              <HoursField
+                label="Time until bidding opens"
                 value={effectiveStartDelay}
-                onChange={(e) => {
-                  setStartDelayHours(e.target.value)
-                }}
-                required
+                onChange={setStartDelayHours}
               />
-            </div>
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                Auction duration (hours)
-              </p>
-              <Input
-                type="number"
-                min="1"
-                step="1"
+              <HoursField
+                label="Bidding duration"
                 value={effectiveDuration}
-                onChange={(e) => {
-                  setDurationHours(e.target.value)
-                }}
-                required
+                onChange={setDurationHours}
               />
             </div>
             <Button
+              className="self-start"
               type="submit"
-              disabled={isSaving || (!isDirty && !isLoading)}
+              disabled={isSaving || !isDirty}
             >
-              {isSaving ? "Saving…" : "Save"}
+              {isSaving ? "Saving…" : "Save defaults"}
             </Button>
-          </form>
-        )}
+          </FieldGroup>
+        </form>
       </CardContent>
     </Card>
+  )
+}
+
+function HoursField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  const id = useId()
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <InputGroup>
+        <InputGroupInput
+          id={id}
+          type="number"
+          min="1"
+          step="1"
+          value={value}
+          onChange={(event) => {
+            onChange(event.target.value)
+          }}
+          required
+        />
+        <InputGroupAddon align="inline-end">
+          {value === "1" ? "hour" : "hours"}
+        </InputGroupAddon>
+      </InputGroup>
+    </Field>
   )
 }

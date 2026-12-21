@@ -1,3 +1,5 @@
+import { publicAuctionPrices } from "../../lib/visibility"
+import { isProxyAuctionFramework } from "../../lib/types"
 import { ConvexError, v } from "convex/values"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
@@ -41,7 +43,6 @@ export const auctionForManager = v.object({
   winnerSponsorId: v.optional(v.id("sponsors")),
   settlementAmountCents: v.optional(v.number()),
   competitionSnapshot: v.optional(competitionSnapshot),
-  updatedAt: v.number(),
 })
 
 export const competitionForSponsorshipManager = v.object({
@@ -77,7 +78,6 @@ export const auctionTableRowForManager = v.object({
   currentLeaderSponsorId: v.optional(v.id("sponsors")),
   winnerSponsorId: v.optional(v.id("sponsors")),
   settlementAmountCents: v.optional(v.number()),
-  updatedAt: v.number(),
 })
 
 function uniqueSponsorIds(sponsorIds: Id<"sponsors">[]): Id<"sponsors">[] {
@@ -210,10 +210,7 @@ export async function replaceAuctionInvites(
   const desiredSponsors = await Promise.all(
     desired.map((sponsorId) => ctx.db.get("sponsors", sponsorId))
   )
-  const invalidInviteSponsor = desiredSponsors.find(
-    (sponsor) => sponsor?.active !== true
-  )
-  if (invalidInviteSponsor) {
+  if (desiredSponsors.some((sponsor) => sponsor?.active !== true)) {
     throw new ConvexError({
       code: "BAD_REQUEST",
       message: "All invited sponsors must exist and be active.",
@@ -247,6 +244,18 @@ export async function replaceAuctionInvites(
   ])
 }
 
+export function managerAuctionResult(auction: Doc<"sponsorshipAuctions">) {
+  return {
+    ...publicAuctionPrices(auction),
+    ...(auction.state === "closed" && {
+      winnerSponsorId: auction.winnerSponsorId,
+    }),
+    ...(isProxyAuctionFramework(auction.framework) && {
+      currentLeaderSponsorId: auction.currentLeaderSponsorId,
+    }),
+  }
+}
+
 export function toManagerAuction(auction: Doc<"sponsorshipAuctions">) {
   return {
     id: auction._id,
@@ -262,11 +271,7 @@ export function toManagerAuction(auction: Doc<"sponsorshipAuctions">) {
     antiSnipingWindowMs: auction.antiSnipingWindowMs,
     antiSnipingExtendMs: auction.antiSnipingExtendMs,
     startPriceCents: auction.startPriceCents,
-    currentPriceCents: auction.currentPriceCents,
-    currentLeaderSponsorId: auction.currentLeaderSponsorId,
-    winnerSponsorId: auction.winnerSponsorId,
-    settlementAmountCents: auction.settlementAmountCents,
+    ...managerAuctionResult(auction),
     competitionSnapshot: auction.competitionSnapshot,
-    updatedAt: auction.updatedAt,
   }
 }

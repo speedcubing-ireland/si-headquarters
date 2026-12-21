@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react"
+import { formatDate, formatDateRange } from "@/lib/format/dates"
+import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
+import { useEffect, useId, useState } from "react"
 import { useAction } from "convex/react"
 import { Loader2, Search } from "lucide-react"
 import { Input } from "@/components/ui/input"
@@ -13,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { MarkdownEditorField } from "@/features/shared/markdown-editor-field"
@@ -62,32 +64,33 @@ export function AuctionSubjectPicker({
   const sourceOptions = getAuctionSubjectSourceOptions()
 
   return (
-    <div className="space-y-3">
-      <div className="space-y-2">
-        <Label className="text-xs text-muted-foreground">Auction source</Label>
-        <Tabs
-          value={draft.source}
-          onValueChange={(value) => {
-            if (isAllowedAuctionSubjectSource(value)) {
-              onDraftChange({ source: value })
-            }
-          }}
-        >
-          <TabsList className="w-full">
-            {sourceOptions.map((option) => (
-              <TabsTrigger
-                key={option.value}
-                value={option.value}
-                className="flex-1"
-              >
-                {option.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      </div>
+    <Tabs
+      value={draft.source}
+      onValueChange={(value) => {
+        if (isAllowedAuctionSubjectSource(value)) {
+          onDraftChange({ source: value })
+        }
+      }}
+    >
+      <TabsList
+        aria-label="Auction source"
+        className="h-auto! max-w-full flex-wrap justify-start"
+      >
+        {sourceOptions.map((option) => (
+          <TabsTrigger key={option.value} value={option.value}>
+            <span className="@lg/main:hidden">
+              {option.value === "custom"
+                ? "Custom"
+                : option.value === "hq_competition"
+                  ? "HQ"
+                  : "WCA"}
+            </span>
+            <span className="hidden @lg/main:inline">{option.label}</span>
+          </TabsTrigger>
+        ))}
+      </TabsList>
 
-      {draft.source === "hq_competition" ? (
+      <TabsContent tabIndex={-1} value="hq_competition">
         <HqCompetitionPicker
           value={draft.hqCompetitionId}
           onChange={(competitionId) => {
@@ -103,18 +106,18 @@ export function AuctionSubjectPicker({
           }
           sponsorById={sponsorById}
         />
-      ) : null}
+      </TabsContent>
 
-      {draft.source === "wca_competition" ? (
+      <TabsContent tabIndex={-1} value="wca_competition">
         <WcaCompetitionPicker
           value={draft.wca}
           onChange={(wca) => {
             onDraftChange({ wca })
           }}
         />
-      ) : null}
+      </TabsContent>
 
-      {draft.source === "custom" ? (
+      <TabsContent tabIndex={-1} value="custom">
         <CustomOfferingPicker
           name={draft.customName}
           descriptionMarkdown={draft.customDescriptionMarkdown}
@@ -131,8 +134,8 @@ export function AuctionSubjectPicker({
             onDraftChange({ customCompetitionId })
           }}
         />
-      ) : null}
-    </div>
+      </TabsContent>
+    </Tabs>
   )
 }
 
@@ -142,6 +145,7 @@ function CompetitionSelect({
   competitionIdByString,
   unsponsoredCompetitionsByPhase,
   sponsoredCompetitions,
+  label,
   placeholder,
   includeNoneOption,
 }: {
@@ -153,54 +157,59 @@ function CompetitionSelect({
     items: ManagerCompetition[]
   }[]
   sponsoredCompetitions: ManagerCompetition[]
+  label: string
   placeholder: string
   includeNoneOption?: boolean
 }) {
+  const labelId = useId()
   const NONE_VALUE = "__none__"
   const hasNoneOption = includeNoneOption === true
   return (
-    <Select
-      value={value ?? (hasNoneOption ? NONE_VALUE : "")}
-      onValueChange={(next) => {
-        if (next === NONE_VALUE) {
-          onChange(null)
-          return
-        }
-        onChange(competitionIdByString.get(next) ?? null)
-      }}
-    >
-      <SelectTrigger className="w-full">
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {hasNoneOption ? (
-          <SelectItem value={NONE_VALUE}>No competition link</SelectItem>
-        ) : null}
-        {unsponsoredCompetitionsByPhase.map((group) => (
-          <SelectGroup key={group.phase}>
-            <SelectLabel>Needs Sponsor - {group.phase}</SelectLabel>
-            {group.items.map((competition) => (
-              <SelectItem key={competition.id} value={competition.id}>
-                {competition.name} ({competition.compStart})
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        ))}
-        {sponsoredCompetitions.length > 0 ? (
-          <>
-            <SelectSeparator />
-            <SelectGroup>
-              <SelectLabel>Other competitions</SelectLabel>
-              {sponsoredCompetitions.map((competition) => (
+    <Field>
+      <FieldLabel htmlFor={labelId}>{label}</FieldLabel>
+      <Select
+        value={value ?? (hasNoneOption ? NONE_VALUE : "")}
+        onValueChange={(next) => {
+          if (next === NONE_VALUE) {
+            onChange(null)
+            return
+          }
+          onChange(competitionIdByString.get(next) ?? null)
+        }}
+      >
+        <SelectTrigger id={labelId} className="w-full">
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          {hasNoneOption ? (
+            <SelectItem value={NONE_VALUE}>No competition link</SelectItem>
+          ) : null}
+          {unsponsoredCompetitionsByPhase.map((group) => (
+            <SelectGroup key={group.phase}>
+              <SelectLabel>{group.phase}</SelectLabel>
+              {group.items.map((competition) => (
                 <SelectItem key={competition.id} value={competition.id}>
-                  {competition.name} ({competition.compStart})
+                  {competition.name} · {formatDate(competition.compStart)}
                 </SelectItem>
               ))}
             </SelectGroup>
-          </>
-        ) : null}
-      </SelectContent>
-    </Select>
+          ))}
+          {sponsoredCompetitions.length > 0 ? (
+            <>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel>Other competitions</SelectLabel>
+                {sponsoredCompetitions.map((competition) => (
+                  <SelectItem key={competition.id} value={competition.id}>
+                    {competition.name} · {formatDate(competition.compStart)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </>
+          ) : null}
+        </SelectContent>
+      </Select>
+    </Field>
   )
 }
 
@@ -238,30 +247,27 @@ function HqCompetitionPicker({
         competitionIdByString={competitionIdByString}
         unsponsoredCompetitionsByPhase={unsponsoredCompetitionsByPhase}
         sponsoredCompetitions={sponsoredCompetitions}
+        label="Competition"
         placeholder="Select competition"
       />
       {selectedCompetition !== null ? (
-        <div className="space-y-2 rounded-md border p-3">
-          <p className="text-xs text-muted-foreground">
-            Phase: {selectedCompetition.currentPhaseName}
-          </p>
-          <p className="text-sm font-medium">{selectedCompetition.name}</p>
-          <p className="text-xs text-muted-foreground">
-            Dates: {selectedCompetition.compStart} -{" "}
-            {selectedCompetition.compEnd}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Sponsor status:{" "}
+        <div className="space-y-2">
+          <FieldDescription>
+            {formatDateRange(
+              selectedCompetition.compStart,
+              selectedCompetition.compEnd
+            )}{" "}
+            · {selectedCompetition.currentPhaseName} ·{" "}
             {competitionPropertyStatusLabel(
               selectedCompetition.sponsorPropertyStatus
             )}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {selectedCompetition.wcaCompetitionId !== undefined &&
-            selectedCompetition.wcaCompetitionId.length > 0
-              ? "WCA link present. Full competition details will sync after draft creation."
-              : "No WCA link yet. Full competition details cannot sync until linked."}
-          </p>
+          </FieldDescription>
+          {!(selectedCompetition.wcaCompetitionId ?? "").trim() ? (
+            <FieldDescription>
+              Save a draft now and link the competition to WCA before
+              scheduling.
+            </FieldDescription>
+          ) : null}
           <CompetitionOverrideAlert
             competition={selectedCompetition}
             manualSponsorName={
@@ -358,7 +364,7 @@ function WcaCompetitionPicker({
 
   const myItems = myCompetitions ?? []
   const isLoading = myCompetitions === undefined || searching
-  const showMySection = myItems.length > 0
+  const showMySection = activeSearch === null && myItems.length > 0
   const showSearchSection = activeSearch !== null && searchResults.length > 0
   const showOptionsList = showMySection || showSearchSection
 
@@ -371,6 +377,7 @@ function WcaCompetitionPicker({
           onChange={(event) => {
             setQuery(event.target.value)
           }}
+          aria-label="Search WCA competitions"
           placeholder="Search WCA competitions…"
           className="pl-8"
         />
@@ -463,6 +470,7 @@ function WcaCompetitionOptionButton({
   return (
     <button
       type="button"
+      aria-pressed={selected}
       onClick={() => {
         onSelect(option)
       }}
@@ -525,20 +533,20 @@ function CustomOfferingPicker({
         onChange={onDescriptionChange}
       />
       <div className="space-y-2">
-        <Label className="text-xs">Link to a competition (optional)</Label>
-        <p className="text-xs text-muted-foreground">
-          Linking surfaces the winner and amount on that competition's page. The
-          auction still shows the custom offering above.
-        </p>
         <CompetitionSelect
           value={competitionId}
           onChange={onCompetitionChange}
           competitionIdByString={competitionIdByString}
           unsponsoredCompetitionsByPhase={allCompetitionsGroup}
           sponsoredCompetitions={[]}
+          label="Link to a competition (optional)"
           placeholder="No competition link"
           includeNoneOption
         />
+        <p className="text-xs text-muted-foreground">
+          This offering has its own auction and leaves the competition sponsor
+          unchanged.
+        </p>
       </div>
     </div>
   )

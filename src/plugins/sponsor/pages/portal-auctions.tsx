@@ -34,9 +34,12 @@ import { useSponsorPortalSignOut } from "@/plugins/sponsor/lib/use-sponsor-porta
 import { useRequireSponsorSession } from "@/plugins/sponsor/lib/sponsor-session-token"
 import { useRetainedQueryResult } from "@/hooks/convex/use-retained-query-result"
 import { cn } from "@/lib/utils"
-import { auctionFrameworkLabel } from "@/convex/plugins/sponsor/lib/types"
 import {
-  formatAuctionTablePrice,
+  auctionFrameworkLabel,
+  isSealedAuctionFramework,
+} from "@/convex/plugins/sponsor/lib/types"
+import {
+  displayAuctionPriceCents,
   formatEuroFromCents,
   SPONSOR_GUIDE_PAGE_TITLE,
   sponsorshipStateLabel,
@@ -52,6 +55,7 @@ type VisibleState = (typeof VISIBLE_STATES)[number]
 function auctionListActionLabel(auction: PortalAuctionListRow): string {
   if (auction.state === "closed") return "View result"
   if (auction.state === "scheduled") return "Preview auction"
+  if (auction.isImpersonating) return "View auction"
   switch (auction.sponsorBidStatus) {
     case "winning":
       return "Manage bid"
@@ -88,9 +92,27 @@ function AuctionListStatusValue({
 function auctionListMetrics(
   auction: PortalAuctionListRow
 ): AuctionListMetricColumn[] {
-  const { amountCents } = formatAuctionTablePrice(auction)
+  const sealed = isSealedAuctionFramework(auction.framework)
+  const priceColumn = {
+    label:
+      auction.state === "closed"
+        ? "Final price"
+        : sealed
+          ? "Minimum bid"
+          : "Current price",
+    value:
+      auction.state === "closed" && auction.settlementAmountCents === undefined
+        ? "No winner"
+        : formatEuroFromCents(displayAuctionPriceCents(auction)),
+    valueClassName: "tabular-nums",
+  }
   const statusColumn = {
-    value: <AuctionListStatusValue status={auction.sponsorBidStatus} />,
+    value:
+      auction.isImpersonating && sealed && auction.state === "active" ? (
+        "Private"
+      ) : (
+        <AuctionListStatusValue status={auction.sponsorBidStatus} />
+      ),
     isStatus: true as const,
   }
 
@@ -102,11 +124,7 @@ function auctionListMetrics(
           addSuffix: true,
         }),
       },
-      {
-        label: "Final winning bid",
-        value: formatEuroFromCents(amountCents),
-        valueClassName: "tabular-nums",
-      },
+      priceColumn,
       { label: "Your result", ...statusColumn },
     ]
   }
@@ -135,11 +153,7 @@ function auctionListMetrics(
         addSuffix: true,
       })}`,
     },
-    {
-      label: "Current price",
-      value: formatEuroFromCents(amountCents),
-      valueClassName: "tabular-nums",
-    },
+    priceColumn,
     { label: "Your status", ...statusColumn },
   ]
 }

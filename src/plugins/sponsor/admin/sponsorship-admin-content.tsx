@@ -1,6 +1,7 @@
-import { Gavel, Settings, Users } from "lucide-react"
+import { Plus } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { AdminStats } from "@/plugins/sponsor/admin/components/admin-stats"
+
 import { ClosedAuctionsTab } from "@/plugins/sponsor/admin/tabs/closed-auctions-tab"
 import { OpenAuctionsTab } from "@/plugins/sponsor/admin/tabs/open-auctions-tab"
 import { AuctionTypesTab } from "@/plugins/sponsor/admin/tabs/auction-types-tab"
@@ -10,7 +11,10 @@ import {
   isAdminSponsorshipTab,
   type AdminSponsorshipTab,
 } from "@/plugins/sponsor/admin/types"
-import { useSponsorshipAdminNavigation } from "@/plugins/sponsor/admin/use-sponsorship-admin-search"
+import {
+  useSponsorshipAdminNavigation,
+  useSponsorshipEditorNavigation,
+} from "@/plugins/sponsor/admin/use-sponsorship-admin-search"
 
 export function SponsorshipAdminContent({
   activeTab,
@@ -19,51 +23,54 @@ export function SponsorshipAdminContent({
 }) {
   const { setTab } = useSponsorshipAdminNavigation()
 
+  const { openCreateAuction } = useSponsorshipEditorNavigation()
   return (
-    <>
-      <AdminStats />
-
-      <Tabs
-        value={activeTab}
-        onValueChange={(value) => {
-          if (isAdminSponsorshipTab(value)) {
-            setTab(value)
-          }
-        }}
-        className="space-y-4"
-      >
-        <TabsList className="grid w-full max-w-2xl grid-cols-5">
-          <TabsTrigger value="open">
-            <Gavel className="size-4" />
-            Open
-          </TabsTrigger>
-          <TabsTrigger value="closed">Closed</TabsTrigger>
-          <TabsTrigger value="auctionTypes">Auction Types</TabsTrigger>
-          <TabsTrigger value="sponsors">
-            <Users className="size-4" />
-            Sponsors
-          </TabsTrigger>
-          <TabsTrigger value="auctionSettings">
-            <Settings className="size-4" />
-            Settings
-          </TabsTrigger>
+    <Tabs
+      value={activeTab}
+      onValueChange={(value) => {
+        if (isAdminSponsorshipTab(value)) {
+          setTab(value)
+        }
+      }}
+      className="gap-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <TabsList
+          variant="line"
+          className="h-auto! max-w-full flex-wrap justify-start gap-x-3"
+        >
+          <TabsTrigger value="open">Auctions</TabsTrigger>
+          <TabsTrigger value="closed">Results</TabsTrigger>
+          <TabsTrigger value="sponsors">Sponsors</TabsTrigger>
+          <TabsTrigger value="auctionTypes">Auction guide</TabsTrigger>
+          <TabsTrigger value="auctionSettings">Settings</TabsTrigger>
         </TabsList>
+        {activeTab === "open" || activeTab === "closed" ? (
+          <Button
+            onClick={() => {
+              openCreateAuction()
+            }}
+          >
+            <Plus />
+            New auction
+          </Button>
+        ) : null}
+      </div>
 
-        <OpenAuctionsTab />
-        <ClosedAuctionsTab />
+      <OpenAuctionsTab />
+      <ClosedAuctionsTab />
 
-        <TabsContent value="sponsors" className="space-y-4">
-          <SponsorsTab />
-        </TabsContent>
+      <TabsContent value="sponsors" className="space-y-4">
+        <SponsorsTab />
+      </TabsContent>
 
-        <TabsContent value="auctionTypes" className="space-y-4">
-          <AuctionTypesTab />
-        </TabsContent>
+      <TabsContent value="auctionTypes" className="space-y-4">
+        <AuctionTypesTab />
+      </TabsContent>
 
-        <TabsContent value="auctionSettings" className="space-y-4">
-          <AuctionSettingsTab />
-        </TabsContent>
-      </Tabs>
-    </>
+      <TabsContent value="auctionSettings" className="space-y-4">
+        <AuctionSettingsTab />
+      </TabsContent>
+    </Tabs>
   )
 }

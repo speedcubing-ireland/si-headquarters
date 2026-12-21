@@ -1,405 +1,227 @@
-import { RefreshCw, Trash2 } from "lucide-react"
-import { STAT_CARD_EMPHASIS_CLASS } from "@/lib/theme-constants"
-import { SponsorInlineLoading } from "@/plugins/sponsor/components/sponsor-ui"
-import { Spinner } from "@/components/ui/spinner"
-import { cn } from "@/lib/utils"
-import { Badge } from "@/components/ui/badge"
+import { RefreshCw } from "lucide-react"
+import { Streamdown } from "streamdown"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
 import {
   Card,
-  CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
+  CardDescription,
+  CardContent,
 } from "@/components/ui/card"
-import type { SubmitEvent } from "react"
-import { AuctionBidStatusSection } from "@/plugins/sponsor/admin/components/auction-bid-status-section"
-import { AuctionFormFields } from "@/plugins/sponsor/admin/components/auction-form-fields"
-import { CompetitionOverrideAlert } from "@/plugins/sponsor/admin/components/competition-override-alert"
-import { MarkdownEditorField } from "@/features/shared/markdown-editor-field"
-import type { Id } from "@/convex/_generated/dataModel"
-import type { SponsorBidOutcomeDisplay } from "@/plugins/sponsor/admin/types"
-import type {
-  ManagerAuction,
-  ManagerCompetition,
-  ManagerSponsor,
-  ManagerView,
-} from "@/plugins/sponsor/admin/manager-types"
-import type { AuctionEditorDraft } from "@/plugins/sponsor/admin/auction-editor-draft"
-import { formatDateTime } from "@/lib/format/dates"
-import { auctionFrameworkLabel } from "@/convex/plugins/sponsor/lib/types"
 import {
-  sponsorshipStateBadgeVariant,
-  sponsorshipStateLabel,
-} from "@/plugins/sponsor/lib/sponsorship-ui"
-import { Streamdown } from "streamdown"
+  AlertDialog,
+  AlertDialogTrigger,
+  AlertDialogContent,
+  AlertDialogTitle,
+  AlertDialogHeader,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogAction,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog"
+import {
+  Accordion,
+  AccordionTrigger,
+  AccordionItem,
+  AccordionContent,
+} from "@/components/ui/accordion"
+import { MarkdownEditorField } from "@/features/shared/markdown-editor-field"
+import { formatDateRange, formatDateTime } from "@/lib/format/dates"
+import {
+  auctionFrameworkLabel,
+  isProxyAuctionFramework,
+} from "@/convex/plugins/sponsor/lib/types"
+import { formatCurrencyFromCents } from "../../lib/sponsorship-ui"
+import type { ManagerView } from "../manager-types"
+import type { AuctionEditorDraft } from "../auction-editor-draft"
+import type { SponsorBidOutcomeDisplay } from "../types"
+import { AuctionBidStatusSection } from "./auction-bid-status-section"
 
-function formatCompetitionSummaryDateRange(summary: {
-  startDate: string
-  endDate: string
-}): string {
-  const start = summary.startDate.trim() || "TBC"
-  const end = summary.endDate.trim() || "TBC"
-  return start === end ? start : `${start} - ${end}`
-}
-
-export function AuctionEditPanel({
-  selectedAuction,
-  managerView,
-  isSavingAuction,
-  busyAuctionId,
-  refreshingAuctionId,
+export function AuctionSubjectDetails({
+  view,
   draft,
   onDraftChange,
-  activeSponsors,
-  hasPendingEditChanges,
-  selectedOpenAuctionSponsorOutcomes,
-  selectedAuctionCompetitionSummary,
-  selectedAuctionCompetitionSummaryFetchedAt,
-  isSelectedAuctionCompetitionSummaryReady,
-  panelCompetition,
-  panelCompetitionManualSponsorName,
-  busyCompetitionId,
-  isLoadingManagerView,
-  onRevertCompetitionSponsorOverride,
-  onSaveAuctionChanges,
-  onRefreshAuctionCompetitionData,
-  onStartAuction,
-  onCloseAuction,
-  onDeleteBeforeOpen,
+  onRefresh,
+  busy,
 }: {
-  selectedAuction: ManagerAuction | undefined
-  managerView: ManagerView | null
-  isSavingAuction: boolean
-  busyAuctionId: Id<"sponsorshipAuctions"> | null
-  refreshingAuctionId: Id<"sponsorshipAuctions"> | null
+  view: ManagerView
   draft: AuctionEditorDraft
   onDraftChange: (patch: Partial<AuctionEditorDraft>) => void
-  activeSponsors: ManagerSponsor[]
-  hasPendingEditChanges: boolean
-  selectedOpenAuctionSponsorOutcomes: SponsorBidOutcomeDisplay[]
-  selectedAuctionCompetitionSummary: ManagerView["competitionSummary"] | null
-  selectedAuctionCompetitionSummaryFetchedAt: ManagerView["competitionSummaryFetchedAt"]
-  isSelectedAuctionCompetitionSummaryReady: boolean
-  panelCompetition: ManagerCompetition | null
-  panelCompetitionManualSponsorName: string | undefined
-  busyCompetitionId: Id<"competitions"> | null
-  isLoadingManagerView: boolean
-  onRevertCompetitionSponsorOverride: (
-    competitionId: Id<"competitions">
-  ) => Promise<void>
-  onSaveAuctionChanges: (event: SubmitEvent) => Promise<void>
-  onRefreshAuctionCompetitionData: (
-    auctionId: Id<"sponsorshipAuctions">
-  ) => Promise<{ status: string; message: string }>
-  onStartAuction: (auctionId: Id<"sponsorshipAuctions">) => Promise<void>
-  onCloseAuction: (auctionId: Id<"sponsorshipAuctions">) => Promise<void>
-  onDeleteBeforeOpen: (auctionId: Id<"sponsorshipAuctions">) => Promise<void>
+  onRefresh: () => void
+  busy: boolean
 }) {
-  if (!selectedAuction) {
+  const {
+    auction,
+    competitionSummary: summary,
+    competitionSummarySource: source,
+    competitionSummaryFetchedAt: fetchedAt,
+  } = view
+  const editing = auction.state === "draft" || auction.state === "scheduled"
+  if (auction.subject.kind === "custom") {
+    if (!editing)
+      return auction.subject.descriptionMarkdown ? (
+        <Accordion type="single" collapsible>
+          <AccordionItem value="offering">
+            <AccordionTrigger>Offering details</AccordionTrigger>
+            <AccordionContent>
+              <Streamdown>{auction.subject.descriptionMarkdown}</Streamdown>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      ) : null
     return (
-      <p className="text-sm text-muted-foreground">
-        Select an auction from the table.
-      </p>
+      <>
+        <Field>
+          <FieldLabel htmlFor="offering-name">Offering name</FieldLabel>
+          <Input
+            id="offering-name"
+            value={draft.customOfferingName}
+            onChange={(event) => {
+              onDraftChange({ customOfferingName: event.target.value })
+            }}
+            required
+          />
+        </Field>
+        <MarkdownEditorField
+          id="custom-offering-description"
+          label="Offering description"
+          placeholder="Describe what the sponsor receives…"
+          value={draft.customOfferingDescriptionMarkdown}
+          onChange={(value) => {
+            onDraftChange({ customOfferingDescriptionMarkdown: value })
+          }}
+        />
+      </>
     )
   }
-
-  if (isLoadingManagerView || managerView === null) {
-    return <SponsorInlineLoading className="py-6" />
-  }
-
-  const isCustomOffering = managerView.auction.subject.kind === "custom"
-  const canEditAuction =
-    selectedAuction.state !== "active" && selectedAuction.state !== "closed"
-  const customOfferingDescription =
-    draft.customOfferingDescriptionMarkdown.trim()
-
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader>
-          <CardTitle>{selectedAuction.subjectName}</CardTitle>
-          <CardDescription>
-            {auctionFrameworkLabel(selectedAuction.framework)}
-            {selectedAuction.competitionPhaseName !== undefined
-              ? ` · ${selectedAuction.competitionPhaseName}`
-              : null}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge
-              variant={sponsorshipStateBadgeVariant(selectedAuction.state)}
-            >
-              {sponsorshipStateLabel(selectedAuction.state)}
-            </Badge>
-            <Badge variant="outline">
-              Bid intents: {managerView.intentCount}
-            </Badge>
-            <Badge variant="outline">
-              Bid events: {managerView.eventCount}
-            </Badge>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card
-        className={cn(
-          !isCustomOffering &&
-            !isSelectedAuctionCompetitionSummaryReady &&
-            STAT_CARD_EMPHASIS_CLASS
-        )}
-      >
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-1">
-              <CardTitle>
-                {isCustomOffering ? "Offering preview" : "Competition data"}
-              </CardTitle>
-              <CardDescription>
-                {isCustomOffering
-                  ? "Description shown to sponsors on the auction page."
-                  : "Competition details shown to sponsors on the auction page."}
-              </CardDescription>
-            </div>
-            <Badge
-              variant={
-                isCustomOffering || isSelectedAuctionCompetitionSummaryReady
-                  ? "default"
-                  : "secondary"
-              }
-            >
-              {isCustomOffering
-                ? "Custom offering"
-                : isSelectedAuctionCompetitionSummaryReady
-                  ? "Synced from WCA"
-                  : "Needs WCA sync"}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {isCustomOffering ? (
-            <div className="space-y-3 text-sm">
-              <p className="font-medium">{draft.customOfferingName}</p>
-              {customOfferingDescription.length > 0 ? (
-                <div className="rounded-md border bg-muted/30 p-3">
-                  <Streamdown>{customOfferingDescription}</Streamdown>
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  No description yet.
-                </p>
-              )}
-            </div>
-          ) : selectedAuctionCompetitionSummary ? (
-            <div className="space-y-1 text-sm">
-              <p className="font-medium">
-                {selectedAuctionCompetitionSummary.name}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Dates:{" "}
-                {formatCompetitionSummaryDateRange(
-                  selectedAuctionCompetitionSummary
-                )}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Competitor limit:{" "}
-                {selectedAuctionCompetitionSummary.competitorLimit !== undefined
-                  ? String(selectedAuctionCompetitionSummary.competitorLimit)
-                  : "Not set"}
-              </p>
-            </div>
-          ) : null}
-          {!isCustomOffering ? (
-            <>
-              <p className="text-xs text-muted-foreground">
-                {selectedAuctionCompetitionSummaryFetchedAt !== undefined
-                  ? `Last synced: ${formatDateTime(selectedAuctionCompetitionSummaryFetchedAt)}`
-                  : "Last synced: not yet"}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={refreshingAuctionId === selectedAuction.id}
-                onClick={() =>
-                  void onRefreshAuctionCompetitionData(selectedAuction.id)
-                }
-              >
-                {refreshingAuctionId === selectedAuction.id ? (
-                  <Spinner />
-                ) : (
-                  <RefreshCw className="size-4" />
-                )}
-                Refresh competition data
-              </Button>
-            </>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      {panelCompetition ? (
-        <CompetitionOverrideAlert
-          competition={panelCompetition}
-          manualSponsorName={panelCompetitionManualSponsorName}
-          busy={busyCompetitionId === panelCompetition.id}
-          onRevert={(competitionId) =>
-            void onRevertCompetitionSponsorOverride(competitionId)
-          }
-        />
+    <div className="space-y-2">
+      {editing ? (
+        <h2 className="font-heading text-lg font-semibold">
+          {auction.subjectName}
+        </h2>
       ) : null}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Auction settings</CardTitle>
-          <CardDescription>
-            Update schedule, pricing, and invited sponsors before bidding opens.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form
-            className="space-y-3"
-            onSubmit={(event) => void onSaveAuctionChanges(event)}
+      <FieldDescription>
+        {formatDateRange(summary.startDate, summary.endDate)}
+        {summary.competitorLimit !== undefined
+          ? ` · ${String(summary.competitorLimit)} competitors`
+          : null}
+      </FieldDescription>
+      {!(view.competitionWcaCompetitionId ?? "").trim() ? (
+        <FieldDescription>
+          Link this competition to WCA before scheduling.
+        </FieldDescription>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <FieldDescription>
+            {source === "wca" && fetchedAt !== undefined
+              ? `Synced ${formatDateTime(fetchedAt)}`
+              : "WCA details pending"}
+          </FieldDescription>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={onRefresh}
           >
-            {isCustomOffering ? (
-              <div className="space-y-3 rounded-md border p-3">
-                <div className="space-y-2">
-                  <p className="text-xs text-muted-foreground">Offering name</p>
-                  <Input
-                    value={draft.customOfferingName}
-                    onChange={(event) => {
-                      onDraftChange({
-                        customOfferingName: event.target.value,
-                      })
-                    }}
-                    disabled={!canEditAuction}
-                    required
-                  />
-                </div>
-                <MarkdownEditorField
-                  id="custom-offering-description"
-                  label="Offering description"
-                  placeholder="Describe the custom sponsorship package sponsors are bidding on..."
-                  value={draft.customOfferingDescriptionMarkdown}
-                  onChange={(value) => {
-                    onDraftChange({
-                      customOfferingDescriptionMarkdown: value,
-                    })
-                  }}
-                  disabled={!canEditAuction}
-                />
-              </div>
-            ) : null}
-
-            <AuctionFormFields
-              draft={draft}
-              onDraftChange={onDraftChange}
-              activeSponsors={activeSponsors}
-            />
-
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={
-                isSavingAuction ||
-                selectedAuction.state === "active" ||
-                selectedAuction.state === "closed"
-              }
-            >
-              {isSavingAuction ? <Spinner /> : "Save changes"}
-            </Button>
-            {hasPendingEditChanges ? (
-              <p className="text-xs text-muted-foreground">
-                You have unsaved changes.
-              </p>
-            ) : null}
-          </form>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Lifecycle actions</CardTitle>
-          <CardDescription>
-            Save pending edits before starting or closing an auction.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            {selectedAuction.state === "draft" ||
-            selectedAuction.state === "scheduled" ? (
-              <Button
-                size="sm"
-                disabled={
-                  busyAuctionId === selectedAuction.id ||
-                  hasPendingEditChanges ||
-                  refreshingAuctionId === selectedAuction.id
-                }
-                onClick={() => void onStartAuction(selectedAuction.id)}
-              >
-                Schedule auction
-              </Button>
-            ) : null}
-            {selectedAuction.state !== "closed" ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={
-                  busyAuctionId === selectedAuction.id || hasPendingEditChanges
-                }
-                onClick={() => void onCloseAuction(selectedAuction.id)}
-              >
-                Close auction
-              </Button>
-            ) : null}
-          </div>
-          {selectedAuction.state === "draft" ||
-          selectedAuction.state === "scheduled" ? (
-            <div className="border-t pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium text-destructive">
-                    Delete draft auction
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Only available before bidding opens.
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={busyAuctionId === selectedAuction.id}
-                  onClick={() => void onDeleteBeforeOpen(selectedAuction.id)}
-                >
-                  <Trash2 className="size-4" />
-                  Delete before open
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      {selectedAuction.state !== "draft" &&
-      selectedAuction.state !== "scheduled" ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Bid status</CardTitle>
-            <CardDescription>
-              Sponsor outcomes for this auction.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <AuctionBidStatusSection
-              intentCount={managerView.intentCount}
-              eventCount={managerView.eventCount}
-              outcomes={selectedOpenAuctionSponsorOutcomes}
-              flatBreakdown
-            />
-          </CardContent>
-        </Card>
-      ) : null}
+            <RefreshCw />
+            Refresh
+          </Button>
+        </div>
+      )}
     </div>
+  )
+}
+
+export function AuctionParticipation({
+  view,
+  outcomes,
+}: {
+  view: ManagerView
+  outcomes: SponsorBidOutcomeDisplay[]
+}) {
+  const { auction } = view
+  const closed = auction.state === "closed"
+  const price = closed
+    ? auction.settlementAmountCents
+    : isProxyAuctionFramework(auction.framework)
+      ? auction.currentPriceCents
+      : undefined
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{auction.subjectName}</CardTitle>
+        <CardDescription>
+          {auctionFrameworkLabel(auction.framework)} ·{" "}
+          {closed ? "Ended" : "Ends"} {formatDateTime(auction.endsAt)}
+        </CardDescription>
+        <CardDescription>
+          Minimum{" "}
+          {formatCurrencyFromCents(auction.startPriceCents, auction.currency)}
+          {price !== undefined
+            ? ` · ${closed ? "Final" : "Current"} price ${formatCurrencyFromCents(price, auction.currency)}`
+            : closed
+              ? " · No winner"
+              : null}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <AuctionBidStatusSection closed={closed} outcomes={outcomes} />
+      </CardContent>
+    </Card>
+  )
+}
+
+export function AuctionEndAction({
+  view,
+  busy,
+  onConfirm,
+}: {
+  view: ManagerView
+  busy: boolean
+  onConfirm: () => void
+}) {
+  const { state, subjectName } = view.auction
+  if (state === "closed") return null
+  const label =
+    state === "active"
+      ? "End bidding now"
+      : state === "scheduled"
+        ? "Cancel scheduled auction"
+        : "Delete draft"
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button
+          disabled={busy}
+          variant="ghost"
+          size="sm"
+          className="text-destructive"
+        >
+          {label}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{label}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {state === "active"
+              ? `Bidding for ${subjectName} will stop immediately. The result will be final and sponsors will be notified.`
+              : state === "scheduled"
+                ? `This deletes the scheduled auction for ${subjectName}. Sponsors who received invitations won’t be emailed about the cancellation.`
+                : `The draft for ${subjectName} will be permanently deleted.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Go back</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            {label}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }

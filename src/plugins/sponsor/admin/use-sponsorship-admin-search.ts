@@ -26,8 +26,11 @@ export function useSponsorshipAdminNavigation() {
 export function useSponsorshipEditorNavigation() {
   const navigate = useNavigate()
   return {
-    openCreateAuction: () => {
-      void navigate({ to: "/plugins/sponsorship/auctions/new" })
+    openCreateAuction: (competitionId?: Id<"competitions">) => {
+      void navigate({
+        to: "/plugins/sponsorship/auctions/new",
+        search: { competitionId },
+      })
     },
     openEditAuction: (auctionId: Id<"sponsorshipAuctions">) => {
       void navigate({

@@ -1,3 +1,4 @@
+import type { ManagerAuction } from "./manager-types"
 import type { Id } from "@/convex/_generated/dataModel"
 import { normalizeSearchText } from "@/plugins/sponsor/lib/sponsorship-ui"
 
@@ -103,4 +104,24 @@ export function filterPreviousClosedAuctionsForSubject<
     })
     .sort((a, b) => b.endsAt - a.endsAt)
     .slice(0, input.limit ?? 5)
+}
+
+// A custom offering can be linked to a competition without occupying its auction slot.
+export function findExistingAuction(
+  auctions: readonly Pick<
+    ManagerAuction,
+    "id" | "state" | "competitionId" | "wcaCompetitionId" | "subjectKind"
+  >[],
+  competitionId?: Id<"competitions"> | null,
+  wcaCompetitionId?: string
+) {
+  return auctions.find(
+    (row) =>
+      row.state !== "closed" &&
+      row.subjectKind !== "custom" &&
+      ((competitionId != null && row.competitionId === competitionId) ||
+        (wcaCompetitionId !== undefined &&
+          wcaCompetitionId.length > 0 &&
+          row.wcaCompetitionId === wcaCompetitionId))
+  )
 }

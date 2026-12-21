@@ -20,6 +20,7 @@ import { formatSponsorshipAmount } from "@/convex/plugins/sponsor/lib/currency"
 export interface PlaceSponsorshipBidInput {
   auction: Doc<"sponsorshipAuctions">
   sponsorId: Id<"sponsors">
+  privateBidder?: Doc<"sponsorshipBidIntents">["privateBidder"]
   amountCents?: number
   maxAmountCents?: number
 }
@@ -107,6 +108,7 @@ async function placeSealedBid(
     mode: "manual",
     amountCents,
     maxAmountCents: amountCents,
+    privateBidder: input.privateBidder,
     isValid: true,
     createdAt: now,
   })
@@ -230,6 +232,10 @@ async function placeProxyBid(
     ? amountCents
     : Math.max(existingOwnMaxCents ?? amountCents, amountCents)
   const mode = maxAmountCents > amountCents ? "proxy" : "manual"
+  // A direct bid can retain a higher, private limit set by another contact.
+  // Its ownership must stay with whoever set that limit.
+  const retainedLimit =
+    !isMaxExplicit && mode === "proxy" ? latestOwnIntent : undefined
 
   const intentId = await ctx.db.insert("sponsorshipBidIntents", {
     auctionId: input.auction._id,
@@ -237,6 +243,10 @@ async function placeProxyBid(
     mode,
     amountCents,
     maxAmountCents,
+    privateBidder: retainedLimit
+      ? retainedLimit.privateBidder
+      : input.privateBidder,
+    privateBidSetAt: retainedLimit?.privateBidSetAt ?? retainedLimit?.createdAt,
     isValid: true,
     createdAt: now,
   })

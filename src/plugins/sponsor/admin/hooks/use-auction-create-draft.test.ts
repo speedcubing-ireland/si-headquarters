@@ -2,10 +2,35 @@ import { describe, expect, it } from "vitest"
 import {
   computeAuctionScheduleMs,
   computeEndFromStartMs,
+  shiftAuctionStart,
 } from "./use-auction-create-draft"
 
 const HOUR_MS = 60 * 60 * 1000
 const NOW = Date.UTC(2026, 0, 1, 12, 0, 0)
+
+describe("shiftAuctionStart", () => {
+  const draft = {
+    startsAtInput: "2027-01-21T18:00",
+    endsAtInput: "2027-01-21T20:45",
+  }
+  it("keeps a custom bidding duration when the new window crosses midnight", () => {
+    expect(shiftAuctionStart(draft, "2027-01-24T23:30")).toEqual({
+      startsAtInput: "2027-01-24T23:30",
+      endsAtInput: "2027-01-25T02:15",
+    })
+  })
+
+  it("leaves the closing time alone while a time is incomplete or invalid", () => {
+    const startsAtInput = "2027-01-24T"
+    expect(shiftAuctionStart(draft, startsAtInput)).toEqual({ startsAtInput })
+    expect(
+      shiftAuctionStart(
+        { ...draft, endsAtInput: draft.startsAtInput },
+        draft.startsAtInput
+      )
+    ).toEqual({ startsAtInput: draft.startsAtInput })
+  })
+})
 
 describe("computeEndFromStartMs", () => {
   it("adds the duration in hours to the start time", () => {

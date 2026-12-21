@@ -1,21 +1,25 @@
 import { ArrowLeft } from "lucide-react"
-import { useMemo, useState, type SubmitEvent } from "react"
+import { useMemo } from "react"
 import { toast } from "sonner"
 import { Page, PAGE_CONTENT_PADDING_SCROLL } from "@/components/layout/page"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  sponsorshipStateBadgeVariant,
+  sponsorshipStateLabel,
+} from "../../lib/sponsorship-ui"
+import { AuctionSetupForm } from "../components/auction-setup-form"
+import { CompetitionOverrideAlert } from "../components/competition-override-alert"
 import { SponsorInlineLoading } from "@/plugins/sponsor/components/sponsor-ui"
 import { AbilityRouteGuard } from "@/features/auth"
 import type { Id } from "@/convex/_generated/dataModel"
-import { AuctionEditPanel } from "@/plugins/sponsor/admin/components/auction-edit-panel"
+import {
+  AuctionEndAction,
+  AuctionSubjectDetails,
+  AuctionParticipation,
+} from "@/plugins/sponsor/admin/components/auction-edit-panel"
 import { AuctionPanelHistory } from "@/plugins/sponsor/admin/components/auction-panel-history"
-import { validateAuctionFormInputs } from "@/plugins/sponsor/admin/auction-editor-draft"
+import type { ValidatedAuctionForm } from "@/plugins/sponsor/admin/auction-editor-draft"
 import {
   attachSponsorNames,
   filterPreviousClosedAuctionsForSubject,
@@ -58,17 +62,14 @@ function AuctionEditContent({
   const { auctions, isLoading: isLoadingAuctions } =
     useSponsorshipAuctionsForManager()
   const { competitions } = useSponsorshipCompetitionsForManager()
-  const { sponsors } = useSponsors()
+  const { sponsors, isLoading: loadingSponsors } = useSponsors()
   const { managerView, isLoading: isLoadingManagerView } =
     useSponsorshipAuctionManagerView(auctionId)
-  const { updateAuction, refreshCompetitionSnapshot } =
-    useSponsorshipAuctionMutations()
+  const { updateAuction } = useSponsorshipAuctionMutations()
   const { draft, dirty, updateDraft } = useAuctionEditorDraft(managerView)
-  const lifecycle = useAuctionLifecycleActions({ onDeleted: backToList })
+  const lifecycle = useAuctionLifecycleActions()
   const { busyCompetitionId, onRevertCompetitionSponsorOverride } =
     useCompetitionOverrideRevert()
-
-  const [isSavingAuction, setIsSavingAuction] = useState(false)
 
   const activeSponsors = useMemo(
     () => sponsors.filter((sponsor) => sponsor.active),
@@ -111,9 +112,9 @@ function AuctionEditContent({
     selectedWcaCompetitionId,
   ])
 
-  if (isLoadingManagerView || isLoadingAuctions) {
+  if (isLoadingManagerView || isLoadingAuctions || loadingSponsors) {
     return (
-      <Page.Shell title="Edit Sponsorship Auction">
+      <Page.Shell title="Sponsorship auction">
         <SponsorInlineLoading className="py-10" />
       </Page.Shell>
     )
@@ -122,7 +123,7 @@ function AuctionEditContent({
   if (managerView === null || selectedAuction === undefined || draft === null) {
     return (
       <Page.Shell
-        title="Edit Sponsorship Auction"
+        title="Sponsorship auction"
         contentClassName={PAGE_CONTENT_PADDING_SCROLL}
       >
         <Button
@@ -141,25 +142,17 @@ function AuctionEditContent({
     )
   }
 
-  const onSaveAuctionChanges = async (event: SubmitEvent) => {
-    event.preventDefault()
-    if (
-      managerView.auction.state === "active" ||
-      managerView.auction.state === "closed"
-    ) {
-      toast.error("Only draft or scheduled auctions can be edited.")
-      return
-    }
-    const validation = validateAuctionFormInputs(draft)
-    if (!validation.ok) {
-      toast.error(validation.error)
-      return
-    }
-    setIsSavingAuction(true)
-    try {
+  const { auction } = managerView
+  const editable = auction.state === "draft" || auction.state === "scheduled"
+  const onSave = async (values: ValidatedAuctionForm, send: boolean) => {
+    if (dirty) {
       await updateAuction({
         auctionId,
         framework: draft.framework,
+        ...values,
+        startsAt:
+          values.startsAt === auction.startsAt ? undefined : values.startsAt,
+        endsAt: values.endsAt === auction.endsAt ? undefined : values.endsAt,
         ...(draft.isCustomOffering
           ? {
               offeringName: draft.customOfferingName,
@@ -167,93 +160,115 @@ function AuctionEditContent({
                 draft.customOfferingDescriptionMarkdown,
             }
           : {}),
-        ...validation.values,
       })
-      await refreshCompetitionSnapshot(auctionId).catch(() => undefined)
-      toast.success("Auction updated.")
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to update auction."
-      toast.error(message)
-    } finally {
-      setIsSavingAuction(false)
     }
+    if (send) await lifecycle.launch(auctionId, values.startsAt)
+    else
+      toast.success(
+        auction.state === "scheduled" ? "Schedule updated." : "Draft saved."
+      )
+    backToList()
   }
-
+  const onEnd = async () => {
+    if (auction.state === "active") {
+      if (await lifecycle.close(auctionId)) viewClosedAuction(auctionId)
+    } else if (await lifecycle.remove(auctionId)) backToList()
+  }
+  const details = (
+    <AuctionSubjectDetails
+      view={managerView}
+      draft={draft}
+      onDraftChange={updateDraft}
+      busy={lifecycle.busy}
+      onRefresh={() => void lifecycle.refresh(auctionId)}
+    />
+  )
   return (
     <Page.Shell
-      title="Edit Sponsorship Auction"
+      title="Sponsorship auction"
       contentClassName={PAGE_CONTENT_PADDING_SCROLL}
     >
-      <div className="space-y-4">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start"
-          onClick={backToList}
-        >
-          <ArrowLeft className="size-4" />
-          Back to auctions
-        </Button>
-        <AuctionEditPanel
-          selectedAuction={selectedAuction}
-          managerView={managerView}
-          isSavingAuction={isSavingAuction}
-          busyAuctionId={lifecycle.busyAuctionId}
-          refreshingAuctionId={lifecycle.refreshingAuctionId}
-          draft={draft}
-          onDraftChange={updateDraft}
-          activeSponsors={activeSponsors}
-          hasPendingEditChanges={dirty}
-          selectedOpenAuctionSponsorOutcomes={attachSponsorNames(
-            managerView.sponsorOutcomes,
-            resolveSponsorName
-          )}
-          selectedAuctionCompetitionSummary={managerView.competitionSummary}
-          selectedAuctionCompetitionSummaryFetchedAt={
-            managerView.competitionSummaryFetchedAt
-          }
-          isSelectedAuctionCompetitionSummaryReady={
-            managerView.competitionSummarySource === "wca"
-          }
-          panelCompetition={panelCompetition}
-          panelCompetitionManualSponsorName={
-            panelCompetition?.manualSponsorId
-              ? sponsorById.get(panelCompetition.manualSponsorId)?.name
-              : undefined
-          }
-          busyCompetitionId={busyCompetitionId}
-          isLoadingManagerView={isLoadingManagerView}
-          onRevertCompetitionSponsorOverride={
-            onRevertCompetitionSponsorOverride
-          }
-          onSaveAuctionChanges={onSaveAuctionChanges}
-          onRefreshAuctionCompetitionData={(id) =>
-            lifecycle.onRefreshAuctionCompetitionData(id)
-          }
-          onStartAuction={(id) => lifecycle.onStartAuction(id, dirty)}
-          onCloseAuction={(id) => lifecycle.onCloseAuction(id, dirty)}
-          onDeleteBeforeOpen={(id) => lifecycle.onDeleteBeforeOpen(id)}
-        />
-        <Card>
-          <CardHeader>
-            <CardTitle>Previous closed auctions</CardTitle>
-            <CardDescription>
-              Other closed auctions for this sponsorship subject.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <AuctionPanelHistory
-              hasHistorySubject={
-                panelCompetition !== null ||
-                selectedWcaCompetitionId !== undefined
-              }
-              previousClosedAuctions={previousClosedAuctionsForPanel}
-              sponsorById={sponsorById}
-              onViewClosedAuction={viewClosedAuction}
+      <div
+        className={
+          editable
+            ? "mx-auto max-w-5xl space-y-4"
+            : "mx-auto max-w-2xl space-y-4"
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={
+              auction.state === "closed"
+                ? () => {
+                    viewClosedAuction(auctionId)
+                  }
+                : backToList
+            }
+          >
+            <ArrowLeft />
+            Back to {auction.state === "closed" ? "results" : "auctions"}
+          </Button>
+          <Badge variant={sponsorshipStateBadgeVariant(auction.state)}>
+            {sponsorshipStateLabel(auction.state)}
+          </Badge>
+        </div>
+        {panelCompetition ? (
+          <CompetitionOverrideAlert
+            competition={panelCompetition}
+            manualSponsorName={
+              panelCompetition.manualSponsorId
+                ? sponsorById.get(panelCompetition.manualSponsorId)?.name
+                : undefined
+            }
+            busy={busyCompetitionId === panelCompetition.id}
+            onRevert={(id) => void onRevertCompetitionSponsorOverride(id)}
+          />
+        ) : null}
+        {auction.state === "draft" || auction.state === "scheduled" ? (
+          <AuctionSetupForm
+            state={auction.state}
+            originalSchedule={auction}
+            draft={draft}
+            onDraftChange={updateDraft}
+            activeSponsors={activeSponsors}
+            dirty={dirty}
+            onSave={onSave}
+            needsWcaLink={
+              auction.subject.kind !== "custom" &&
+              !(managerView.competitionWcaCompetitionId ?? "").trim()
+            }
+            subjectName={
+              draft.isCustomOffering
+                ? draft.customOfferingName
+                : auction.subjectName
+            }
+          >
+            {details}
+          </AuctionSetupForm>
+        ) : (
+          <>
+            <AuctionParticipation
+              view={managerView}
+              outcomes={attachSponsorNames(
+                managerView.sponsorOutcomes,
+                resolveSponsorName
+              )}
             />
-          </CardContent>
-        </Card>
+            {details}
+          </>
+        )}
+        <AuctionPanelHistory
+          previousClosedAuctions={previousClosedAuctionsForPanel}
+          sponsorById={sponsorById}
+          onViewClosedAuction={viewClosedAuction}
+        />
+        <AuctionEndAction
+          view={managerView}
+          busy={lifecycle.busy}
+          onConfirm={() => void onEnd()}
+        />
       </div>
     </Page.Shell>
   )

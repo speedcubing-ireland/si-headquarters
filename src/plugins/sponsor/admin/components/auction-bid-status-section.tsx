@@ -1,115 +1,55 @@
-import { Badge } from "@/components/ui/badge"
-import { formatDateTime } from "@/lib/format/dates"
-import { formatEuroFromCents } from "@/plugins/sponsor/lib/sponsorship-ui"
-import type {
-  InvitedSponsorDisplay,
-  SponsorBidOutcomeDisplay,
-} from "@/plugins/sponsor/admin/types"
-
-function AuctionSponsorBidBreakdown({
-  outcomes,
-  flat,
-}: {
-  outcomes: SponsorBidOutcomeDisplay[]
-  flat?: boolean
-}) {
-  return (
-    <div
-      className={
-        flat === true ? "space-y-1" : "space-y-1 rounded-md border p-2"
-      }
-    >
-      <p className="text-xs text-muted-foreground">Sponsor bid breakdown</p>
-      {outcomes.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No sponsor outcomes available.
-        </p>
-      ) : (
-        outcomes.map((outcome) => (
-          <div
-            key={`outcome-${outcome.sponsorId}`}
-            className="flex items-center justify-between gap-3 rounded border px-2 py-1.5"
-          >
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium">
-                {outcome.sponsorName}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {outcome.isWinner
-                  ? "Winner"
-                  : outcome.validBidCount > 0
-                    ? "Bidder"
-                    : "No valid bid"}{" "}
-                · {outcome.isInvited ? "Invited" : "Not invited"} · Valid bids:{" "}
-                {outcome.validBidCount}/{outcome.totalBidCount}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-sm font-medium tabular-nums">
-                {outcome.latestValidBidCents !== undefined
-                  ? formatEuroFromCents(outcome.latestValidBidCents)
-                  : "No valid bid"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {outcome.latestValidBidAt !== undefined
-                  ? `${outcome.latestValidBidMode === "proxy" ? "Proxy" : "Manual"} · ${formatDateTime(outcome.latestValidBidAt)}`
-                  : "No final valid bid"}
-              </p>
-            </div>
-          </div>
-        ))
-      )}
-    </div>
-  )
-}
+import { CheckCircle2, Circle, Trophy } from "lucide-react"
+import type { SponsorBidOutcomeDisplay } from "../types"
 
 export function AuctionBidStatusSection({
-  intentCount,
-  eventCount,
-  invitedSponsors,
   outcomes,
-  flatBreakdown,
+  closed,
 }: {
-  intentCount: number
-  eventCount: number
-  invitedSponsors?: InvitedSponsorDisplay[]
   outcomes: SponsorBidOutcomeDisplay[]
-  flatBreakdown?: boolean
+  closed: boolean
 }) {
+  const submitted = outcomes.filter((row) => row.hasBid).length
+  const sorted = [...outcomes].sort(
+    (a, b) =>
+      Number(b.isWinner) - Number(a.isWinner) ||
+      a.sponsorName.localeCompare(b.sponsorName)
+  )
+  if (sorted.length === 0)
+    return <p className="text-sm text-muted-foreground">No sponsors invited.</p>
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-2">
-        <Badge variant="outline">Bid intents: {intentCount}</Badge>
-        <Badge variant="outline">Bid events: {eventCount}</Badge>
-        {invitedSponsors !== undefined ? (
-          <Badge variant="outline">
-            Invited sponsors: {invitedSponsors.length}
-          </Badge>
-        ) : null}
-      </div>
-      {invitedSponsors !== undefined ? (
-        <div className="space-y-1 rounded-md border p-2">
-          <p className="text-xs text-muted-foreground">Invited sponsors</p>
-          {invitedSponsors.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              No invited sponsors on record.
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {invitedSponsors.map((sponsor) => (
-                <Badge
-                  key={`invite-${sponsor.sponsorId}`}
-                  variant="secondary"
-                  className="text-[11px]"
-                >
-                  {sponsor.sponsorName}
-                </Badge>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : null}
-      <AuctionSponsorBidBreakdown outcomes={outcomes} flat={flatBreakdown} />
-    </div>
+    <section className="space-y-2 text-sm">
+      <h3 className="font-medium">
+        {submitted} of {sorted.length} sponsors submitted a bid
+      </h3>
+      <ul className="divide-y">
+        {sorted.map((row) => (
+          <li
+            key={row.sponsorId}
+            className="flex items-center justify-between gap-3 py-2"
+          >
+            <span className="min-w-0 wrap-anywhere">
+              {row.sponsorName}
+              {!row.isInvited ? " (not invited)" : null}
+            </span>
+            {row.isWinner ? (
+              <span className="flex shrink-0 items-center gap-1.5 font-medium">
+                <Trophy className="size-4" />
+                Winner
+              </span>
+            ) : row.hasBid ? (
+              <span className="flex shrink-0 items-center gap-1.5">
+                <CheckCircle2 className="size-4 text-primary" />
+                Bid submitted
+              </span>
+            ) : (
+              <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                <Circle className="size-4" />
+                {closed ? "No bid" : "Awaiting bid"}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

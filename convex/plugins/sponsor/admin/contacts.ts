@@ -220,6 +220,8 @@ export const update = mutation({
 
     const nextPortalAccess = args.portalAccess ?? contact.portalAccess
     const revokesPortalAccess =
+      (patch.emailNormalized !== undefined &&
+        patch.emailNormalized !== contact.emailNormalized) ||
       args.active === false ||
       (args.portalAccess === false && contact.portalAccess)
     if (revokesPortalAccess && contact.authUserId !== undefined) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
-  auctionScheduleDraftLabels,
+  formatAuctionDuration,
   competitionPropertyStatusLabel,
   displayAuctionPriceCents,
   formatAuctionTablePrice,
@@ -11,9 +11,7 @@ import {
 } from "@/plugins/sponsor/lib/sponsorship-ui"
 
 describe("toDatetimeLocalInput", () => {
-  it("returns a datetime-local string in local time (YYYY-MM-DDTHH:mm)", () => {
-    // A fixed UTC instant — the local representation depends on the timezone offset,
-    // but the format must always be exactly 16 characters with a 'T' at position 10.
+  it("returns a datetime-local string for the organisation", () => {
     const result = toDatetimeLocalInput(new Date(Date.UTC(2026, 0, 1, 12, 30)))
     expect(result).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
   })
@@ -22,14 +20,12 @@ describe("toDatetimeLocalInput", () => {
     const original = Date.UTC(2026, 5, 15, 9, 45)
     const str = toDatetimeLocalInput(new Date(original))
     const parsed = parseDatetimeLocalInput(str)
-    // The round-trip may differ by timezone offset seconds but not by whole hours.
-    expect(parsed).not.toBeNull()
+    expect(parsed).toBe(original)
   })
 })
 
 describe("parseDatetimeLocalInput", () => {
   it("parses a valid datetime-local string to epoch milliseconds", () => {
-    // 2026-06-15T10:00 in UTC+0 — safe to assert exact ms when TZ is controlled
     const result = parseDatetimeLocalInput("2026-01-01T00:00")
     expect(typeof result).toBe("number")
     expect(result).not.toBeNull()
@@ -44,40 +40,14 @@ describe("parseDatetimeLocalInput", () => {
   })
 })
 
-describe("auctionScheduleDraftLabels", () => {
-  it("returns null labels for invalid inputs", () => {
-    expect(auctionScheduleDraftLabels("", "")).toEqual({
-      opensIn: null,
-      duration: null,
-    })
+describe("formatAuctionDuration", () => {
+  it("formats the elapsed time in days, hours and minutes", () => {
+    expect(formatAuctionDuration(105 * 60_000)).toBe("1 hour 45 minutes")
+    expect(formatAuctionDuration(1500 * 60_000)).toBe("1 day 1 hour")
   })
 
-  it("returns opensIn when start is valid", () => {
-    const { opensIn, duration } = auctionScheduleDraftLabels(
-      "2026-12-01T12:00",
-      ""
-    )
-    expect(opensIn).toMatch(/^Opens /)
-    expect(duration).toBeNull()
-  })
-
-  it("returns duration when end is after start", () => {
-    const { duration } = auctionScheduleDraftLabels(
-      "2026-12-01T12:00",
-      "2026-12-01T14:00"
-    )
-    expect(duration).toBeTruthy()
-  })
-
-  it("returns null duration when end is not after start", () => {
-    expect(
-      auctionScheduleDraftLabels("2026-12-01T14:00", "2026-12-01T12:00")
-        .duration
-    ).toBeNull()
-    expect(
-      auctionScheduleDraftLabels("2026-12-01T12:00", "2026-12-01T12:00")
-        .duration
-    ).toBeNull()
+  it("describes short bidding windows", () => {
+    expect(formatAuctionDuration(30_000)).toBe("less than a minute")
   })
 })
 
@@ -127,6 +97,31 @@ describe("displayAuctionPriceCents", () => {
 })
 
 describe("formatAuctionTablePrice", () => {
+  it.each(["first_sealed", "vickrey"] as const)(
+    "uses only the minimum until %s settles",
+    (framework) => {
+      expect(
+        formatAuctionTablePrice({
+          ...baseAuction,
+          framework,
+          state: "active",
+          settlementAmountCents: 14_000,
+        })
+      ).toEqual({ amountCents: 10_000, showWinningBidLabel: false })
+      expect(
+        formatAuctionTablePrice({
+          ...baseAuction,
+          framework,
+          state: "closed",
+          settlementAmountCents: 14_000,
+        })
+      ).toEqual({ amountCents: 14_000, showWinningBidLabel: true })
+      expect(
+        formatAuctionTablePrice({ ...baseAuction, framework, state: "closed" })
+      ).toEqual({ amountCents: 10_000, showWinningBidLabel: false })
+    }
+  )
+
   it("uses settlement for closed auctions", () => {
     expect(
       formatAuctionTablePrice({

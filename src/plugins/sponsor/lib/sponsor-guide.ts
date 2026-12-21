@@ -44,7 +44,7 @@ export const SPONSORSHIP_FRAMEWORK_GUIDES = {
       "Each sponsor is able to submit a single hidden bid",
       "Bids can be updated, with only the latest submitted counting",
       "In the case of a tie, the earliest bid will be accepted",
-      "All bids are hidden during the auction",
+      "Only the bidder can see their own bid during the auction",
     ],
     closing: [
       "The highest valid bid wins, and pays the amount they bid",
@@ -58,7 +58,7 @@ export const SPONSORSHIP_FRAMEWORK_GUIDES = {
       "Each sponsor is able to submit a single hidden bid",
       "Bids can be updated, with only the latest submitted counting",
       "In the case of a tie, the earliest bid will be accepted",
-      "All bids are hidden during the auction",
+      "Only the bidder can see their own bid during the auction",
     ],
     closing: [
       "The winner pays the second-highest bid or the minimum price if they are the lone bidder",
@@ -72,8 +72,8 @@ export const SPONSORSHIP_FRAMEWORK_GUIDES = {
     summary:
       "Proxy bidding runs an open bidding similar to the style of eBay auctions.",
     bidding: [
-      "All bids are visible during the auction to all parties",
-      "Sponsors can place a direct bid, and also a hidden maximum bid",
+      "Sponsors can see the public bid history",
+      "Sponsors can place a direct bid and set a maximum bid. Only the bidder can see their maximum.",
       "If a sponsor is outbid, when a maximum bid is set, the system will automatically bid on your behalf up to the maximum",
       "If bids are placed close to the closing time, the closing time may be extended to accommodate counter bids",
     ],

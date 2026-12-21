@@ -283,6 +283,11 @@ describe("sponsorship task due date", () => {
       auctionId,
     })
 
+    const result = await manager.query(
+      api.plugins.sponsor.admin.auctions.management.getManagerView,
+      { auctionId }
+    )
+    expect(result?.auction.endsAt).toBe(Date.UTC(2026, 9, 5, 12, 0))
     expect((await getTask(t, taskId))?.dueDate).toBe("2026-10-06")
   })
 

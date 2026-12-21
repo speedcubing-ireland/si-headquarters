@@ -1,15 +1,11 @@
 import { ArrowLeft } from "lucide-react"
-import { useEffect, useMemo, useState, type SubmitEvent } from "react"
+import { useMemo, useState } from "react"
+import { useSearch } from "@tanstack/react-router"
 import { toast } from "sonner"
 import { Page, PAGE_CONTENT_PADDING_SCROLL } from "@/components/layout/page"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
+import { SponsorInlineLoading } from "../../components/sponsor-ui"
 import { AbilityRouteGuard } from "@/features/auth"
 import type { Id } from "@/convex/_generated/dataModel"
 import {
@@ -18,10 +14,12 @@ import {
   emptyAuctionSubjectDraft,
   type AuctionSubjectDraft,
 } from "@/plugins/sponsor/admin/auction-subject-draft"
-import { AuctionCreateForm } from "@/plugins/sponsor/admin/components/auction-create-form"
+import { AuctionSetupForm } from "../components/auction-setup-form"
+import { AuctionSubjectPicker } from "../components/auction-subject-picker"
 import { AuctionPanelHistory } from "@/plugins/sponsor/admin/components/auction-panel-history"
-import { validateAuctionFormInputs } from "@/plugins/sponsor/admin/auction-editor-draft"
+import type { ValidatedAuctionForm } from "@/plugins/sponsor/admin/auction-editor-draft"
 import {
+  findExistingAuction,
   filterPreviousClosedAuctionsForSubject,
   groupUnsponsoredCompetitionsByPhase,
 } from "@/plugins/sponsor/admin/sponsorship-admin-derivations"
@@ -53,19 +51,26 @@ export function AuctionCreateRoute() {
 function AuctionCreateContent() {
   const { openEditAuction, backToList, viewClosedAuction } =
     useSponsorshipEditorNavigation()
-  const { competitions } = useSponsorshipCompetitionsForManager()
-  const { auctions } = useSponsorshipAuctionsForManager()
-  const { sponsors } = useSponsors()
+  const { competitionId: initialId } = useSearch({
+    from: "/plugins/sponsorship_/auctions/new",
+  })
+  const { competitions, isLoading: loadingCompetitions } =
+    useSponsorshipCompetitionsForManager()
+  const { auctions, isLoading: loadingAuctions } =
+    useSponsorshipAuctionsForManager()
+  const { sponsors, isLoading: loadingSponsors } = useSponsors()
   const { settings: auctionDefaults } = useAuctionSettings()
   const { createAuction } = useSponsorshipAuctionMutations()
-  const { onRefreshAuctionCompetitionData } = useAuctionLifecycleActions()
+  const { launch } = useAuctionLifecycleActions()
   const { busyCompetitionId, onRevertCompetitionSponsorOverride } =
     useCompetitionOverrideRevert()
 
-  const [subjectDraft, setSubjectDraft] = useState<AuctionSubjectDraft>(
-    () => emptyAuctionSubjectDraft
-  )
-  const [isCreatingAuction, setIsCreatingAuction] = useState(false)
+  const [selection, setSelection] = useState<AuctionSubjectDraft | null>(null)
+  const subjectDraft = selection ?? {
+    ...emptyAuctionSubjectDraft,
+    hqCompetitionId:
+      competitions.find((row) => row.id === initialId)?.id ?? null,
+  }
 
   const activeSponsors = useMemo(
     () => sponsors.filter((sponsor) => sponsor.active),
@@ -107,29 +112,6 @@ function AuctionCreateContent() {
         .sort((a, b) => a.compStart.localeCompare(b.compStart)),
     [competitions]
   )
-  const defaultCreateCompetitionId = useMemo((): Id<"competitions"> | null => {
-    if (competitions.length === 0) return null
-    return (unsponsoredCompetitionsByPhase[0]?.items[0] ?? competitions[0]).id
-  }, [competitions, unsponsoredCompetitionsByPhase])
-
-  useEffect(() => {
-    if (
-      subjectDraft.source === "hq_competition" &&
-      subjectDraft.hqCompetitionId === null &&
-      defaultCreateCompetitionId !== null
-    ) {
-      setSubjectDraft((current) =>
-        current.source === "hq_competition" && current.hqCompetitionId === null
-          ? { ...current, hqCompetitionId: defaultCreateCompetitionId }
-          : current
-      )
-    }
-  }, [
-    defaultCreateCompetitionId,
-    subjectDraft.hqCompetitionId,
-    subjectDraft.source,
-  ])
-
   const createCompetitionId =
     subjectDraft.source === "hq_competition"
       ? subjectDraft.hqCompetitionId
@@ -152,99 +134,120 @@ function AuctionCreateContent() {
     })
   }, [auctions, createCompetitionId, selectedWcaCompetitionId])
 
-  const onCreateAuction = async (event: SubmitEvent) => {
-    event.preventDefault()
-    const subject = buildAuctionSubjectInput(subjectDraft)
-    if (!subject.ok) {
-      toast.error(subject.error)
-      return
-    }
-    const validation = validateAuctionFormInputs(draft)
-    if (!validation.ok) {
-      toast.error(validation.error)
-      return
-    }
+  const existing =
+    subjectDraft.source === "custom"
+      ? undefined
+      : findExistingAuction(
+          auctions,
+          createCompetitionId,
+          selectedWcaCompetitionId
+        )
+  const subjectName =
+    subjectDraft.source === "custom"
+      ? subjectDraft.customName.trim()
+      : subjectDraft.source === "wca_competition"
+        ? subjectDraft.wca?.name
+        : selectedCompetition?.name
+  const needsWcaLink =
+    subjectDraft.source === "hq_competition" &&
+    selectedCompetition !== null &&
+    !(selectedWcaCompetitionId ?? "").trim()
 
-    setIsCreatingAuction(true)
-    try {
-      const auctionId = await createAuction({
-        subject: subject.value,
-        framework: draft.framework,
-        ...validation.values,
-      })
-      toast.success("Auction draft created.")
-      void onRefreshAuctionCompetitionData(auctionId, false)
-      openEditAuction(auctionId)
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to create auction."
-      toast.error(message)
-    } finally {
-      setIsCreatingAuction(false)
+  const onCreateAuction = async (
+    values: ValidatedAuctionForm,
+    send: boolean
+  ) => {
+    const subject = buildAuctionSubjectInput(subjectDraft)
+    if (!subject.ok) throw new Error(subject.error)
+    const auctionId = await createAuction({
+      subject: subject.value,
+      framework: draft.framework,
+      ...values,
+    })
+    if (send) {
+      try {
+        await launch(auctionId, values.startsAt)
+        backToList()
+        return
+      } catch (error) {
+        toast.error("Draft saved. Could not launch the auction.", {
+          description: error instanceof Error ? error.message : undefined,
+        })
+        openEditAuction(auctionId)
+        return
+      }
     }
+    toast.success("Draft saved.")
+    backToList()
   }
 
   return (
     <Page.Shell
-      title="Create Sponsorship Auction"
+      title="New sponsorship auction"
       contentClassName={PAGE_CONTENT_PADDING_SCROLL}
     >
-      <div className="space-y-4">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start"
-          onClick={() => {
-            backToList()
-          }}
-        >
-          <ArrowLeft className="size-4" />
+      <div className="mx-auto max-w-5xl space-y-4">
+        <Button variant="ghost" size="sm" onClick={backToList}>
+          <ArrowLeft />
           Back to auctions
         </Button>
-
-        <AuctionCreateForm
-          isCreatingAuction={isCreatingAuction}
-          draft={draft}
-          onDraftChange={onDraftChange}
-          subjectDraft={subjectDraft}
-          onSubjectDraftChange={(patch) => {
-            setSubjectDraft((current) =>
-              applyAuctionSubjectDraftPatch(current, patch)
-            )
-          }}
-          activeSponsors={activeSponsors}
-          selectedCompetition={selectedCompetition}
-          competitions={competitions}
-          unsponsoredCompetitionsByPhase={unsponsoredCompetitionsByPhase}
-          sponsoredCompetitions={sponsoredCompetitions}
-          competitionIdByString={competitionIdByString}
-          busyCompetitionId={busyCompetitionId}
-          onCreateAuction={onCreateAuction}
-          onRevertCompetitionSponsorOverride={
-            onRevertCompetitionSponsorOverride
-          }
-          sponsorById={sponsorById}
-        />
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Previous closed auctions</CardTitle>
-            <CardDescription>
-              Other closed auctions for the selected competition.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <AuctionPanelHistory
-              hasHistorySubject={
-                createCompetitionId !== null ||
-                selectedWcaCompetitionId !== undefined
+        {loadingAuctions ||
+        loadingCompetitions ||
+        loadingSponsors ||
+        !auctionDefaults ? (
+          <SponsorInlineLoading />
+        ) : (
+          <AuctionSetupForm
+            state="new"
+            subjectName={subjectName ?? ""}
+            draft={draft}
+            onDraftChange={onDraftChange}
+            activeSponsors={activeSponsors}
+            onSave={onCreateAuction}
+            blocked={!!existing}
+            needsWcaLink={needsWcaLink}
+          >
+            <AuctionSubjectPicker
+              draft={subjectDraft}
+              onDraftChange={(patch) => {
+                setSelection(applyAuctionSubjectDraftPatch(subjectDraft, patch))
+              }}
+              selectedCompetition={selectedCompetition}
+              competitions={competitions}
+              unsponsoredCompetitionsByPhase={unsponsoredCompetitionsByPhase}
+              sponsoredCompetitions={sponsoredCompetitions}
+              competitionIdByString={competitionIdByString}
+              busyCompetitionId={busyCompetitionId}
+              onRevertCompetitionSponsorOverride={
+                onRevertCompetitionSponsorOverride
               }
-              previousClosedAuctions={previousClosedAuctionsForPanel}
               sponsorById={sponsorById}
-              onViewClosedAuction={viewClosedAuction}
             />
-          </CardContent>
-        </Card>
+            {existing ? (
+              <Alert>
+                <AlertTitle>
+                  This competition already has an auction.
+                </AlertTitle>
+                <AlertDescription>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      openEditAuction(existing.id)
+                    }}
+                  >
+                    View existing auction
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+          </AuctionSetupForm>
+        )}
+        <AuctionPanelHistory
+          previousClosedAuctions={previousClosedAuctionsForPanel}
+          sponsorById={sponsorById}
+          onViewClosedAuction={viewClosedAuction}
+        />
       </div>
     </Page.Shell>
   )

@@ -1,21 +1,9 @@
-import type { Id } from "@/convex/_generated/dataModel"
+import type { ManagerView } from "./manager-types"
 
-export interface SponsorBidOutcomeDisplay {
-  sponsorId: Id<"sponsors">
-  sponsorName: string
-  isWinner: boolean
-  isInvited: boolean
-  validBidCount: number
-  totalBidCount: number
-  latestValidBidCents?: number
-  latestValidBidAt?: number
-  latestValidBidMode?: "proxy" | "manual"
-}
-
-export interface InvitedSponsorDisplay {
-  sponsorId: Id<"sponsors">
-  sponsorName: string
-}
+export type SponsorBidOutcomeDisplay =
+  ManagerView["sponsorOutcomes"][number] & {
+    sponsorName: string
+  }
 
 export type AdminSponsorshipTab =
   | "open"

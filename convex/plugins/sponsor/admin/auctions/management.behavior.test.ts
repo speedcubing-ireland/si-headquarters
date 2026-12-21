@@ -74,6 +74,59 @@ describe("auction management behavior", () => {
     expect(doc?.competitionId).toBe(competitionId)
   })
 
+  test("a deleted sponsor cannot be invited to a new auction", async () => {
+    const t = createSponsorAuctionTestHarness()
+    const { managerId, sponsorId } = await seedAuctionPrereqs(t)
+    await t.run((ctx) => ctx.db.delete("sponsors", sponsorId))
+    const manager = t.withIdentity({ subject: managerId })
+    const now = Date.now()
+
+    await expect(
+      manager.mutation(api.plugins.sponsor.admin.auctions.management.create, {
+        subject: {
+          kind: "custom",
+          name: "Livestream",
+          descriptionMarkdown: "",
+        },
+        startsAt: now,
+        endsAt: now + 60_000,
+        startPriceCents: 5000,
+        invitedSponsorIds: [sponsorId],
+      })
+    ).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } })
+  })
+
+  test("a draft with an expired bidding window cannot launch", async () => {
+    const t = createSponsorAuctionTestHarness()
+    const { managerId, sponsorId } = await seedAuctionPrereqs(t)
+    const manager = t.withIdentity({ subject: managerId })
+    const now = Date.now()
+    const auctionId = await manager.mutation(
+      api.plugins.sponsor.admin.auctions.management.create,
+      {
+        subject: {
+          kind: "custom",
+          name: "Livestream",
+          descriptionMarkdown: "",
+        },
+        startsAt: now - 60_000,
+        endsAt: now,
+        startPriceCents: 5000,
+        invitedSponsorIds: [sponsorId],
+      }
+    )
+
+    await expect(
+      manager.mutation(api.plugins.sponsor.admin.auctions.lifecycle.start, {
+        auctionId,
+      })
+    ).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } })
+    const auction = await t.run((ctx) =>
+      ctx.db.get("sponsorshipAuctions", auctionId)
+    )
+    expect(auction?.state).toBe("draft")
+  })
+
   test("wca-direct drafts start with pending snapshot data", async () => {
     const t = createSponsorAuctionTestHarness()
     const { managerId, sponsorId } = await seedAuctionPrereqs(t)
@@ -360,3 +413,142 @@ describe("auction management behavior", () => {
     ).rejects.toBeTruthy()
   })
 })
+
+describe.each(["first_sealed", "vickrey", "ebay_proxy"] as const)(
+  "%s manager privacy",
+  (framework) => {
+    test("active and closed responses only include participation and public prices", async () => {
+      vi.useFakeTimers()
+      try {
+        const t = createSponsorAuctionTestHarness()
+        const { managerId, competitionId, sponsorId } =
+          await seedAuctionPrereqs(t)
+        const manager = t.withIdentity({ subject: managerId })
+        const management = api.plugins.sponsor.admin.auctions.management
+        const secondId = await t.run((ctx) =>
+          ctx.db.insert("sponsors", {
+            name: "Second sponsor",
+            email: "two@example.com",
+            emailNormalized: "two@example.com",
+            active: true,
+            createdById: managerId,
+            updatedById: managerId,
+            updatedAt: Date.now(),
+          })
+        )
+        const now = Date.now()
+        const auctionId = await manager.mutation(management.create, {
+          subject: { kind: "hq_competition", competitionId },
+          framework,
+          startsAt: now - 1000,
+          endsAt: now + 100000,
+          startPriceCents: 5000,
+          invitedSponsorIds: [sponsorId, secondId],
+        })
+        const proxy = framework === "ebay_proxy"
+        await t.run(async (ctx) => {
+          await ctx.db.patch("sponsorshipAuctions", auctionId, {
+            state: "active",
+            currentPriceCents: proxy ? 5500 : 87123,
+            currentLeaderMaxCents: 87123,
+            currentLeaderSponsorId: sponsorId,
+            // Stale outcome fields must not publish a result before closure.
+            settlementAmountCents: 63912,
+            winnerSponsorId: sponsorId,
+          })
+          for (const [id, valid] of [
+            [sponsorId, true],
+            [sponsorId, true],
+            [secondId, false],
+          ] as const) {
+            await ctx.db.insert("sponsorshipBidIntents", {
+              auctionId,
+              sponsorId: id,
+              mode: proxy ? "proxy" : "manual",
+              amountCents: proxy ? 54219 : 87123,
+              maxAmountCents: 87123,
+              privateBidder: {
+                authUserId: "private-owner",
+                email: "owner@example.com",
+              },
+              isValid: valid,
+              createdAt: now,
+            })
+          }
+        })
+        await expect(
+          manager.mutation(management.update, {
+            auctionId,
+            framework: proxy ? "first_sealed" : "ebay_proxy",
+          })
+        ).rejects.toThrow()
+        for (const closed of [false, true]) {
+          const settlement = proxy
+            ? 5500
+            : framework === "vickrey"
+              ? 63912
+              : 87123
+          if (closed) {
+            await t.run((ctx) =>
+              ctx.db.patch("sponsorshipAuctions", auctionId, {
+                state: "closed",
+                winnerSponsorId: sponsorId,
+                settlementAmountCents: settlement,
+              })
+            )
+          }
+          const [view, rows, history, property] = await Promise.all([
+            manager.query(management.getManagerView, { auctionId }),
+            manager.query(management.listForManager, {}),
+            manager.query(management.listByCompetition, { competitionId }),
+            manager.query(
+              api.plugins.sponsor.admin.propertyStatus.getForCompetition,
+              { competitionId }
+            ),
+          ])
+          expect(view?.sponsorOutcomes).toEqual(
+            expect.arrayContaining([
+              { sponsorId, hasBid: true, isInvited: true, isWinner: closed },
+              {
+                sponsorId: secondId,
+                hasBid: false,
+                isInvited: true,
+                isWinner: false,
+              },
+            ])
+          )
+          expect(view?.sponsorOutcomes.map((row) => row.sponsorId)).toEqual(
+            [sponsorId, secondId].sort()
+          )
+          expect(view).not.toHaveProperty("intentCount")
+          expect(view).not.toHaveProperty("eventCount")
+          for (const row of [view?.auction, rows[0], history[0]]) {
+            expect(row?.winnerSponsorId).toBe(closed ? sponsorId : undefined)
+            expect(row?.currentPriceCents).toBe(proxy ? 5500 : undefined)
+            expect(row?.currentLeaderSponsorId).toBe(
+              proxy ? sponsorId : undefined
+            )
+            expect(row?.settlementAmountCents).toBe(
+              closed ? settlement : undefined
+            )
+          }
+          expect(property.settlementAmountCents).toBe(
+            closed ? settlement : undefined
+          )
+          expect(
+            JSON.stringify(
+              { view, rows, history, property },
+              (key, value: unknown) =>
+                key === "settlementAmountCents" ? undefined : value
+            )
+          ).not.toMatch(
+            /:(87123|54219|63912)\b|private-owner|owner@example.com|currentLeaderMaxCents|winningBidId|latestValidBid/
+          )
+        }
+      } finally {
+        vi.clearAllTimers()
+        vi.useRealTimers()
+      }
+    })
+  }
+)

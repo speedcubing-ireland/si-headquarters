@@ -4,7 +4,10 @@ import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import { requireSponsorByAuthSessionToken } from "../auth/accounts"
 import type { SponsorContactPermissions } from "../lib/contacts"
 import { minNextBidCents } from "../lib/bidding"
-import { resolveSponsorBidStatus } from "../lib/sponsorBidStatus"
+import {
+  resolveSponsorBidStatus,
+  type SponsorBidStatus,
+} from "../lib/sponsorBidStatus"
 import { isSealedAuctionFramework } from "@/convex/plugins/sponsor/lib/types"
 import {
   sponsorshipAuctionFramework,
@@ -19,7 +22,10 @@ import {
   auctionSubjectKind,
   resolveAuctionSubject,
 } from "../lib/auctionSubject"
-import { isSponsorVisibleAuctionState } from "../lib/visibility"
+import {
+  isSponsorVisibleAuctionState,
+  publicAuctionPrices,
+} from "../lib/visibility"
 
 type SponsorCtx = QueryCtx | MutationCtx
 
@@ -57,6 +63,7 @@ export const sponsorAuctionListItem = v.object({
   currentPriceCents: v.optional(v.number()),
   minimumNextBidCents: v.number(),
   settlementAmountCents: v.optional(v.number()),
+  isImpersonating: v.boolean(),
   sponsorBidStatus: v.optional(
     v.union(
       v.literal("winning"),
@@ -117,26 +124,16 @@ export type { SponsorContactPermissions }
 export async function requireSponsorSession(
   ctx: SponsorCtx,
   sessionToken: string
-): Promise<{
-  sponsor: Doc<"sponsors">
-  contact: Doc<"sponsorContacts"> | null
-  permissions: SponsorContactPermissions
-  session: Awaited<
-    ReturnType<typeof requireSponsorByAuthSessionToken>
-  >["session"]
-  user: Awaited<ReturnType<typeof requireSponsorByAuthSessionToken>>["user"]
-}> {
-  return await requireSponsorByAuthSessionToken(ctx, sessionToken)
+): ReturnType<typeof requireSponsorByAuthSessionToken> {
+  const viewer = await requireSponsorByAuthSessionToken(ctx, sessionToken)
+  if (!viewer.session.isImpersonating) return viewer
+  return { ...viewer, permissions: { ...viewer.permissions, canBid: false } }
 }
 
 export async function requireSponsorCanBid(
   ctx: SponsorCtx,
   sessionToken: string
-): Promise<{
-  sponsor: Doc<"sponsors">
-  contact: Doc<"sponsorContacts"> | null
-  permissions: SponsorContactPermissions
-}> {
+): ReturnType<typeof requireSponsorSession> {
   const session = await requireSponsorSession(ctx, sessionToken)
   if (!session.permissions.canBid) {
     throw new ConvexError({
@@ -181,6 +178,7 @@ export function toSponsorAuctionListItem(input: {
   hasAnyValidBid: boolean
   sponsorId?: Id<"sponsors">
   hasSponsorValidBid?: boolean
+  isImpersonating?: boolean
 }) {
   const {
     auction,
@@ -190,23 +188,27 @@ export function toSponsorAuctionListItem(input: {
     hasAnyValidBid,
     sponsorId,
     hasSponsorValidBid,
+    isImpersonating = false,
   } = input
   const isSealed = isSealedAuctionFramework(auction.framework)
   const effectiveCurrentPriceCents = hasAnyValidBid
     ? (auction.currentPriceCents ?? auction.startPriceCents)
     : null
-  const currentPriceCents = isSealed ? undefined : auction.currentPriceCents
   const minimumNextBidCents = isSealed
     ? auction.startPriceCents
     : minNextBidCents(effectiveCurrentPriceCents, auction.startPriceCents)
-  const sponsorBidStatus =
-    sponsorId === undefined
-      ? undefined
-      : resolveSponsorBidStatus({
-          auction,
-          sponsorId,
-          hasSponsorValidBid: hasSponsorValidBid === true,
-        })
+  let sponsorBidStatus: SponsorBidStatus | undefined
+  if (sponsorId !== undefined && !(isSealed && isImpersonating)) {
+    sponsorBidStatus = resolveSponsorBidStatus({
+      auction,
+      sponsorId,
+      hasSponsorValidBid: hasSponsorValidBid === true,
+    })
+  } else if (sponsorId !== undefined && auction.state === "closed") {
+    // Impersonation can show the result without disclosing participation.
+    sponsorBidStatus =
+      auction.winnerSponsorId === sponsorId ? "winner" : "not_winner"
+  }
 
   const subject = resolveAuctionSubject(auction)
   return {
@@ -225,9 +227,9 @@ export function toSponsorAuctionListItem(input: {
     startsAt: auction.startsAt,
     endsAt: auction.endsAt,
     startPriceCents: auction.startPriceCents,
-    currentPriceCents,
     minimumNextBidCents,
-    settlementAmountCents: auction.settlementAmountCents,
+    isImpersonating,
+    ...publicAuctionPrices(auction),
     ...(sponsorBidStatus ? { sponsorBidStatus } : {}),
   }
 }
