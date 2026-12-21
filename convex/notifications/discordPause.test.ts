@@ -10,7 +10,7 @@ import {
   layoutCatchUp,
   type CatchUpItem,
 } from "@/convex/notifications/catchUpFormat"
-import { CATCH_UP_GIVE_UP_MS } from "@/convex/notifications/catchUp"
+import { CATCH_UP_MAX_FAILURES } from "@/convex/notifications/catchUp"
 import {
   getScheduledNotificationEvents,
   runDueScanToCompletion,
@@ -256,8 +256,9 @@ describe("holding messages", () => {
         { event }
       )
       expect(drafts.length, event.kind).toBeGreaterThan(0)
+      const alreadyHeld = (await held(t)).length
       await dispatch(t, event)
-      const rows = (await held(t)).filter((row) => row.eventKind === event.kind)
+      const rows = (await held(t)).slice(alreadyHeld)
       expect(
         rows.map((row) => row.target),
         event.kind
@@ -431,19 +432,41 @@ describe("catch-up", () => {
     expect(Date.now()).toBeLessThan(FIRST_MORNING + 5 * 60_000)
   })
 
-  test("gives up on a target that keeps failing for a week", async () => {
+  test("gives up on a target after too many failed tries", async () => {
     const { t, taskId, ann, bob } = await setup()
     await dispatch(t, assigned(taskId, bob, ann))
     vi.setSystemTime(FIRST_MORNING)
     const { fetchSpy } = spyOnDiscord()
     fetchSpy.mockResolvedValueOnce(new Response(null, { status: 403 }))
     await runCatchUps(t)
-    expect(await held(t)).toHaveLength(1)
+    const [row] = await held(t)
+    expect(row.failedAttempts).toBe(1)
 
-    vi.setSystemTime(FIRST_MORNING + CATCH_UP_GIVE_UP_MS + 60 * 60_000)
+    await t.run((ctx) =>
+      ctx.db.patch("heldDiscordMessages", row._id, {
+        failedAttempts: CATCH_UP_MAX_FAILURES,
+      })
+    )
     fetchSpy.mockClear()
     await runCatchUps(t)
     expect(fetchSpy).not.toHaveBeenCalled()
+    expect(await held(t)).toEqual([])
+  })
+
+  test("tries again after a long pause that followed a failure", async () => {
+    const { t, taskId, ann, bob } = await setup()
+    await dispatch(t, assigned(taskId, bob, ann))
+    vi.setSystemTime(FIRST_MORNING)
+    const { fetchSpy, posts } = spyOnDiscord()
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    await runCatchUps(t)
+    expect(await held(t)).toHaveLength(1)
+
+    await setPause(t, { startDate: "2027-01-04", endDate: "2027-01-17" })
+    vi.setSystemTime(Date.UTC(2027, 0, 18, 8))
+    fetchSpy.mockClear()
+    await runCatchUps(t)
+    expect(posts()).toHaveLength(1)
     expect(await held(t)).toEqual([])
   })
 })
@@ -550,7 +573,7 @@ describe("reminders and nudges", () => {
     vi.advanceTimersByTime(0)
     await t.finishInProgressScheduledFunctions()
     expect(await held(t)).toMatchObject([
-      { eventKind: "taskNudge", needsAttention: true },
+      { label: "Nudge", needsAttention: true },
     ])
   })
 })

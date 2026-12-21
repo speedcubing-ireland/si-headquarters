@@ -157,9 +157,9 @@ sent meanwhile would fail and be lost.
 - **Ending it early** restarts messages immediately. The hourly
   `discord pause catch-up` cron then sends the catch-up, between `reminderHour`
   and 20:00.
-- A catch-up Discord doesn't accept is retried hourly in the daytime. After 7
-  days of failures, such as for someone who blocks the bot, it is dropped with a
-  warning in the Convex logs.
+- A catch-up Discord doesn't accept is retried hourly in the daytime. After 84
+  failed tries, about 7 days, it is dropped with a warning in the Convex logs.
+  Another pause in between does not count towards this.
 - Buttons on earlier messages, account and channel linking, and emails are
   unaffected.
 

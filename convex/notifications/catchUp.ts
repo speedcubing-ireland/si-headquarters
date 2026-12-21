@@ -8,6 +8,7 @@ import {
   type QueryCtx,
 } from "@/convex/_generated/server"
 import { summariseDraft } from "@/convex/notifications/catchUpFormat"
+import { targetKey } from "@/convex/notifications/embeds"
 import {
   isConfiguredLocalTimeInWindow,
   localToday,
@@ -29,17 +30,14 @@ const CATCH_UP_WINDOW_END_HOUR = 20
 const TARGETS_PER_RUN = 50
 const TARGET_STAGGER_MS = 1000
 const ITEMS_PER_BATCH = 100
-/** How long to keep trying someone Discord refuses to deliver to. */
-export const CATCH_UP_GIVE_UP_MS = 7 * 24 * 60 * 60 * 1000
+/**
+ * About a week of hourly daytime tries. Tries are counted rather than timed, so
+ * a new pause that starts before one succeeds does not use them up.
+ */
+export const CATCH_UP_MAX_FAILURES = 84
 const HELD_COUNT_LIMIT = 100
 
 type ReadCtx = Pick<QueryCtx, "db">
-
-function targetKey(target: ResolvedNotificationDraft["target"]): string {
-  return target.kind === "discordUser"
-    ? `u:${target.discordUserId}`
-    : `c:${target.channelId}`
-}
 
 /** Who a message asks to do something, as opposed to keeps informed. */
 function attentionUserIds(event: NotificationEvent): "all" | Id<"users">[] {
@@ -115,7 +113,6 @@ export const holdIfPaused = internalMutation({
       await ctx.db.insert("heldDiscordMessages", {
         targetKey: targetKey(draft.target),
         target: draft.target,
-        eventKind: event.kind,
         ...summariseDraft(event, draft),
         taskId: eventTaskId(event),
         needsAttention:
@@ -123,7 +120,7 @@ export const holdIfPaused = internalMutation({
           (draft.target.kind === "discordUser" &&
             attentionDiscordIds.has(draft.target.discordUserId)),
         occurredAt: now,
-        firstFailedAt: null,
+        failedAttempts: 0,
       })
     }
     return true
@@ -234,21 +231,20 @@ export const nextBatch = internalQuery({
       .take(ITEMS_PER_BATCH)
     if (rows.length === 0) return null
 
-    const now = Date.now()
     const pause = await loadDiscordPause(ctx)
-    const { target, firstFailedAt } = rows[0]
+    const { target, failedAttempts } = rows[0]
     return {
       target,
       items: await Promise.all(rows.map((row) => toCatchUpItem(ctx, row))),
       // A pause that has already been replaced by an upcoming one, or ended
       // early, no longer says when these messages were held.
       pause:
-        pause !== null && pause.endDate < localToday(now)
+        pause !== null && pause.endDate < localToday()
           ? { startDate: pause.startDate, endDate: pause.endDate }
           : null,
       deliverable:
         !(await recipientIsDisabled(ctx, target)) &&
-        (firstFailedAt === null || now - firstFailedAt < CATCH_UP_GIVE_UP_MS),
+        failedAttempts < CATCH_UP_MAX_FAILURES,
     }
   },
 })
@@ -272,9 +268,9 @@ export const recordFailure = internalMutation({
   handler: async (ctx, { ids }) => {
     for (const id of ids) {
       const row = await ctx.db.get("heldDiscordMessages", id)
-      if (row?.firstFailedAt === null) {
+      if (row !== null) {
         await ctx.db.patch("heldDiscordMessages", id, {
-          firstFailedAt: Date.now(),
+          failedAttempts: row.failedAttempts + 1,
         })
       }
     }

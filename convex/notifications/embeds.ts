@@ -3,6 +3,7 @@ import type {
   NotificationDraft,
   NotificationEmbed,
   NotificationTarget,
+  ResolvedNotificationDraft,
 } from "@/convex/notifications/validators"
 import { resolveUserAvatarUrl } from "@/convex/users/avatar"
 import {
@@ -87,6 +88,13 @@ export function embedField(
     value,
     inline,
   }
+}
+
+/** Identifies the person or channel a message goes to. */
+export function targetKey(target: ResolvedNotificationDraft["target"]): string {
+  return target.kind === "discordUser"
+    ? `u:${target.discordUserId}`
+    : `c:${target.channelId}`
 }
 
 export function isChannelTarget(target: NotificationTarget): boolean {

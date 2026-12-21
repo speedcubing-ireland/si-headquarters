@@ -254,7 +254,6 @@ export const heldDiscordMessageFields = {
   /** Identifies `target` in the index. */
   targetKey: v.string(),
   target: resolvedNotificationTarget,
-  eventKind: v.string(),
   label: v.string(),
   subject: v.string(),
   detail: v.string(),
@@ -263,7 +262,7 @@ export const heldDiscordMessageFields = {
   /** Whether it asks its recipient to do something. */
   needsAttention: v.boolean(),
   occurredAt: v.number(),
-  firstFailedAt: v.union(v.number(), v.null()),
+  failedAttempts: v.number(),
 }
 
 /** A held message with its task as it stands when the catch-up goes out. */
