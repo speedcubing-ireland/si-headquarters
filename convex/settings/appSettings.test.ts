@@ -38,6 +38,11 @@ describe("get", () => {
         updatedAt: null,
       },
       achievements: { siteUrl: null, updatedAt: null },
+      discordPause: {
+        dates: null,
+        held: { count: 0, more: false },
+        updatedAt: null,
+      },
     })
   })
 
@@ -51,6 +56,11 @@ describe("get", () => {
     await expect(
       volunteer.mutation(api.settings.appSettings.updateAchievements, {
         siteUrl: "https://achievements.example.com",
+      })
+    ).rejects.toThrow(/Directors only/)
+    await expect(
+      volunteer.mutation(api.settings.appSettings.updateDiscordPause, {
+        dates: null,
       })
     ).rejects.toThrow(/Directors only/)
   })
@@ -248,5 +258,37 @@ describe("importFromEnv", () => {
     })
     expect(settings.sponsorshipEmail.senderAddress).toBeNull()
     expect(settings.achievements.siteUrl).toBe("https://saved.example.com")
+  })
+})
+
+describe("updateDiscordPause", () => {
+  const dates = { startDate: "2099-12-24", endDate: "2100-01-03" }
+
+  test("stores the dates, and clears them again", async () => {
+    const t = convexTest(schema, modules)
+    const director = await asDirector(t)
+    const update = api.settings.appSettings.updateDiscordPause
+    const saved = async () =>
+      (await director.query(api.settings.appSettings.get, {})).discordPause
+
+    await director.mutation(update, { dates })
+    expect(await saved()).toMatchObject({ dates })
+    await director.mutation(update, { dates: null })
+    expect(await saved()).toMatchObject({ dates: null, updatedAt: null })
+  })
+
+  test.each([
+    [{ ...dates, startDate: "" }, /both the first and the last/],
+    [{ ...dates, endDate: "2100-02-30" }, /both the first and the last/],
+    [{ ...dates, endDate: "2099-12-23" }, /before the first/],
+    [{ startDate: "2020-12-24", endDate: "2021-01-03" }, /already passed/],
+  ])("rejects %o", async (invalid, message) => {
+    const t = convexTest(schema, modules)
+    const director = await asDirector(t)
+    await expect(
+      director.mutation(api.settings.appSettings.updateDiscordPause, {
+        dates: invalid,
+      })
+    ).rejects.toThrow(message)
   })
 })

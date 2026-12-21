@@ -7,6 +7,7 @@ export const ADMIN_SETTINGS_FEATURES = [
   "records",
   "sponsors",
   "wcaIntegration",
+  "discord",
 ] as const satisfies readonly FeatureId[]
 
 export type AdminSettingsFeature = (typeof ADMIN_SETTINGS_FEATURES)[number]

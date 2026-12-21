@@ -3,6 +3,8 @@ import { internalMutation, mutation } from "@/convex/_generated/server"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import { scheduleNotificationEvent } from "@/convex/notifications/events"
+import { nextConfiguredReminderTime } from "@/convex/notifications/localTime"
+import { isDiscordPaused } from "@/convex/notifications/pause"
 import { requireActiveUserId } from "@/convex/permissions/principal"
 import { requireTaskReadAccess } from "@/convex/tasks/access"
 import { v } from "convex/values"
@@ -128,6 +130,19 @@ export const _fireReminder = internalMutation({
       return null
     }
     if (reminder.remindAt > Date.now()) return null
+
+    // Look again every morning rather than aiming for the end of the pause, so
+    // a pause that is extended or ended early needs nothing rescheduled.
+    if (await isDiscordPaused(ctx)) {
+      await ctx.db.patch("taskReminders", reminder._id, {
+        scheduledFunctionId: await ctx.scheduler.runAt(
+          nextConfiguredReminderTime(),
+          internal.notifications.reminders._fireReminder,
+          { reminderId: reminder._id }
+        ),
+      })
+      return null
+    }
 
     await ctx.db.patch("taskReminders", reminder._id, {
       scheduledFunctionId: null,

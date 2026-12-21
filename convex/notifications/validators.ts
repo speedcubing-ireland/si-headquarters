@@ -230,21 +230,59 @@ export const notificationDraft = v.object({
   attachments: v.optional(v.array(notificationAttachmentRequest)),
 })
 
+export const resolvedNotificationTarget = v.union(
+  v.object({
+    kind: v.literal("discordUser"),
+    discordUserId: v.string(),
+  }),
+  v.object({
+    kind: v.literal("discordChannel"),
+    channelId: v.string(),
+  })
+)
+
 export const resolvedNotificationDraft = v.object({
-  target: v.union(
-    v.object({
-      kind: v.literal("discordUser"),
-      discordUserId: v.string(),
-    }),
-    v.object({
-      kind: v.literal("discordChannel"),
-      channelId: v.string(),
-    })
-  ),
+  target: resolvedNotificationTarget,
   fallbackText: v.string(),
   embeds: v.array(notificationEmbed),
   buttons: v.array(notificationButton),
   attachments: v.optional(v.array(notificationAttachmentRequest)),
+})
+
+/** A message that was not sent because Discord was paused. */
+export const heldDiscordMessageFields = {
+  /** Identifies `target` in the index. */
+  targetKey: v.string(),
+  target: resolvedNotificationTarget,
+  eventKind: v.string(),
+  label: v.string(),
+  subject: v.string(),
+  detail: v.string(),
+  url: v.string(),
+  taskId: v.union(v.id("tasks"), v.null()),
+  /** Whether it asks its recipient to do something. */
+  needsAttention: v.boolean(),
+  occurredAt: v.number(),
+  firstFailedAt: v.union(v.number(), v.null()),
+}
+
+/** A held message with its task as it stands when the catch-up goes out. */
+export const catchUpItem = v.object({
+  label: v.string(),
+  subject: v.string(),
+  detail: v.string(),
+  url: v.string(),
+  needsAttention: v.boolean(),
+  occurredAt: v.number(),
+  rootName: v.union(v.string(), v.null()),
+  dueDate: v.union(v.string(), v.null()),
+  /** "open" too when the message is not about a task. */
+  taskState: v.union(
+    v.literal("open"),
+    v.literal("done"),
+    v.literal("cancelled"),
+    v.literal("deleted")
+  ),
 })
 
 export type NotificationAttachmentRequest = Infer<

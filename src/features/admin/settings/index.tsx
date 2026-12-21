@@ -32,7 +32,13 @@ import {
   type AdminSettingsFeature,
   enabledAdminSettingsFeatures,
 } from "@/features/admin/settings/availability"
-import { formatDateTime } from "@/lib/format/dates"
+import {
+  DISCORD_PAUSE_RULES,
+  describeDiscordPause,
+  discordPauseProblem,
+  discordPauseState,
+} from "@/features/admin/settings/discord-pause"
+import { formatDateTime, todayInConfiguredTimeZone } from "@/lib/format/dates"
 
 type AppSettings = FunctionReturnType<typeof api.settings.appSettings.get>
 
@@ -75,7 +81,7 @@ function StatusBadge({ configured }: { configured: boolean }) {
 function SettingsCard({
   title,
   description,
-  configured,
+  status,
   updatedAt,
   isDirty,
   onSave,
@@ -83,7 +89,7 @@ function SettingsCard({
 }: {
   title: string
   description: string
-  configured: boolean
+  status: ReactNode
   updatedAt: number | null
   isDirty: boolean
   onSave: () => Promise<void>
@@ -109,9 +115,7 @@ function SettingsCard({
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
-        <CardAction>
-          <StatusBadge configured={configured} />
-        </CardAction>
+        <CardAction>{status}</CardAction>
       </CardHeader>
       <CardContent>
         <form
@@ -169,7 +173,13 @@ function CanvaSettingsCard({ settings }: { settings: AppSettings["canva"] }) {
     <SettingsCard
       title="Canva"
       description="The brand template each Canva integration fills in, and the folder the new design is saved to. Leave a preset empty to disable it."
-      configured={settings.certificates !== null || settings.lanyards !== null}
+      status={
+        <StatusBadge
+          configured={
+            settings.certificates !== null || settings.lanyards !== null
+          }
+        />
+      }
       updatedAt={settings.updatedAt}
       isDirty={isDirty}
       onSave={async () => {
@@ -246,7 +256,7 @@ function RecordsEmailSettingsCard({
     <SettingsCard
       title="Weekly records email"
       description="Who receives Monday's email of records set by the organisation's competitors, and who it comes from."
-      configured={settings.senderAddress !== null}
+      status={<StatusBadge configured={settings.senderAddress !== null} />}
       updatedAt={settings.updatedAt}
       isDirty={isDirty}
       onSave={async () => {
@@ -304,7 +314,7 @@ function SponsorshipEmailSettingsCard({
     <SettingsCard
       title="Sponsorship emails"
       description="The sender of sponsor portal sign-in codes and sponsorship emails."
-      configured={settings.senderAddress !== null}
+      status={<StatusBadge configured={settings.senderAddress !== null} />}
       updatedAt={settings.updatedAt}
       isDirty={isDirty}
       onSave={async () => {
@@ -347,7 +357,7 @@ function AchievementsSettingsCard({
     <SettingsCard
       title="SI Achievements"
       description="Where the badges link on competition tasks points. Leave empty to hide the link."
-      configured={settings.siteUrl !== null}
+      status={<StatusBadge configured={settings.siteUrl !== null} />}
       updatedAt={settings.updatedAt}
       isDirty={isDirty}
       onSave={async () => {
@@ -369,6 +379,135 @@ function AchievementsSettingsCard({
           Badges link to {"<url>"}/competitions/{"<WCA competition ID>"}.
         </FieldDescription>
       </Field>
+    </SettingsCard>
+  )
+}
+
+const PAUSE_BADGES = {
+  off: <Badge variant="outline">Off</Badge>,
+  scheduled: <Badge variant="secondary">Scheduled</Badge>,
+  active: <Badge>Paused now</Badge>,
+} as const
+
+function heldMessagesLabel({ count, more }: { count: number; more: boolean }) {
+  if (count === 1 && !more) return "1 message is saved for the catch-up."
+  return `${String(count)}${more ? "+" : ""} messages are saved for the catch-up.`
+}
+
+export function DiscordPauseSettingsCard({
+  settings,
+}: {
+  settings: AppSettings["discordPause"]
+}) {
+  const update = useMutation(api.settings.appSettings.updateDiscordPause)
+  const [clearing, setClearing] = useState(false)
+  const { draft, setDraft, isDirty } = useDraft({
+    startDate: settings.dates?.startDate ?? "",
+    endDate: settings.dates?.endDate ?? "",
+  })
+  const today = todayInConfiguredTimeZone()
+  const state = discordPauseState(settings.dates, today)
+  const problem = discordPauseProblem(draft, today)
+
+  const clear = async () => {
+    setClearing(true)
+    try {
+      await update({ dates: null })
+      toast.success(
+        state === "active"
+          ? "Pause ended. Discord messages are being sent again."
+          : "Discord pause cancelled."
+      )
+    } catch (error) {
+      toast.error(unknownErrorMessage(error, { includeConvexError: true }))
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  return (
+    <SettingsCard
+      title="Discord pause"
+      description="Stop HQ's Discord messages over a break. Nothing is lost: everyone gets a catch-up afterwards."
+      status={PAUSE_BADGES[state]}
+      updatedAt={settings.updatedAt}
+      isDirty={isDirty}
+      onSave={async () => {
+        await update({ dates: draft })
+      }}
+    >
+      <FieldGroup>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-3 text-sm">
+          <div className="grid gap-1">
+            <p className="font-medium">
+              {describeDiscordPause(settings.dates, today)}
+            </p>
+            {settings.held.count > 0 ? (
+              <p className="text-muted-foreground">
+                {heldMessagesLabel(settings.held)}
+              </p>
+            ) : null}
+          </div>
+          {state === "off" ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={clearing}
+              onClick={() => {
+                void clear()
+              }}
+            >
+              {state === "active" ? "End pause now" : "Cancel pause"}
+            </Button>
+          )}
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="discord-pause-start">
+              First day of the pause
+            </FieldLabel>
+            <Input
+              id="discord-pause-start"
+              type="date"
+              required
+              value={draft.startDate}
+              onChange={(event) => {
+                setDraft({ ...draft, startDate: event.target.value })
+              }}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="discord-pause-end">
+              Last day of the pause
+            </FieldLabel>
+            <Input
+              id="discord-pause-end"
+              type="date"
+              required
+              min={today}
+              value={draft.endDate}
+              onChange={(event) => {
+                setDraft({ ...draft, endDate: event.target.value })
+              }}
+            />
+          </Field>
+        </div>
+        {isDirty ? (
+          <p className="text-sm" role="status">
+            <span className="font-medium">Not saved yet.</span>{" "}
+            {problem ?? `Once saved: ${describeDiscordPause(draft, today)}`}
+          </p>
+        ) : null}
+        <dl className="grid gap-3 text-sm">
+          {DISCORD_PAUSE_RULES.map(({ term, description }) => (
+            <div key={term} className="grid gap-0.5">
+              <dt className="font-medium">{term}</dt>
+              <dd className="text-muted-foreground">{description}</dd>
+            </div>
+          ))}
+        </dl>
+      </FieldGroup>
     </SettingsCard>
   )
 }
@@ -419,5 +558,8 @@ const SETTINGS_CARDS: Record<
   ),
   wcaIntegration: ({ settings }) => (
     <AchievementsSettingsCard settings={settings.achievements} />
+  ),
+  discord: ({ settings }) => (
+    <DiscordPauseSettingsCard settings={settings.discordPause} />
   ),
 }

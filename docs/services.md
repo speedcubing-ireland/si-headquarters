@@ -138,6 +138,31 @@ Create a bot and add it to the server.
   `https://{CONVEX_SITE_URL}/discord/interactions`. Discord verifies the URL, so
   the project must be deployed first.
 
+#### Pausing Discord messages
+
+For a break such as Christmas, a director sets the first and last day under
+**Admin → Settings → Discord pause**. Both days are included, in the
+organisation's timezone. Don't unset `DISCORD_BOT_TOKEN` to pause: every message
+sent meanwhile would fail and be lost.
+
+- **During the pause** HQ sends nothing. Each message it would have sent is
+  saved in `heldDiscordMessages` with the recipients and wording it had then.
+  Overdue alerts are the exception: they are skipped, because the first scan
+  after the pause reports everything still overdue.
+- **Afterwards** each person and channel gets one catch-up at the configured
+  `reminderHour` on the first day back, split over several messages if it is
+  long. It links to HQ and has no Claim, Start or Approve buttons.
+- **Task reminders** people set for themselves are delayed to that same morning
+  and sent as normal reminders.
+- **Ending it early** restarts messages immediately. The hourly
+  `discord pause catch-up` cron then sends the catch-up, between `reminderHour`
+  and 20:00.
+- A catch-up Discord doesn't accept is retried hourly in the daytime. After 7
+  days of failures, such as for someone who blocks the bot, it is dropped with a
+  warning in the Convex logs.
+- Buttons on earlier messages, account and channel linking, and emails are
+  unaffected.
+
 ## Admin settings
 
 Some configuration is not secret and changes while the organisation runs, so it
@@ -150,6 +175,7 @@ the Convex environment. Each card only appears when its feature is enabled:
 | Weekly records email | `records`        | Recipients and sender of Monday's records email (required before it can send)                                |
 | Sponsorship emails   | `sponsors`       | Sender for sponsor emails and portal sign-in codes; empty falls back to the manifest's team name and address |
 | SI Achievements      | `wcaIntegration` | Site the badges link on tasks points to; empty hides the link                                                |
+| Discord pause        | `discord`        | First and last day of a [break from Discord messages](#pausing-discord-messages)                             |
 
 Senders must be on a domain verified in Resend, as a bare address or
 `Name <address>`.

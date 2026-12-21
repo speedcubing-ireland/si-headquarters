@@ -274,6 +274,14 @@ export function WorkingOnATask() {
         the task with a date and a short message. You will be notified then, and
         you can cancel it in the meantime.
       </p>
+      {isFeatureEnabled("discord") ? (
+        <Note>
+          Directors can pause Discord messages over a break. Reminders and
+          nudges are not lost: a reminder that falls in the pause arrives on the
+          first morning after it, and nudges, assignments, review requests and
+          mentions come together in one catch-up message that morning.
+        </Note>
+      ) : null}
     </Prose>
   )
 }

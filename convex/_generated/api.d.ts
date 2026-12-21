@@ -85,6 +85,8 @@ import type * as integrations_validators from "../integrations/validators.js";
 import type * as notifications_actionCodec from "../notifications/actionCodec.js";
 import type * as notifications_actions from "../notifications/actions.js";
 import type * as notifications_branding from "../notifications/branding.js";
+import type * as notifications_catchUp from "../notifications/catchUp.js";
+import type * as notifications_catchUpFormat from "../notifications/catchUpFormat.js";
 import type * as notifications_dispatch from "../notifications/dispatch.js";
 import type * as notifications_due from "../notifications/due.js";
 import type * as notifications_embeds from "../notifications/embeds.js";
@@ -94,6 +96,7 @@ import type * as notifications_interactions from "../notifications/interactions.
 import type * as notifications_localTime from "../notifications/localTime.js";
 import type * as notifications_model from "../notifications/model.js";
 import type * as notifications_nudge from "../notifications/nudge.js";
+import type * as notifications_pause from "../notifications/pause.js";
 import type * as notifications_reminders from "../notifications/reminders.js";
 import type * as notifications_types from "../notifications/types.js";
 import type * as notifications_validators from "../notifications/validators.js";
@@ -458,6 +461,8 @@ declare const fullApi: ApiFromModules<{
   "notifications/actionCodec": typeof notifications_actionCodec;
   "notifications/actions": typeof notifications_actions;
   "notifications/branding": typeof notifications_branding;
+  "notifications/catchUp": typeof notifications_catchUp;
+  "notifications/catchUpFormat": typeof notifications_catchUpFormat;
   "notifications/dispatch": typeof notifications_dispatch;
   "notifications/due": typeof notifications_due;
   "notifications/embeds": typeof notifications_embeds;
@@ -467,6 +472,7 @@ declare const fullApi: ApiFromModules<{
   "notifications/localTime": typeof notifications_localTime;
   "notifications/model": typeof notifications_model;
   "notifications/nudge": typeof notifications_nudge;
+  "notifications/pause": typeof notifications_pause;
   "notifications/reminders": typeof notifications_reminders;
   "notifications/types": typeof notifications_types;
   "notifications/validators": typeof notifications_validators;

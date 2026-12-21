@@ -5,6 +5,8 @@ import {
   query,
   type MutationCtx,
 } from "@/convex/_generated/server"
+import { countHeldMessages } from "@/convex/notifications/catchUp"
+import { localToday } from "@/convex/notifications/localTime"
 import { requireDirector } from "@/convex/permissions/principal"
 import { defaultSponsorshipSenderAddress } from "@/convex/plugins/sponsor/emails/sender"
 import {
@@ -12,6 +14,7 @@ import {
   clearAppSetting,
   loadAppSetting,
   normalizeCanvaPreset,
+  normalizeDiscordPause,
   normalizeMailbox,
   normalizeRecipients,
   normalizeSiteUrl,
@@ -21,6 +24,7 @@ import {
   CANVA_SETTINGS_PRESET_KEYS,
   canvaPresetSettings,
   canvaSettingsPresetKey,
+  discordPauseSettingsFields,
   type CanvaPresetSettings,
   type CanvaSettingsPresetKey,
 } from "@/convex/settings/validators"
@@ -51,16 +55,29 @@ export const get = query({
       siteUrl: v.union(v.string(), v.null()),
       updatedAt,
     }),
+    discordPause: v.object({
+      dates: v.union(v.object(discordPauseSettingsFields), v.null()),
+      held: v.object({ count: v.number(), more: v.boolean() }),
+      updatedAt,
+    }),
   }),
   handler: async (ctx) => {
     await requireDirector(ctx)
-    const [canva, recordsEmail, sponsorshipEmail, achievements] =
-      await Promise.all([
-        loadAppSetting(ctx, "canva"),
-        loadAppSetting(ctx, "recordsEmail"),
-        loadAppSetting(ctx, "sponsorshipEmail"),
-        loadAppSetting(ctx, "achievements"),
-      ])
+    const [
+      canva,
+      recordsEmail,
+      sponsorshipEmail,
+      achievements,
+      discordPause,
+      heldDiscordMessages,
+    ] = await Promise.all([
+      loadAppSetting(ctx, "canva"),
+      loadAppSetting(ctx, "recordsEmail"),
+      loadAppSetting(ctx, "sponsorshipEmail"),
+      loadAppSetting(ctx, "achievements"),
+      loadAppSetting(ctx, "discordPause"),
+      countHeldMessages(ctx),
+    ])
     return {
       canva: {
         certificates: canva?.certificates ?? null,
@@ -80,6 +97,17 @@ export const get = query({
       achievements: {
         siteUrl: achievements?.siteUrl ?? null,
         updatedAt: achievements?.updatedAt ?? null,
+      },
+      discordPause: {
+        dates:
+          discordPause === null
+            ? null
+            : {
+                startDate: discordPause.startDate,
+                endDate: discordPause.endDate,
+              },
+        held: heldDiscordMessages,
+        updatedAt: discordPause?.updatedAt ?? null,
       },
     }
   },
@@ -170,6 +198,27 @@ export const updateAchievements = mutation({
     await saveAppSetting(ctx, {
       key: "achievements",
       siteUrl: normalizeSiteUrl(args.siteUrl, "SI Achievements site"),
+      ...auditFields,
+    })
+    return null
+  },
+})
+
+/** `null` ends a pause in progress, or drops one that has yet to start. */
+export const updateDiscordPause = mutation({
+  args: {
+    dates: v.union(v.object(discordPauseSettingsFields), v.null()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auditFields = await audit(ctx)
+    if (args.dates === null) {
+      await clearAppSetting(ctx, "discordPause")
+      return null
+    }
+    await saveAppSetting(ctx, {
+      key: "discordPause",
+      ...normalizeDiscordPause(args.dates, localToday()),
       ...auditFields,
     })
     return null
