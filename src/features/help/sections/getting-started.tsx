@@ -493,6 +493,11 @@ export function FindingYourWork() {
         preset — the quickest way for a team to see what nobody has picked up
         yet.
       </p>
+      <Note>
+        From 1 December to 6 January HQ puts up a few Christmas decorations. To
+        take them down in your browser, open the theme menu at the bottom of the
+        sidebar and untick <Ui>Festive decorations</Ui>.
+      </Note>
     </Prose>
   )
 }
