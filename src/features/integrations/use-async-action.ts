@@ -8,13 +8,6 @@ interface AsyncLoadOptions<T> {
   refreshLoad?: () => Promise<T>
 }
 
-function formatCatchError(
-  // oxlint-disable-next-line typescript/no-restricted-types -- catch bindings are validated at the boundary
-  caught: unknown
-): string {
-  return unknownErrorMessage(caught, { includeConvexError: true })
-}
-
 export function useAsyncAction() {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -26,7 +19,7 @@ export function useAsyncAction() {
       await action()
       return true
     } catch (caught) {
-      setError(formatCatchError(caught))
+      setError(unknownErrorMessage(caught, { includeConvexError: true }))
       return false
     } finally {
       setPending(false)
@@ -46,7 +39,7 @@ export function useTaggedAsyncAction<Tag extends string>() {
     try {
       await action()
     } catch (caught) {
-      setError(formatCatchError(caught))
+      setError(unknownErrorMessage(caught, { includeConvexError: true }))
     } finally {
       setPending(null)
     }
@@ -84,7 +77,7 @@ export function useAsyncLoad<T>(
       if (clearDataOnError) {
         setData(undefined)
       }
-      setError(formatCatchError(caught))
+      setError(unknownErrorMessage(caught, { includeConvexError: true }))
     } finally {
       setIsFetching(false)
       setHasLoaded(true)
@@ -115,7 +108,7 @@ export function useAsyncLoad<T>(
         if (clearDataOnError) {
           setData(undefined)
         }
-        setError(formatCatchError(caught))
+        setError(unknownErrorMessage(caught, { includeConvexError: true }))
       } finally {
         if (!cancelled) {
           setIsFetching(false)

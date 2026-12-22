@@ -196,7 +196,7 @@ export function CompetitionCard({
       <CardHeader>
         <div className="flex items-start justify-between gap-2">
           <CardTitle className="line-clamp-2 text-base leading-tight">
-            {competition.hqCompetitionId ? (
+            {competition.hqCompetitionId !== undefined ? (
               <Link
                 to="/competitions/$id"
                 params={{ id: competition.hqCompetitionId }}

@@ -81,18 +81,14 @@ export const {
   gettingStartedVideoUrl,
 } = createOrganisationAccessors(config)
 
-// Tests alias "@/config/lib/organisation" to this file, so anything the real
-// module exports and this one does not becomes `undefined` at run time — in a
-// test, not at the call site that needed it. Re-exporting is hand-written, so
-// this guard makes the omission a typecheck failure instead.
+// Vitest aliases the organisation module to this fixture, so their exports must match.
 type MissingFixtureExports = Exclude<
   keyof typeof RealOrganisationModule,
   keyof typeof FixtureModule
 >
-const _noMissingFixtureExports: MissingFixtureExports extends never
-  ? true
-  : MissingFixtureExports = true
-void _noMissingFixtureExports
+type AssertNever<T extends never> = T
+export type MissingOrganisationFixtureExports =
+  AssertNever<MissingFixtureExports>
 
 export type {
   FeatureId,

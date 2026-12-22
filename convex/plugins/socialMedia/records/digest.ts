@@ -35,10 +35,9 @@ export const sendWeeklyRecordsDigest = internalAction({
     try {
       await syncRecentRecords(ctx)
       await settlePostedResults(ctx)
-      const confirmedThrough = Date.now()
-      const { confirmed, provisional } = await ctx.runQuery(
+      const { confirmed, provisional, confirmedThrough } = await ctx.runQuery(
         internal.plugins.socialMedia.records.digestState.recordsForEmail,
-        { weekStart: args.weekStart, until: confirmedThrough }
+        { weekStart: args.weekStart }
       )
       const email = await renderWeeklyRecordsEmail(
         {
@@ -86,7 +85,7 @@ export const previewWeeklyRecordsDigest = internalAction({
     await settlePostedResults(ctx)
     const { confirmed, provisional } = await ctx.runQuery(
       internal.plugins.socialMedia.records.digestState.recordsForEmail,
-      { weekStart: args.weekStart, until: Date.now() }
+      { weekStart: args.weekStart }
     )
     return await renderWeeklyRecordsEmail(
       {

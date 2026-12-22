@@ -85,7 +85,7 @@ export const getForCompetition = query({
       }
     }
 
-    const reached = reachedMilestones(status, Date.now())
+    const reached = reachedMilestones(status, status.fetchedAt)
     const [mappings, phases] = await Promise.all([
       loadMappings(ctx),
       listPhasesForOwnerBounded(ctx, {

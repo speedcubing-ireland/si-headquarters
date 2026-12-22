@@ -36,6 +36,7 @@ export const tables = {
     impersonatedByUserId: v.optional(v.union(v.null(), v.string())),
     impersonationExpiresAt: v.optional(v.union(v.null(), v.number())),
   })
+    // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- Better Auth needs an exact index prefix when it sorts matching sessions by creation time.
     .index("expiresAt", ["expiresAt"])
     .index("expiresAt_userId", ["expiresAt", "userId"])
     .index("token", ["token"])
@@ -54,6 +55,7 @@ export const tables = {
     createdAt: v.number(),
     updatedAt: v.number(),
   })
+    // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- Better Auth needs an exact index prefix when it sorts matching accounts by creation time.
     .index("accountId", ["accountId"])
     .index("accountId_providerId", ["accountId", "providerId"])
     .index("providerId_userId", ["providerId", "userId"])

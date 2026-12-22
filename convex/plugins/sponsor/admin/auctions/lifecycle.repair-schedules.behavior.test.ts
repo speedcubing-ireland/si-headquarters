@@ -117,7 +117,7 @@ describe("repairSchedules", () => {
       await scheduleAuctionClosure(ctx, auction)
       await syncAuctionActiveReminders(ctx, auction, { createMissing: true })
       const scheduled = await ctx.db.get("sponsorshipAuctions", auctionId)
-      if (!scheduled?.closureScheduledFunctionId) {
+      if (scheduled?.closureScheduledFunctionId === undefined) {
         throw new Error("expected closure schedule")
       }
       await ctx.scheduler.cancel(scheduled.closureScheduledFunctionId)

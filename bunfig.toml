@@ -1,0 +1,3 @@
+[install]
+# The Convex ESLint plugin requires its own TypeScript 5 compiler API.
+linker = "isolated"

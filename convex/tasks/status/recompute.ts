@@ -308,7 +308,7 @@ class TaskStatusMutationPlanner {
       }
 
       const taskId = this.queue.shift()
-      if (!taskId) continue
+      if (taskId === undefined) continue
       this.pending.delete(taskId)
       await this.assertNoParentCycle(taskId)
 
@@ -322,7 +322,7 @@ class TaskStatusMutationPlanner {
 
       const latestTask = await this.loader.getTask(taskId)
       const parentTaskId = latestTask ? getParentTaskId(latestTask) : null
-      if (parentTaskId) {
+      if (parentTaskId !== null) {
         this.enqueue(parentTaskId)
       }
     }
@@ -339,9 +339,8 @@ class TaskStatusMutationPlanner {
       visited.add(currentTask._id)
 
       const parentTaskId = getParentTaskId(currentTask)
-      currentTask = parentTaskId
-        ? await this.loader.getTask(parentTaskId)
-        : null
+      currentTask =
+        parentTaskId !== null ? await this.loader.getTask(parentTaskId) : null
     }
   }
 
@@ -567,7 +566,7 @@ class TaskStatusMutationPlanner {
   private async resumePausedFlowAncestors(task: Doc<"tasks">) {
     const visited = new Set<Id<"tasks">>()
 
-    for (let currentTask: Doc<"tasks"> = task; ; ) {
+    for (let currentTask: Doc<"tasks"> = task; ;) {
       if (visited.has(currentTask._id)) {
         throw new Error("Task status recompute parent cycle detected")
       }
@@ -588,7 +587,7 @@ class TaskStatusMutationPlanner {
     task: Doc<"tasks">
   ): Promise<ParentFlowContext | null> {
     const parentTaskId = getParentTaskId(task)
-    if (!parentTaskId) return null
+    if (parentTaskId === null) return null
 
     const parent = await this.loader.getTask(parentTaskId)
     if (parent?.kind !== "flow") return null

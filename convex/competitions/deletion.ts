@@ -72,7 +72,7 @@ async function prepareCompetitionDeletion(
       .take(MAX_COMPETITION_PHASES + 1),
     ctx.db
       .query("competitionOrganiserInvites")
-      .withIndex("by_competitionId", (q) =>
+      .withIndex("by_competitionId_and_revokedAt_and_expiresAt", (q) =>
         q.eq("competitionId", competition._id)
       )
       .take(MAX_COMPETITION_SCOPED_ROWS + 1),

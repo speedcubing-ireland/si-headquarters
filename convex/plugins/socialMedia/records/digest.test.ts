@@ -81,6 +81,7 @@ async function getRun(t: TestConvex<typeof schema>) {
 
 /** A deployment whose Admin → Settings has the records email configured. */
 async function convexWithRecipients() {
+  vi.setSystemTime(MONDAY - 7 * 24 * 60 * 60_000)
   const t = convexTest(schema, modules)
   await t.run(async (ctx) => {
     await ctx.db.insert("appSettings", {

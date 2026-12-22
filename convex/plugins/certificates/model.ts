@@ -23,7 +23,7 @@ async function activePlan(
   record: Doc<"taskWorkbenchData"> | null,
   project: Doc<"projects">
 ) {
-  if (!record?.batchTaskId || !record.batchProjectId) return null
+  if (record?.batchTaskId == null || record.batchProjectId === null) return null
   const [task, owner] = await Promise.all([
     ctx.db.get("tasks", record.batchTaskId),
     record.batchProjectId === project._id
@@ -54,7 +54,9 @@ async function competitionInactiveReason(
 ): Promise<string | null> {
   if (isCompetitionCancelled(competition)) return "Competition cancelled"
   const phase =
-    competition.phaseId && (await ctx.db.get("phases", competition.phaseId))
+    competition.phaseId === null
+      ? null
+      : await ctx.db.get("phases", competition.phaseId)
   if (
     phase &&
     isCompetitionComplete(competition, new Map([[phase._id, phase]]))

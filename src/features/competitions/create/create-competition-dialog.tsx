@@ -20,13 +20,13 @@ import {
   normalizeTemplateVariableValues,
   requiredTemplateVariablesSatisfied,
   type TemplateVariableFormValues,
-} from "@/features/competitions/create/template-variable-schema"
+} from "@/features/competitions/create/template-variable-values"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { useMutation, useQuery } from "convex/react"
 import { LoaderCircleIcon, PlusIcon } from "lucide-react"
 import { useNavigate } from "@tanstack/react-router"
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react"
+import { useState, type ComponentProps, type ReactNode } from "react"
 
 export function CreateCompetitionDialog({
   children,
@@ -64,17 +64,10 @@ export function CreateCompetitionDialog({
   const selectedTemplate = templates?.find(
     (template) => template.key === activeTemplateKey
   )
-  const variables = useMemo(
-    () => selectedTemplate?.variables ?? [],
-    [selectedTemplate]
-  )
+  const variables = selectedTemplate?.variables ?? []
   const variableValues =
     variableValuesByTemplate[activeTemplateKey] ??
     getDefaultTemplateVariableValues(variables)
-  const normalizedVariables = useMemo(
-    () => normalizeTemplateVariableValues(variables, variableValues),
-    [variableValues, variables]
-  )
   const requiredSatisfied = requiredTemplateVariablesSatisfied(
     variables,
     variableValues
@@ -86,24 +79,6 @@ export function CreateCompetitionDialog({
     name.trim().length > 0 &&
     requiredSatisfied &&
     !isCreating
-
-  function selectTemplateKey(nextKey: string) {
-    setTemplateKey(nextKey)
-    setVariableValuesByTemplate((current) => {
-      if (nextKey in current) {
-        return current
-      }
-      const nextTemplate = templates?.find(
-        (template) => template.key === nextKey
-      )
-      return {
-        ...current,
-        [nextKey]: getDefaultTemplateVariableValues(
-          nextTemplate?.variables ?? []
-        ),
-      }
-    })
-  }
 
   async function handleCreate() {
     if (!canSubmit) return
@@ -120,7 +95,7 @@ export function CreateCompetitionDialog({
           leadDelegate: leadDelegateId,
           organisers: organiserIds,
         },
-        variables: normalizedVariables,
+        variables: normalizeTemplateVariableValues(variables, variableValues),
       })
       setOpen(false)
       await navigate({
@@ -178,7 +153,7 @@ export function CreateCompetitionDialog({
                   value={activeTemplateKey}
                   disabled={isCreating || templates === undefined}
                   onChange={(event) => {
-                    selectTemplateKey(event.currentTarget.value)
+                    setTemplateKey(event.currentTarget.value)
                   }}
                 >
                   {templates === undefined ? (
@@ -197,10 +172,13 @@ export function CreateCompetitionDialog({
                     key={activeTemplateKey}
                     variables={variables}
                     values={variableValues}
-                    onChange={(nextValues) => {
+                    onChange={(key, value) => {
                       setVariableValuesByTemplate((current) => ({
                         ...current,
-                        [activeTemplateKey]: nextValues,
+                        [activeTemplateKey]: {
+                          ...(current[activeTemplateKey] ?? variableValues),
+                          [key]: value,
+                        },
                       }))
                     }}
                   />

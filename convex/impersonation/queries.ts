@@ -17,6 +17,7 @@ export const currentUserImpersonation = query({
       session?.impersonationSessionId === undefined ||
       session.impersonatedByUserId === undefined ||
       session.impersonationExpiresAt === undefined ||
+      // oxlint-disable-next-line @convex-dev/no-time-or-random-in-queries -- Check expiry against the server clock whenever the banner is evaluated.
       session.impersonationExpiresAt <= Date.now()
     ) {
       return null

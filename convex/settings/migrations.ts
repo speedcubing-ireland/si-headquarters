@@ -9,11 +9,8 @@ import {
 } from "@/convex/settings/model"
 import type { AppSettingKey } from "@/convex/settings/validators"
 
-/**
- * The env vars these settings used to be. They are no longer declared in
- * `convex.config.ts`, so they are read from `process.env` directly.
- */
 function legacyEnv(key: string): string | undefined {
+  // oxlint-disable-next-line @convex-dev/no-process-env -- This one-off migration reads retired environment variables.
   const value = process.env[key]?.trim()
   return value === undefined || value === "" ? undefined : value
 }

@@ -68,15 +68,6 @@ function resolveSource(acc: ReportAccumulator): ResolvedSource | null {
   return null
 }
 
-function errorMessage(
-  // oxlint-disable-next-line typescript/no-restricted-types -- catch values are narrowed at this boundary
-  error: unknown
-): string {
-  return error instanceof Error
-    ? error.message
-    : "Event data could not be read."
-}
-
 async function resolveCachedEvents(
   keys: readonly string[],
   cachedByKey: ReadonlyMap<string, CachedEvents>,
@@ -121,7 +112,10 @@ async function resolveCachedEvents(
           entry: {
             events: cached?.events ?? [],
             fetchedAt: cached?.fetchedAt ?? null,
-            error: errorMessage(error),
+            error:
+              error instanceof Error
+                ? error.message
+                : "Event data could not be read.",
           },
           refreshed: null,
         }

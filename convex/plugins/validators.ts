@@ -41,12 +41,8 @@ export const oauthPluginTables = {
 
 export const integrationPluginTables = {
   objectLinkedResources: defineTable(objectLinkedResourceFields)
+    // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- The resource list returns rows in creation order.
     .index("by_object_type_and_object_id", ["object.type", "object.id"])
-    .index("by_object_type_and_object_id_and_resourceType", [
-      "object.type",
-      "object.id",
-      "resourceType",
-    ])
     .index("by_object_type_and_object_id_and_resourceType_and_resourceKey", [
       "object.type",
       "object.id",
@@ -68,6 +64,7 @@ export const integrationPluginTables = {
     runId: v.union(v.string(), v.null()),
     output: taskIntegrationOutput,
   })
+    // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- The attached integration list returns rows in creation order.
     .index("by_taskId", ["taskId"])
     .index("by_taskId_and_integrationId", ["taskId", "integrationId"]),
 }

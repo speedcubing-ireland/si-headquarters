@@ -1,4 +1,4 @@
-import type { LocationRewrite } from "@tanstack/router-core"
+import type { LocationRewrite } from "@tanstack/react-router"
 import {
   internalPathToPublic,
   mapBrowserPathToInternal,

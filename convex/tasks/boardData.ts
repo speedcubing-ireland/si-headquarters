@@ -99,8 +99,8 @@ async function loadBoardScope(
   scope: BoardScope
 ) {
   const { phaseId, competitionId, teamId, assignedToMe } = scope
-  if (phaseId) return tasksByPhase(ctx, phaseId).collect()
-  if (competitionId)
+  if (phaseId !== undefined) return tasksByPhase(ctx, phaseId).collect()
+  if (competitionId !== undefined)
     return tasksByRoot(ctx, {
       type: "competitions",
       id: competitionId,
@@ -108,7 +108,7 @@ async function loadBoardScope(
   if (assignedToMe) {
     return listTasksForPhases(ctx, await assignedPhaseIds(ctx, userId))
   }
-  if (teamId) {
+  if (teamId !== undefined) {
     const owned = await listOwnedTasks(ctx, { type: "teams", id: teamId })
     return listTasksForPhases(
       ctx,
@@ -137,8 +137,10 @@ function matchesScope(
   userId: Id<"users">,
   scope: BoardScope
 ) {
-  if (scope.competitionId && task.root.id !== scope.competitionId) return false
-  if (scope.teamId && task.owner?.id !== scope.teamId) return false
+  if (scope.competitionId !== undefined && task.root.id !== scope.competitionId)
+    return false
+  if (scope.teamId !== undefined && task.owner?.id !== scope.teamId)
+    return false
   return (
     !scope.assignedToMe ||
     concreteAssigneeIds(task.assigneeIds).includes(userId)

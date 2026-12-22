@@ -1021,6 +1021,20 @@ describe("due notifications", () => {
 })
 
 describe("Discord notification actions", () => {
+  test("rejects a target ID from the wrong table", async () => {
+    const t = convexTest(schema, modules)
+    const userId = await t.run((ctx) =>
+      insertLinkedUser(ctx, "Claimer", "discord-claimer")
+    )
+
+    await expect(
+      t.mutation(internal.notifications.actions.executeDiscordAction, {
+        discordUserId: "discord-claimer",
+        action: { kind: "claimTask", taskId: userId },
+      })
+    ).resolves.toEqual({ content: "This Discord action is no longer valid." })
+  })
+
   test("claim validates current task state before assigning", async () => {
     const t = convexTest(schema, modules)
     const { taskId } = await t.run(async (ctx) => {

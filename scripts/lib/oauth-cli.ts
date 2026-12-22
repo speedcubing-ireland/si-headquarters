@@ -1,25 +1,28 @@
+import { z } from "zod"
 import { generatePkcePair } from "../../convex/plugins/pkce.ts"
 import { convexRun } from "./convex-run.ts"
 
-interface OAuthAuthResponse {
-  url: string
-  state?: string
-}
+const oauthAuthResponse = z.object({
+  url: z.string(),
+  state: z.string().optional(),
+})
 
-interface OAuthExchangeResponse {
-  success: boolean
-  error?: string
-}
+const oauthExchangeResponse = z.object({
+  success: z.boolean(),
+  error: z.string().optional(),
+})
 
-export interface CliOAuthConfig {
-  providerDisplayName: string
-  successHeading: string
-  port: number
-  redirectUri: string
-  missingAuthUrlMessage: string
-  usePkce?: boolean
-  useState?: boolean
-}
+const cliOAuthConfig = z.object({
+  providerDisplayName: z.string(),
+  successHeading: z.string(),
+  port: z.number(),
+  redirectUri: z.string(),
+  missingAuthUrlMessage: z.string(),
+  usePkce: z.boolean().optional(),
+  useState: z.boolean().optional(),
+})
+
+type OAuthExchangeResponse = z.infer<typeof oauthExchangeResponse>
 
 const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8" } as const
 
@@ -67,12 +70,13 @@ function requireCliToken(): string {
 export async function runCliOAuth(pluginId: string): Promise<void> {
   const cliToken = requireCliToken()
 
-  let cfg: CliOAuthConfig
+  let cfg: z.infer<typeof cliOAuthConfig>
   try {
-    cfg = await convexRun<CliOAuthConfig>("plugins/oauth:getCliConfig", {
-      pluginId,
-      cliToken,
-    })
+    cfg = await convexRun(
+      "plugins/oauth:getCliConfig",
+      { pluginId, cliToken },
+      cliOAuthConfig
+    )
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error(`Unknown provider "${pluginId}". ${message}`)
@@ -95,13 +99,17 @@ export async function runCliOAuth(pluginId: string): Promise<void> {
   const pkce = cfg.usePkce === true ? await generatePkcePair() : null
   const requestedState = cfg.useState === true ? crypto.randomUUID() : undefined
 
-  const auth = await convexRun<OAuthAuthResponse>("plugins/oauth:getOAuthUrl", {
-    pluginId,
-    cliToken,
-    redirectUri: cfg.redirectUri,
-    codeChallenge: pkce?.codeChallenge,
-    state: requestedState,
-  })
+  const auth = await convexRun(
+    "plugins/oauth:getOAuthUrl",
+    {
+      pluginId,
+      cliToken,
+      redirectUri: cfg.redirectUri,
+      codeChallenge: pkce?.codeChallenge,
+      state: requestedState,
+    },
+    oauthAuthResponse
+  )
 
   if (auth.url === "") {
     console.error(cfg.missingAuthUrlMessage)
@@ -137,7 +145,7 @@ export async function runCliOAuth(pluginId: string): Promise<void> {
       }
 
       try {
-        const result = await convexRun<OAuthExchangeResponse>(
+        const result = await convexRun(
           "plugins/oauth:exchangeCodeAndStoreTokens",
           {
             pluginId,
@@ -145,7 +153,8 @@ export async function runCliOAuth(pluginId: string): Promise<void> {
             code,
             redirectUri: cfg.redirectUri,
             codeVerifier: pkce?.codeVerifier,
-          }
+          },
+          oauthExchangeResponse
         )
         resolveExchange(result)
         return new Response(
@@ -184,9 +193,10 @@ export async function runCliOAuth(pluginId: string): Promise<void> {
 }
 
 export async function printOAuthUsage() {
-  const providers = await convexRun<string[]>(
+  const providers = await convexRun(
     "plugins/oauth:listProviders",
-    {}
+    {},
+    z.array(z.string())
   ).catch((): string[] => [])
   console.error(
     [

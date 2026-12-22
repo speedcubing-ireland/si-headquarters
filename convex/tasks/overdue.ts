@@ -32,7 +32,7 @@ export function isTaskOverdue({
 }) {
   if (isTerminalComplete(effectiveStatus)) return false
   if (dueDate !== null) return dueDate < today
-  if (!directPhaseId || !ownerCurrentPhaseId) return false
+  if (directPhaseId === null || ownerCurrentPhaseId === null) return false
   const phase = phaseSortKeyById.get(directPhaseId)
   const current = phaseSortKeyById.get(ownerCurrentPhaseId)
   return phase !== undefined && current !== undefined && phase < current

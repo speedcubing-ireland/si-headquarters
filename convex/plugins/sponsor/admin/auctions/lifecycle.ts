@@ -1,6 +1,7 @@
+import { cancelScheduledFunction } from "@/convex/utils"
 import { ConvexError, v } from "convex/values"
 import { internalMutation, mutation } from "@/convex/_generated/server"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
+import type { Doc } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { internal } from "@/convex/_generated/api"
 import { requireSponsorPortalAdmin } from "@/convex/permissions/principal"
@@ -166,23 +167,11 @@ export async function closeAuctionInternal(
   }
 }
 
-async function cancelScheduledIfPending(
-  ctx: MutationCtx,
-  id: Id<"_scheduled_functions"> | undefined
-): Promise<void> {
-  if (!id) return
-  try {
-    await ctx.scheduler.cancel(id)
-  } catch {
-    void 0
-  }
-}
-
 export async function scheduleAuctionActivation(
   ctx: MutationCtx,
   auction: Doc<"sponsorshipAuctions">
 ): Promise<void> {
-  await cancelScheduledIfPending(ctx, auction.activationScheduledFunctionId)
+  await cancelScheduledFunction(ctx, auction.activationScheduledFunctionId)
   const scheduledFunctionId = await ctx.scheduler.runAt(
     Math.max(auction.startsAt, Date.now()),
     internal.plugins.sponsor.admin.auctions.lifecycle._activateAuction,
@@ -198,7 +187,7 @@ export async function scheduleAuctionClosure(
   ctx: MutationCtx,
   auction: Doc<"sponsorshipAuctions">
 ): Promise<void> {
-  await cancelScheduledIfPending(ctx, auction.closureScheduledFunctionId)
+  await cancelScheduledFunction(ctx, auction.closureScheduledFunctionId)
   const scheduledFunctionId = await ctx.scheduler.runAt(
     Math.max(auction.endsAt, Date.now()),
     internal.plugins.sponsor.admin.auctions.lifecycle._closeAuction,
@@ -401,8 +390,8 @@ export const close = mutation({
     if (competition) {
       await cacheCompetitionFallbackSnapshot(ctx, { auction, competition })
     }
-    await cancelScheduledIfPending(ctx, auction.activationScheduledFunctionId)
-    await cancelScheduledIfPending(ctx, auction.closureScheduledFunctionId)
+    await cancelScheduledFunction(ctx, auction.activationScheduledFunctionId)
+    await cancelScheduledFunction(ctx, auction.closureScheduledFunctionId)
     await closeAuctionInternal(ctx, auction)
     if (auction.state === "active") {
       // Closed early: follow-up work is due the day after bidding actually

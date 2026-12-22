@@ -63,7 +63,7 @@ async function seedAuction(
       createdById: input.managerId,
       updatedById: input.managerId,
       updatedAt: now,
-      ...(input.winnerSponsorId
+      ...(input.winnerSponsorId !== undefined
         ? { winnerSponsorId: input.winnerSponsorId }
         : {}),
       ...(input.settlementAmountCents !== undefined

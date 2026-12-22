@@ -21,7 +21,6 @@ function narrowJsonRoot(value: JsonWireValue): JsonRoot {
   if (Array.isArray(value)) {
     const items: JsonFieldValue[] = []
     for (const entry of value) {
-      // oxlint-disable-next-line typescript/no-unsafe-argument -- JSON arrays are narrowed item-by-item at this boundary.
       if (isJsonFieldValue(entry)) {
         items.push(entry)
       }
@@ -35,7 +34,6 @@ function narrowJsonRoot(value: JsonWireValue): JsonRoot {
 }
 
 function parseJsonText(text: string): JsonRoot {
-  // oxlint-disable-next-line typescript/no-unsafe-argument -- JSON.parse is narrowed before callers can read from it.
   return narrowJsonRoot(JSON.parse(text) satisfies JsonWireValue)
 }
 
@@ -137,7 +135,6 @@ export async function readJsonObjectArray(
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       continue
     }
-    // oxlint-disable-next-line typescript/no-unsafe-argument -- Array entries are checked as plain objects before exposing them.
     if (isPlainObject(entry)) {
       items.push(entry)
     }

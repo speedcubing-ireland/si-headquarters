@@ -20,48 +20,27 @@ import {
   requireImpersonatableSponsorContact,
   resolvePortalAuthUserId,
 } from "@/convex/plugins/sponsor/lib/contacts"
+import {
+  findSponsorAuthUserById,
+  querySponsorAuthDocument,
+  type SponsorAuthDocument,
+} from "@/convex/plugins/sponsor/auth/accounts"
 import { resolveSponsorPortalBaseUrl } from "@/convex/plugins/sponsor/siteUrls"
 
 type SponsorImpersonationCtx = QueryCtx | MutationCtx
-type JsonRecord = Record<string, string | number | boolean | null | undefined>
-
-function isJsonRecord(value: object): value is JsonRecord {
-  return !Array.isArray(value)
-}
-
-async function findSponsorSessionByToken(
+function findSponsorSessionByToken(
   ctx: SponsorImpersonationCtx,
   sessionToken: string
 ) {
-  // oxlint-disable-next-line typescript/no-unsafe-assignment -- adapter boundary
-  const result: object | null = await ctx.runQuery(
-    components.sponsorAuth.adapter.findOne,
-    {
-      model: "session",
-      where: [{ field: "token", value: sessionToken }],
-    }
-  )
-  return result !== null && isJsonRecord(result) ? result : null
-}
-
-async function findSponsorAuthUser(
-  ctx: SponsorImpersonationCtx,
-  authUserId: string
-) {
-  // oxlint-disable-next-line typescript/no-unsafe-assignment -- adapter boundary
-  const result: object | null = await ctx.runQuery(
-    components.sponsorAuth.adapter.findOne,
-    {
-      model: "user",
-      where: [{ field: "_id", value: authUserId }],
-    }
-  )
-  return result !== null && isJsonRecord(result) ? result : null
+  return querySponsorAuthDocument(ctx, {
+    model: "session",
+    where: [{ field: "token", value: sessionToken }],
+  })
 }
 
 function impersonationSessionIdFromSponsorSession(
   ctx: SponsorImpersonationCtx,
-  session: JsonRecord
+  session: SponsorAuthDocument
 ) {
   const raw = session.impersonationSessionId
   return typeof raw === "string"
@@ -71,7 +50,7 @@ function impersonationSessionIdFromSponsorSession(
 
 function userIdFromSponsorSession(
   ctx: SponsorImpersonationCtx,
-  session: JsonRecord
+  session: SponsorAuthDocument
 ) {
   const raw = session.impersonatedByUserId
   return typeof raw === "string" ? ctx.db.normalizeId("users", raw) : null
@@ -100,7 +79,7 @@ export const createLink = mutation({
         message: "Sponsor contact does not have a portal auth account yet.",
       })
     }
-    const authUser = await findSponsorAuthUser(ctx, sponsorAuthUserId)
+    const authUser = await findSponsorAuthUserById(ctx, sponsorAuthUserId)
     if (authUser === null) {
       throw new ConvexError({
         code: "NOT_FOUND",
@@ -203,7 +182,7 @@ export const redeemToken = mutation({
       }
     }
 
-    const authUser = await findSponsorAuthUser(
+    const authUser = await findSponsorAuthUserById(
       ctx,
       ticket.target.sponsorAuthUserId
     )
@@ -276,6 +255,7 @@ export const current = query({
     if (
       session === null ||
       typeof session.impersonationExpiresAt !== "number" ||
+      // oxlint-disable-next-line @convex-dev/no-time-or-random-in-queries -- Check expiry against the server clock whenever the banner is evaluated.
       session.impersonationExpiresAt <= Date.now()
     ) {
       return null

@@ -77,7 +77,7 @@ On Vercel, also set `CONVEX_DEPLOY_KEY`.
 | `bun run test:once`               | Vitest (CI)                             |
 | `bun run lint` / `lint:fix`       | Oxlint                                  |
 | `bun run format` / `format:check` | Oxfmt                                   |
-| `bun run typecheck`               | tsc + tsgo (Convex)                     |
+| `bun run typecheck`               | TypeScript 7                            |
 | `bun run email:dev`               | Preview sponsor email templates         |
 | `bun run openapi-ts`              | Regenerate WCA/Canva API clients        |
 

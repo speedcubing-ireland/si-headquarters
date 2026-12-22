@@ -96,8 +96,8 @@ describe("organisation configuration", () => {
   test("rejects a wca block without a competition country", () => {
     // Required rather than optional: unset, it would silently disable the WCA
     // sync's "registration closed" milestone while the sync reported success.
-    const { countryIso2, ...wcaWithoutCountry } = cloneConfig().wca ?? {}
-    void countryIso2
+    const { countryIso2: _countryIso2, ...wcaWithoutCountry } =
+      cloneConfig().wca ?? {}
 
     const result = organisationConfigSchema.safeParse({
       ...cloneConfig(),

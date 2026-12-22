@@ -75,16 +75,16 @@ const schema = defineSchema(
       .index("by_scope_type_and_scope_id", ["scope.type", "scope.id"])
       .index("by_leadUserId", ["leadUserId"]),
     projectMembers: defineTable(projectMemberFields)
-      .index("by_projectId", ["projectId"])
       .index("by_projectId_and_member_type_and_member_id", [
         "projectId",
         "member.type",
         "member.id",
       ])
       .index("by_member_type_and_member_id", ["member.type", "member.id"]),
-    competitionWeekendSlots: defineTable(competitionWeekendSlotFields)
-      .index("by_year", ["year"])
-      .index("by_year_and_weekendStart", ["year", "weekendStart"]),
+    competitionWeekendSlots: defineTable(competitionWeekendSlotFields).index(
+      "by_year_and_weekendStart",
+      ["year", "weekendStart"]
+    ),
     objectUpdates: defineTable(objectUpdatesFields).index(
       "by_object_type_and_object_id",
       ["object.type", "object.id"]
@@ -125,6 +125,7 @@ const schema = defineSchema(
         "parent.id",
         "order",
       ])
+      // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- Root-level reads retain creation order across template keys.
       .index("by_root_type_and_root_id", ["root.type", "root.id"])
       .index("by_root_type_and_root_id_and_templateKey", [
         "root.type",

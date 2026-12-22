@@ -18,7 +18,7 @@ const sponsorAuthModules = {
   "../auth/component/sponsorAuth/_generated/server.ts": () =>
     import("../auth/component/sponsorAuth/_generated/server"),
   "../auth/component/sponsorAuth/adapter.ts": () =>
-    import("./sponsorAuthTestAdapter.testSupport"),
+    import("../auth/component/sponsorAuth/adapter"),
 }
 
 export type SponsorTestHarness = TestConvex<typeof schema>

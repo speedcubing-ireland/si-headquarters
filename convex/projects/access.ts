@@ -25,7 +25,9 @@ export async function listProjectMembers(
 ) {
   const rows = await ctx.db
     .query("projectMembers")
-    .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
+    .withIndex("by_projectId_and_member_type_and_member_id", (q) =>
+      q.eq("projectId", projectId)
+    )
     .take(MAX_PROJECT_MEMBERS_FOR_ACCESS + 1)
 
   if (rows.length > MAX_PROJECT_MEMBERS_FOR_ACCESS) {

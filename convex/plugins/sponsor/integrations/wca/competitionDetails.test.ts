@@ -57,7 +57,7 @@ describe("fetchCompetitionDetails", () => {
       .mockResolvedValue({
         data: competition,
         error: undefined,
-      } as Awaited<ReturnType<typeof wcaSdk.competitionById>>)
+      })
 
     const result = await fetchCompetitionDetails(
       "service-account-token",
@@ -84,7 +84,7 @@ describe("fetchCompetitionDetails", () => {
         data: { model: "Competition", id: "MissingComp2026" },
       },
       response: new Response(null, { status: 404 }),
-    } as Awaited<ReturnType<typeof wcaSdk.competitionById>>)
+    })
 
     await expect(
       fetchCompetitionDetails("service-account-token", "MissingComp2026")

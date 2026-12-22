@@ -1,5 +1,5 @@
 import type { Doc, Id, TableNames } from "@/convex/_generated/dataModel"
-import type { QueryCtx } from "@/convex/_generated/server"
+import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
 import { v, type Infer, type Validator } from "convex/values"
 
 type DbReader = Pick<QueryCtx, "db">
@@ -96,4 +96,16 @@ export function groupBy<T, K>(rows: readonly T[], keyOf: (row: T) => K) {
     else groups.set(key, [row])
   }
   return groups
+}
+
+export async function cancelScheduledFunction(
+  ctx: Pick<MutationCtx, "scheduler">,
+  id: Id<"_scheduled_functions"> | null | undefined
+): Promise<void> {
+  if (id === null || id === undefined) return
+  try {
+    await ctx.scheduler.cancel(id)
+  } catch {
+    // A completed or concurrently cancelled schedule needs no further cleanup.
+  }
 }

@@ -192,7 +192,7 @@ export const discordInteractions = httpAction(async (ctx, req) => {
   if (result.updateMessage !== undefined) {
     const data = await ctx.runQuery(
       internal.notifications.model.resolveAssignableClaimedDiscordUpdate,
-      { taskId: result.updateMessage }
+      { taskId: result.updateMessage, updatedAt: Date.now() }
     )
     if (data !== null) {
       const token = payload.token

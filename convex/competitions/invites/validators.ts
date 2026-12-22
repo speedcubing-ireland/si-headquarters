@@ -15,7 +15,7 @@ export const competitionOrganiserInvitesTable = defineTable({
   revokedAt: v.optional(v.number()),
 })
   .index("by_token_hash", ["tokenHash"])
-  .index("by_competitionId", ["competitionId"])
+
   .index("by_competitionId_and_revokedAt_and_expiresAt", [
     "competitionId",
     "revokedAt",

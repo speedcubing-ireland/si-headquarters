@@ -67,7 +67,7 @@ export async function getPublicUser(
   ctx: QueryCtx,
   userId: Id<"users"> | null
 ): Promise<PublicUser | null> {
-  if (!userId) return null
+  if (userId === null) return null
 
   const user = await ctx.db.get("users", userId)
   return user ? toPublicUser(user) : null

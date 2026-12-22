@@ -366,9 +366,7 @@ export type DesignAutofillJob = {
 /**
  * Result of the design autofill job. Only present if job status is `success`.
  */
-export type DesignAutofillJobResult = {
-    type: 'create_design';
-} & CreateDesignAutofillJobResult;
+export type DesignAutofillJobResult = CreateDesignAutofillJobResult;
 
 /**
  * Design has been created and saved to user's root folder.
@@ -712,9 +710,7 @@ export type ReplyComment = {
  *
  * @deprecated
  */
-export type CommentObject = {
-    type: 'design';
-} & DesignCommentObject;
+export type CommentObject = DesignCommentObject;
 
 /**
  * If the comment is attached to a Canva Design.
@@ -733,9 +729,7 @@ export type DesignCommentObject = {
  * An object containing identifying information for the design or other object you want to
  * attach the comment to.
  */
-export type CommentObjectInput = {
-    type: 'design';
-} & DesignCommentObjectInput;
+export type CommentObjectInput = DesignCommentObjectInput;
 
 /**
  * If the comment is attached to a Canva Design.
@@ -2668,9 +2662,7 @@ export type DeletePagesDesignMergeOperation = {
     page_numbers: Array<number>;
 };
 
-export type MergeSourceForInsertPagesOperation = {
-    type: 'design';
-} & DesignMergeSourceForInsertPagesOperation;
+export type MergeSourceForInsertPagesOperation = DesignMergeSourceForInsertPagesOperation;
 
 /**
  * A design source from which pages are inserted.

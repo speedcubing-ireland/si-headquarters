@@ -1,3 +1,4 @@
+import { cancelScheduledFunction } from "@/convex/utils"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import type { CompetitionDeletionPlugin } from "@/convex/competitions/deletionPlugin"
@@ -5,7 +6,6 @@ import {
   reserveDeletionWork,
   type DeletionBudget,
 } from "@/convex/deletion/budget"
-import { cancelScheduledFunction } from "@/convex/deletion/scheduledFunctions"
 import { runDeletionWork } from "@/convex/deletion/work"
 import { requireSponsorPortalAdmin } from "@/convex/permissions/principal"
 import { resolveAuctionSubject } from "@/convex/plugins/sponsor/lib/auctionSubject"
@@ -63,7 +63,9 @@ async function loadAuctionDeletionPlan(
         .take(take),
       ctx.db
         .query("sponsorshipBidEvents")
-        .withIndex("by_auction", (q) => q.eq("auctionId", auction._id))
+        .withIndex("by_auction_and_created_at", (q) =>
+          q.eq("auctionId", auction._id)
+        )
         .take(take),
     ])
   if (

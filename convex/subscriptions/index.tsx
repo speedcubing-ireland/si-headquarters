@@ -49,11 +49,11 @@ export const setSubscription = mutation({
     const subId = await getSubscriptionRecordId(ctx, userId, args.object)
 
     if (!args.subscribe) {
-      if (subId) await ctx.db.delete("subscriptions", subId)
+      if (subId !== null) await ctx.db.delete("subscriptions", subId)
       return
     }
 
-    if (subId) return
+    if (subId !== null) return
     await ctx.db.insert("subscriptions", {
       userId,
       object: args.object,

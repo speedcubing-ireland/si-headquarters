@@ -1,4 +1,4 @@
-import { v, type Infer } from "convex/values"
+import { v, type Infer, type Validator } from "convex/values"
 import { taskReviewerRef } from "@/convex/tasks/reviews/validators"
 import { commentTargetRef, competitionOrProjectRef } from "@/convex/utils"
 
@@ -38,25 +38,29 @@ export const notificationTarget = v.union(
   })
 )
 
-export const notificationAction = v.union(
-  v.object({
-    kind: v.literal("claimTask"),
-    taskId: v.id("tasks"),
-  }),
-  v.object({
-    kind: v.literal("approveTaskReview"),
-    taskId: v.id("tasks"),
-  }),
-  v.object({
-    kind: v.literal("startTask"),
-    taskId: v.id("tasks"),
-  }),
-  v.object({
-    kind: v.literal("snoozeReminder"),
-    reminderId: v.id("taskReminders"),
-    preset: v.union(v.literal("1h"), v.literal("tomorrow")),
-  })
+function notificationActionWithIds<
+  TaskId extends Validator<string, "required">,
+  ReminderId extends Validator<string, "required">,
+>(taskId: TaskId, reminderId: ReminderId) {
+  return v.union(
+    v.object({ kind: v.literal("claimTask"), taskId }),
+    v.object({ kind: v.literal("approveTaskReview"), taskId }),
+    v.object({ kind: v.literal("startTask"), taskId }),
+    v.object({
+      kind: v.literal("snoozeReminder"),
+      reminderId,
+      preset: v.union(v.literal("1h"), v.literal("tomorrow")),
+    })
+  )
+}
+
+export const notificationAction = notificationActionWithIds(
+  v.id("tasks"),
+  v.id("taskReminders")
 )
+
+export const discordAction = notificationActionWithIds(v.string(), v.string())
+export type DiscordAction = Infer<typeof discordAction>
 
 export const notificationEvent = v.union(
   v.object({

@@ -455,9 +455,10 @@ export const listCompetitionsForManager = query({
         compStart,
         compEnd,
         wcaCompetitionId: competition.wcaCompetitionId,
-        currentPhaseName: competition.phaseId
-          ? (phaseNameById.get(competition.phaseId) ?? "Unknown phase")
-          : "No phase",
+        currentPhaseName:
+          competition.phaseId !== null
+            ? (phaseNameById.get(competition.phaseId) ?? "Unknown phase")
+            : "No phase",
         sponsorPropertyStatus:
           statusByCompetition.get(competition._id) ?? "not_offered",
         manualSponsorPropertyStatus: override?.manualSponsorPropertyStatus,
@@ -505,7 +506,7 @@ export const listForManager = query({
     for (const competition of competitions) {
       if (!competition) continue
       competitionById.set(competition._id, competition)
-      if (competition.phaseId) {
+      if (competition.phaseId !== null) {
         phaseIds.add(competition.phaseId)
       }
     }
@@ -552,7 +553,7 @@ export const listForManager = query({
             ? competitionStartEnd(competition).compStart
             : undefined,
           competitionPhaseName: competition
-            ? competition.phaseId
+            ? competition.phaseId !== null
               ? (phaseNameById.get(competition.phaseId) ?? "Unknown phase")
               : "No phase"
             : undefined,

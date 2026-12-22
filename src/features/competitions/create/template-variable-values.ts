@@ -1,8 +1,6 @@
 import type { api } from "@/convex/_generated/api"
 import type { TemplateVariableValue } from "@/convex/templates/validators"
-import { fieldConfig } from "@autoform/zod"
 import type { FunctionReturnType } from "convex/server"
-import { z } from "zod/v3"
 
 export type TemplateVariableDefinition = FunctionReturnType<
   typeof api.templates.queries.listCompetitionTemplates
@@ -12,65 +10,6 @@ export type TemplateVariableFormValues = Record<
   string,
   TemplateVariableValue | undefined
 >
-
-function stringField(variable: TemplateVariableDefinition) {
-  const field = z.string()
-  return variable.required
-    ? field.min(1, `${variable.label} is required`)
-    : field.optional()
-}
-
-function withFieldConfig(
-  variable: TemplateVariableDefinition,
-  schema: z.ZodTypeAny
-) {
-  return schema.superRefine(
-    fieldConfig({
-      label: variable.label,
-      description: variable.description ?? undefined,
-      fieldType: variable.type,
-      customData: variable,
-    })
-  )
-}
-
-export function buildTemplateVariableSchema(
-  variables: readonly TemplateVariableDefinition[]
-) {
-  const shape: Record<string, z.ZodTypeAny> = {}
-
-  for (const variable of variables) {
-    if (variable.type === "number") {
-      shape[variable.key] = withFieldConfig(
-        variable,
-        variable.required
-          ? z.coerce.number()
-          : z.union([z.coerce.number(), z.literal("")]).optional()
-      )
-      continue
-    }
-
-    if (variable.type === "boolean") {
-      shape[variable.key] = withFieldConfig(variable, z.boolean().optional())
-      continue
-    }
-
-    if (variable.type === "users") {
-      const field = z.array(z.string())
-      shape[variable.key] = withFieldConfig(
-        variable,
-        variable.required
-          ? field.min(1, `${variable.label} is required`)
-          : field.optional()
-      )
-      continue
-    }
-
-    shape[variable.key] = withFieldConfig(variable, stringField(variable))
-  }
-
-  return z.object(shape)
-}
 
 export function getDefaultTemplateVariableValues(
   variables: readonly TemplateVariableDefinition[]

@@ -29,11 +29,12 @@ export function AuctionPanelHistory({
             <div>
               <p>
                 {row.subjectName} ·{" "}
-                {row.winnerSponsorId
+                {row.winnerSponsorId !== undefined
                   ? (sponsorById.get(row.winnerSponsorId)?.name ??
                     "Unknown sponsor")
                   : "No winner"}
-                {row.winnerSponsorId && row.settlementAmountCents !== undefined
+                {row.winnerSponsorId !== undefined &&
+                row.settlementAmountCents !== undefined
                   ? ` · ${formatCurrencyFromCents(row.settlementAmountCents, row.currency)}`
                   : null}
               </p>

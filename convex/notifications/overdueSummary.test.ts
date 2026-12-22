@@ -123,7 +123,7 @@ test("respects Discord's retry_after without needing another summary", async () 
     )
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
 
-  vi.advanceTimersByTime(0)
+  vi.advanceTimersByTime(1)
   await t.finishInProgressScheduledFunctions()
   expect(await tracked()).toHaveLength(2)
   vi.advanceTimersByTime(12_499)
@@ -178,7 +178,7 @@ test("pauses the remaining batch on a rate limit and skips permanent errors on r
     .mockResolvedValueOnce(
       new Response(null, { status: 429, headers: { "Retry-After": "60" } })
     )
-  vi.advanceTimersByTime(0)
+  vi.advanceTimersByTime(1)
   await t.finishInProgressScheduledFunctions()
   vi.advanceTimersByTime(59_999)
   expect(fetchMock).toHaveBeenCalledTimes(3)

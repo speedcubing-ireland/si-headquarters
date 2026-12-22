@@ -130,17 +130,13 @@ export const deliver = internalMutation({
 })
 
 /**
- * What the email for the week starting on `weekStart` lists. Confirmed holds
- * the week's confirmed records and those the WCA confirmed after the last email
- * sent before that week and up to `until`, so a record first reported as
- * provisional is reported again once confirmed, whichever week its competition
- * ended in. A week that failed to send leaves its confirmations to the next
- * email that does. Provisional holds the week's records still as WCA Live
- * entered them.
+ * The digest includes the week's records and any older records confirmed since
+ * the last successful email. A provisional record can appear again once confirmed.
  */
 export const recordsForEmail = internalQuery({
-  args: { weekStart: v.string(), until: v.number() },
+  args: { weekStart: v.string() },
   returns: v.object({
+    confirmedThrough: v.number(),
     confirmed: v.array(wcaRecordDocValidator),
     provisional: v.array(wcaRecordDocValidator),
   }),
@@ -161,10 +157,13 @@ export const recordsForEmail = internalQuery({
     const week = await recordsForWeek(ctx, args.weekStart)
     const weekConfirmed = week.filter((row) => row.status === "confirmed")
     const weekIds = new Set(weekConfirmed.map((row) => row._id))
-    const earlier = (await confirmedBetween(ctx, since, args.until)).filter(
-      (row) => !weekIds.has(row._id)
-    )
+    // oxlint-disable-next-line @convex-dev/no-time-or-random-in-queries -- The action clock can lag this database snapshot and miss committed confirmations.
+    const confirmedThrough = Date.now()
+    const earlier = (
+      await confirmedBetween(ctx, since, confirmedThrough)
+    ).filter((row) => !weekIds.has(row._id))
     return {
+      confirmedThrough,
       confirmed: [...weekConfirmed, ...earlier],
       provisional: week.filter((row) => row.status === "live"),
     }

@@ -83,7 +83,7 @@ async function getTaskContext(
 ) {
   const { task } = access
   const parentTaskId = getParentTaskId(task)
-  if (!parentTaskId) {
+  if (parentTaskId === null) {
     const [phase, statusView] = await Promise.all([
       ctx.db.get("phases", task.rootPhase.id),
       buildTaskStatusView(loader, task),

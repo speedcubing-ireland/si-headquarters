@@ -253,7 +253,7 @@ async function setup({
     )
     return row
   }
-  const finish = async (stepMs = 0) => {
+  const finish = async (stepMs = 1) => {
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(stepMs))
     return read()
   }
@@ -269,7 +269,7 @@ async function setup({
     competitionId,
     status: () =>
       user.query(api.plugins.wca.preflightStatus.forTask, { taskId }),
-    run: async (stepMs = 0) => {
+    run: async (stepMs?: number) => {
       await start()
       return finish(stepMs)
     },
@@ -298,28 +298,30 @@ describe("WCA preflight task (Gemini Helium)", () => {
       competitionUrl: details.url,
       configured: true,
     })
+    const startedAt = Date.now()
     const row = await run()
     expect(row.lastMessage).toBeNull()
     expect(row.status).toBe("completed")
     expect(row.output).toMatchObject({
       kind: "wca_preflight",
       competitionId: details.id,
-      reviewedAt: Date.now(),
       policyVersion: "5.5",
       model: "gemini-helium",
       report: {
         summary: aiReport.summary,
       },
     })
-    expect(
-      row.output?.kind === "wca_preflight" ? row.output.report.passedChecks : []
-    ).toContain("Name, short name, ID & whitespace")
-    expect(
-      row.output?.kind === "wca_preflight" ? row.output.report.passedChecks : []
-    ).toContain("Venue pin matches schedule (0 m)")
-    expect(
-      row.output?.kind === "wca_preflight" ? row.output.report.findings : []
-    ).toContainEqual({
+    if (row.output?.kind !== "wca_preflight")
+      throw new Error("Missing WCA report")
+    expect(row.output.reviewedAt).toBeGreaterThanOrEqual(startedAt)
+    expect(row.output.reviewedAt).toBeLessThanOrEqual(Date.now())
+    expect(row.output.report.passedChecks).toContain(
+      "Name, short name, ID & whitespace"
+    )
+    expect(row.output.report.passedChecks).toContain(
+      "Venue pin matches schedule (0 m)"
+    )
+    expect(row.output.report.findings).toContainEqual({
       ...aiReport.findings[0],
       source: "ai",
     })

@@ -143,8 +143,7 @@ async function fetchRegulations() {
   if (
     version === undefined ||
     article1 === undefined ||
-    article9 === undefined ||
-    !article9.includes("9p1)")
+    article9?.includes("9p1)") !== true
   ) {
     throw new Error(
       "Could not verify Articles 1 and 9 in the WCA Regulations document."
@@ -315,7 +314,6 @@ async function requestReport(
 
 function buildGeminiResponseSchema() {
   const { $schema: _ignored, ...schema } = z.toJSONSchema(geminiPreflightReport)
-  void _ignored
   return schema
 }
 

@@ -118,7 +118,8 @@ async function saveData(
     ...plan,
     data: { kind: "certificates", purchase: null, ...record?.data, ...changes },
   }
-  if (recordId) await ctx.db.replace("taskWorkbenchData", recordId, value)
+  if (recordId !== null)
+    await ctx.db.replace("taskWorkbenchData", recordId, value)
   else await ctx.db.insert("taskWorkbenchData", value)
 }
 

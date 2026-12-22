@@ -65,8 +65,8 @@ async function insertPerson(ctx: MutationCtx, name: string) {
   return userId
 }
 
-async function setup() {
-  vi.setSystemTime(DURING)
+async function setup(nowMs = DURING) {
+  vi.setSystemTime(nowMs)
   const t = convexTest(schema, modules)
   const seeded = await t.run(async (ctx) => {
     const competitionId = await insertBlankCompetition(ctx)
@@ -151,8 +151,7 @@ describe("holding messages", () => {
     ["until the end of the last day", Date.UTC(2027, 0, 3, 23, 59), 1],
     ["not from midnight after it", Date.UTC(2027, 0, 4), 0],
   ])("%s", async (_name, nowMs, heldCount) => {
-    const { t, taskId, ann, bob } = await setup()
-    vi.setSystemTime(nowMs)
+    const { t, taskId, ann, bob } = await setup(nowMs)
     const { posts } = spyOnDiscord()
 
     await dispatch(t, assigned(taskId, bob, ann))
@@ -162,9 +161,8 @@ describe("holding messages", () => {
   })
 
   test("uses local midnight during summer time", async () => {
-    const { t, taskId, ann, bob } = await setup()
+    const { t, taskId, ann, bob } = await setup(Date.UTC(2026, 6, 9, 23))
     await setPause(t, { startDate: "2026-07-10", endDate: "2026-07-11" })
-    vi.setSystemTime(Date.UTC(2026, 6, 9, 23))
     await dispatch(t, assigned(taskId, bob, ann))
     expect(await held(t)).toHaveLength(1)
   })
@@ -570,8 +568,7 @@ describe("reminders and nudges", () => {
       .withIdentity({ subject: bob })
       .mutation(api.notifications.nudge.nudgeTask, { taskId })
     expect(result).toEqual({ heldByPause: true })
-    vi.advanceTimersByTime(0)
-    await t.finishInProgressScheduledFunctions()
+    await flush(t)
     expect(await held(t)).toMatchObject([
       { label: "Nudge", needsAttention: true },
     ])

@@ -57,7 +57,7 @@ export const listForYear = query({
       collectAll(ctx, "competitions"),
       ctx.db
         .query("competitionWeekendSlots")
-        .withIndex("by_year", (q) => q.eq("year", args.year))
+        .withIndex("by_year_and_weekendStart", (q) => q.eq("year", args.year))
         .collect(),
     ])
     const weekends = new Map(
@@ -86,7 +86,7 @@ export const listForYear = query({
       competition: Doc<"competitions">
     ): Promise<Infer<typeof calendarCompetitionRow>> {
       const [phase, people] = await Promise.all([
-        competition.phaseId ? readPhase(competition.phaseId) : null,
+        competition.phaseId !== null ? readPhase(competition.phaseId) : null,
         getCompetitionPeople(readUser, competition.people),
       ])
       return {

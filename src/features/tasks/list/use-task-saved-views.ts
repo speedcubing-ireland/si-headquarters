@@ -108,7 +108,7 @@ export function useTaskSavedViews({
   )
 
   const saveActiveView = useCallback(async () => {
-    if (!activeViewId) return
+    if (activeViewId === null) return
     await updateView({
       id: activeViewId,
       filtersJson: serializeTaskFiltersForPage(

@@ -1,14 +1,8 @@
-export interface ParsedJsonRecord {
-  [key: string]: ParsedJson
-}
+import { z } from "zod"
 
-export type ParsedJson =
-  | null
-  | boolean
-  | number
-  | string
-  | ParsedJson[]
-  | ParsedJsonRecord
+const jsonValue = z.json()
+export type ParsedJson = z.infer<typeof jsonValue>
+export type ParsedJsonRecord = Record<string, ParsedJson>
 
 export function isParsedRecord(value: ParsedJson): value is ParsedJsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -16,8 +10,8 @@ export function isParsedRecord(value: ParsedJson): value is ParsedJsonRecord {
 
 export function parseJson(text: string): ParsedJson | null {
   try {
-    // oxlint-disable-next-line typescript/consistent-type-assertions
-    return JSON.parse(text) as ParsedJson
+    const result = jsonValue.safeParse(JSON.parse(text))
+    return result.success ? result.data : null
   } catch {
     return null
   }

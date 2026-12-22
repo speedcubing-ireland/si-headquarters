@@ -45,7 +45,7 @@ async function liveCompetitions(ctx: QueryCtx) {
   )
   const ids = new Set(
     competitions.flatMap((competition) =>
-      competition.phaseId ? [competition.phaseId] : []
+      competition.phaseId !== null ? [competition.phaseId] : []
     )
   )
   const phases = await Promise.all(
@@ -71,7 +71,9 @@ async function homeCandidates(
   async function competitionTasks(competition: Doc<"competitions">) {
     const owner = { type: "competitions", id: competition._id } as const
     const current =
-      competition.phaseId && currentPhases.get(competition.phaseId)
+      competition.phaseId === null
+        ? undefined
+        : currentPhases.get(competition.phaseId)
     if (
       current?.templateKey === undefined ||
       current.owner.id !== competition._id

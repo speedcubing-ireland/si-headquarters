@@ -218,7 +218,7 @@ function AuctionEditContent({
           <CompetitionOverrideAlert
             competition={panelCompetition}
             manualSponsorName={
-              panelCompetition.manualSponsorId
+              panelCompetition.manualSponsorId !== undefined
                 ? sponsorById.get(panelCompetition.manualSponsorId)?.name
                 : undefined
             }

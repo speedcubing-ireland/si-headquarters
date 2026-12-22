@@ -6,7 +6,8 @@ import { assignTask } from "@/convex/tasks/model"
 import { scheduleTaskStatusNotifications } from "@/convex/notifications/events"
 import { userDisplayName } from "@/convex/notifications/embeds"
 import {
-  notificationAction,
+  discordAction,
+  type DiscordAction,
   type NotificationAction,
 } from "@/convex/notifications/validators"
 import { rescheduleReminder } from "@/convex/notifications/reminders"
@@ -174,10 +175,22 @@ async function executeAction(
   }
 }
 
+function normalizeDiscordAction(
+  ctx: MutationCtx,
+  action: DiscordAction
+): NotificationAction | null {
+  if (action.kind === "snoozeReminder") {
+    const reminderId = ctx.db.normalizeId("taskReminders", action.reminderId)
+    return reminderId === null ? null : { ...action, reminderId }
+  }
+  const taskId = ctx.db.normalizeId("tasks", action.taskId)
+  return taskId === null ? null : { ...action, taskId }
+}
+
 export const executeDiscordAction = internalMutation({
   args: {
     discordUserId: v.string(),
-    action: notificationAction,
+    action: discordAction,
   },
   handler: async (ctx, args) => {
     const user = await userForDiscordId(ctx, args.discordUserId)
@@ -187,15 +200,19 @@ export const executeDiscordAction = internalMutation({
       }
     }
 
-    const content = await executeAction(ctx, user._id, args.action)
-    if (args.action.kind !== "claimTask") return { content }
+    const action = normalizeDiscordAction(ctx, args.action)
+    if (action === null)
+      return { content: "This Discord action is no longer valid." }
 
-    const task = await ctx.db.get("tasks", args.action.taskId)
+    const content = await executeAction(ctx, user._id, action)
+    if (action.kind !== "claimTask") return { content }
+
+    const task = await ctx.db.get("tasks", action.taskId)
     return {
       content,
       updateMessage:
         task !== null && !isClaimableAssigneeIds(task.assigneeIds)
-          ? args.action.taskId
+          ? action.taskId
           : undefined,
     }
   },

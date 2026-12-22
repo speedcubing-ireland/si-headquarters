@@ -127,7 +127,11 @@ export default function CertificateWorkbench({
       setDialog(null)
     }
     const back = (flowId: Id<"tasks"> | undefined) => {
-      setDialog(flowId && lookup(flowId) ? { kind: "details", flowId } : null)
+      setDialog(
+        flowId !== undefined && lookup(flowId)
+          ? { kind: "details", flowId }
+          : null
+      )
     }
     const unavailable = (
       <ResponsiveModal.Root

@@ -8,7 +8,7 @@ export function useAccessibleTeam(teamId: Id<"teams"> | undefined) {
   const memberTeam = session?.teams.find((team) => team._id === teamId)
   const otherTeam = useQuery(
     api.teams.queries.getAccessible,
-    teamId && session && !memberTeam ? { teamId } : "skip"
+    teamId !== undefined && session && !memberTeam ? { teamId } : "skip"
   )
   return session === null ? null : (memberTeam ?? otherTeam)
 }

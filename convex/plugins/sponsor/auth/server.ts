@@ -91,8 +91,7 @@ export function resolveSponsorAuthRuntimeConfig(options?: {
   requireConfiguredSecret?: boolean
 }): SponsorAuthRuntimeConfig {
   return {
-    baseUrl:
-      process.env.CONVEX_SITE_URL ?? SPONSOR_AUTH_ANALYSIS_CONFIG.baseUrl,
+    baseUrl: env.CONVEX_SITE_URL,
     sponsorSiteOrigin: resolveSponsorSiteOrigin(),
     secret: resolveSponsorAuthSecret(options?.requireConfiguredSecret ?? false),
     siteUrl: env.SITE_URL,

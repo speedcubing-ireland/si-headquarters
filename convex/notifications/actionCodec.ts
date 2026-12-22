@@ -1,5 +1,7 @@
-import type { Id } from "@/convex/_generated/dataModel"
-import type { NotificationAction } from "@/convex/notifications/validators"
+import type {
+  DiscordAction,
+  NotificationAction,
+} from "@/convex/notifications/validators"
 
 const VERSION = "n2"
 const SIGNATURE_BYTES = 12
@@ -95,32 +97,28 @@ function decodeTargetAction(
   kind: EncodedActionKind,
   target: string,
   preset?: string
-): NotificationAction | null {
+): DiscordAction | null {
   switch (kind) {
     case "c":
       return {
         kind: "claimTask",
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- signed button payload boundary
-        taskId: target as Id<"tasks">,
+        taskId: target,
       }
     case "a":
       return {
         kind: "approveTaskReview",
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- signed button payload boundary
-        taskId: target as Id<"tasks">,
+        taskId: target,
       }
     case "s":
       return {
         kind: "startTask",
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- signed button payload boundary
-        taskId: target as Id<"tasks">,
+        taskId: target,
       }
     case "z":
       if (preset !== "1" && preset !== "t") return null
       return {
         kind: "snoozeReminder",
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- signed button payload boundary
-        reminderId: target as Id<"taskReminders">,
+        reminderId: target,
         preset: preset === "1" ? "1h" : "tomorrow",
       }
   }
@@ -189,7 +187,7 @@ export async function decodeNotificationAction(
 ): Promise<
   | {
       ok: true
-      action: NotificationAction
+      action: DiscordAction
       deploymentContext: EncodedDeploymentContext
     }
   | {

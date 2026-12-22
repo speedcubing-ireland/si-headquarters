@@ -213,7 +213,7 @@ describe("WCA sign-in gate", () => {
     await t.run(async (ctx) => {
       const invite = await ctx.db
         .query("competitionOrganiserInvites")
-        .withIndex("by_competitionId", (q) =>
+        .withIndex("by_competitionId_and_revokedAt_and_expiresAt", (q) =>
           q.eq("competitionId", competitionId)
         )
         .unique()

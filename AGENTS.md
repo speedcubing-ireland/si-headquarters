@@ -16,6 +16,6 @@ When finishing making changes - run typecheck and lint and test and if any issue
 
 ## Tooling
 
-- **Lint:** Oxlint with type-aware mode (`bun run lint`). Config: `.oxlintrc.json`. Convex rules use `@convex-dev/eslint-plugin` (JS plugin) plus `@trestleinc/convex-oxlint` for `explicit-table-ids`.
-- **Typecheck:** `tsc` for app/node/scripts; `tsgo` (`@typescript/native-preview`) for Convex — see `convex.json` and the `typecheck` script.
+- **Lint:** Oxlint with type-aware mode (`bun run lint`). Config: `.oxlintrc.json`. Convex rules come from `@convex-dev/eslint-plugin`.
+- **Typecheck:** `bun run typecheck` uses TypeScript 7's `tsc` for all projects.
 - **Format:** Oxfmt (`bun run format:check`). Config: `.oxfmtrc.json`.

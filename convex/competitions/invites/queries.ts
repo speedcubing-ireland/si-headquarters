@@ -17,13 +17,15 @@ export const list = query({
   ),
   handler: async (ctx, args) => {
     await requireCompetitionForManage(ctx, args.id)
+    // oxlint-disable-next-line @convex-dev/no-time-or-random-in-queries -- The active invite list applies the same server-side expiry rule as redemption.
+    const now = Date.now()
     const invites = await ctx.db
       .query("competitionOrganiserInvites")
       .withIndex("by_competitionId_and_revokedAt_and_expiresAt", (q) =>
         q
           .eq("competitionId", args.id)
           .eq("revokedAt", undefined)
-          .gt("expiresAt", Date.now())
+          .gt("expiresAt", now)
       )
       .take(MAX_ACTIVE_ORGANISER_INVITES)
     invites.sort((left, right) => right.createdAt - left.createdAt)

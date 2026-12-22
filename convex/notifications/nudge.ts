@@ -62,7 +62,7 @@ export const nudgeTask = mutation({
     }
     await Promise.all(
       recipients.map(({ assigneeId, cooldownId }) =>
-        cooldownId
+        cooldownId !== undefined
           ? ctx.db.patch("taskNudgeCooldowns", cooldownId, {
               lastNudgedAt: now,
             })

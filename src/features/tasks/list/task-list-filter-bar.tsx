@@ -79,7 +79,7 @@ export function TaskListFilterBar({
           columnOptions={columnOptions}
           onChange={setDisplay}
         />
-        {isDirty && activeViewId ? (
+        {isDirty && activeViewId !== null ? (
           <Button
             variant="outline"
             size="sm"

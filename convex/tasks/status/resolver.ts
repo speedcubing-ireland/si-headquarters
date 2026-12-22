@@ -478,14 +478,14 @@ export async function buildFlowReopenPreview(
 ): Promise<TaskReopenPreview> {
   const visited = new Set<Id<"tasks">>()
 
-  for (let currentTask: Doc<"tasks"> = task; ; ) {
+  for (let currentTask: Doc<"tasks"> = task; ;) {
     if (visited.has(currentTask._id)) {
       throw new Error("Task status preview parent cycle detected")
     }
     visited.add(currentTask._id)
 
     const parentTaskId = getParentTaskId(currentTask)
-    if (!parentTaskId) break
+    if (parentTaskId === null) break
 
     const parent = await loader.getTask(parentTaskId)
     if (!parent) break

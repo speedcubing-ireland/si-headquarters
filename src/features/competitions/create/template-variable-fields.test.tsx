@@ -1,37 +1,17 @@
 import { expect, test, vi } from "vitest"
-import { createElement, type ComponentType } from "react"
+import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { TemplateVariableValue } from "@/convex/templates/validators"
 import { TemplateVariableFields } from "./template-variable-fields"
 
 const state = vi.hoisted(() => ({
   multipleValue: [] as string[],
   singleValue: null as string | null,
   change: undefined as ((ids: string[]) => void) | undefined,
-  setValue: vi.fn(),
+  onChange: vi.fn(),
 }))
 
-vi.mock("react-hook-form", () => ({
-  useFormContext: () => ({ setValue: state.setValue }),
-}))
-vi.mock("@/components/ui/autoform", () => ({
-  AutoForm: ({
-    formComponents,
-    values,
-  }: {
-    formComponents: Record<
-      string,
-      ComponentType<{ path: string[]; value: TemplateVariableValue }>
-    >
-    values: { people: TemplateVariableValue }
-  }) =>
-    createElement(
-      formComponents[Array.isArray(values.people) ? "users" : "user"],
-      { path: ["people"], value: values.people }
-    ),
-}))
-// The picker owns label loading. Fields must pass raw form IDs regardless of
-// whether the picker has resolved any of those records yet.
+vi.mock("convex/react", () => ({ useQuery: () => undefined }))
+
 vi.mock("@/components/data-selectors/user-selector", () => ({
   MultiPropertyButton: ({
     value,
@@ -65,7 +45,7 @@ function renderField(people: string | string[]) {
           teamName: null,
         },
       ],
-      onChange: vi.fn(),
+      onChange: state.onChange,
     })
   )
 }
@@ -74,14 +54,36 @@ test("adding a second user preserves the first before labels have loaded", () =>
   renderField(["alice"])
   expect(state.multipleValue).toEqual(["alice"])
   state.change?.([...state.multipleValue, "ben"])
-  expect(state.setValue).toHaveBeenCalledWith(
-    "people",
-    ["alice", "ben"],
-    expect.any(Object)
-  )
+  expect(state.onChange).toHaveBeenCalledWith("people", ["alice", "ben"])
 })
 
 test("a single user value does not become empty while its label loads", () => {
   renderField("alice")
   expect(state.singleValue).toBe("alice")
+})
+
+test("renders a controlled number input with its label and description", () => {
+  const markup = renderToStaticMarkup(
+    createElement(TemplateVariableFields, {
+      values: { fee: 12.5 },
+      variables: [
+        {
+          key: "fee",
+          label: "Entry fee",
+          type: "number",
+          required: true,
+          defaultValue: null,
+          description: "Enter the amount in euro.",
+          teamName: null,
+        },
+      ],
+      onChange: state.onChange,
+    })
+  )
+
+  expect(markup).toContain("Entry fee")
+  expect(markup).toContain("Enter the amount in euro.")
+  expect(markup).toContain('type="number"')
+  expect(markup).toContain('step="any"')
+  expect(markup).toContain('value="12.5"')
 })

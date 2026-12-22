@@ -1,11 +1,9 @@
 import {
-  buildTemplateVariableSchema,
   getDefaultTemplateVariableValues,
   normalizeTemplateVariableValues,
   requiredTemplateVariablesSatisfied,
   type TemplateVariableDefinition,
-} from "@/features/competitions/create/template-variable-schema"
-import { ZodProvider } from "@autoform/zod"
+} from "@/features/competitions/create/template-variable-values"
 import { describe, expect, test } from "vitest"
 
 const variables = [
@@ -38,23 +36,7 @@ const variables = [
   },
 ] satisfies TemplateVariableDefinition[]
 
-describe("template variable schema", () => {
-  test("builds AutoForm field metadata", () => {
-    const parsed = new ZodProvider(buildTemplateVariableSchema(variables))
-      .parseSchema()
-      .fields.map((field) => ({
-        key: field.key,
-        type: field.type,
-        required: field.required,
-      }))
-
-    expect(parsed).toEqual([
-      { key: "announcementDate", type: "date", required: true },
-      { key: "certificatesLead", type: "user", required: false },
-      { key: "reviewers", type: "users", required: false },
-    ])
-  })
-
+describe("template variable values", () => {
   test("normalizes empty optional values for Convex", () => {
     const defaults = getDefaultTemplateVariableValues(variables)
     expect(requiredTemplateVariablesSatisfied(variables, defaults)).toBe(false)

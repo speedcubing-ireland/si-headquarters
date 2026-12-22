@@ -25,7 +25,7 @@ export function CompetitionOverrideAlert({
       <AlertDescription className="space-y-2">
         <p>
           Override:{" "}
-          {competition.manualSponsorId
+          {competition.manualSponsorId !== undefined
             ? (manualSponsorName ?? "Sponsor")
             : competitionPropertyStatusLabel(
                 competition.manualSponsorPropertyStatus ?? "none"

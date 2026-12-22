@@ -1,3 +1,4 @@
+import { cancelScheduledFunction } from "@/convex/utils"
 import { internal } from "@/convex/_generated/api"
 import { internalMutation, mutation } from "@/convex/_generated/server"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -11,18 +12,6 @@ import { v } from "convex/values"
 
 const MIN_REMINDER_DELAY_MS = 60_000
 const MAX_PENDING_REMINDERS_PER_TASK = 50
-
-async function cancelScheduledIfPending(
-  ctx: Pick<MutationCtx, "scheduler">,
-  scheduledFunctionId: Id<"_scheduled_functions"> | null
-) {
-  if (scheduledFunctionId === null) return
-  try {
-    await ctx.scheduler.cancel(scheduledFunctionId)
-  } catch {
-    void 0
-  }
-}
 
 function normalizeMessage(message: string | null | undefined) {
   const trimmed = message?.trim()
@@ -108,7 +97,7 @@ export const cancel = mutation({
       return null
     }
 
-    await cancelScheduledIfPending(ctx, reminder.scheduledFunctionId)
+    await cancelScheduledFunction(ctx, reminder.scheduledFunctionId)
     await ctx.db.patch("taskReminders", reminder._id, {
       scheduledFunctionId: null,
       cancelledAt: Date.now(),
@@ -194,7 +183,7 @@ export async function rescheduleReminder(
   const reminder = await ctx.db.get("taskReminders", reminderId)
   if (reminder === null) throw new Error("Reminder not found")
   if (reminder.cancelledAt !== null) throw new Error("Reminder was cancelled")
-  await cancelScheduledIfPending(ctx, reminder.scheduledFunctionId)
+  await cancelScheduledFunction(ctx, reminder.scheduledFunctionId)
   const scheduledFunctionId = await ctx.scheduler.runAt(
     remindAt,
     internal.notifications.reminders._fireReminder,

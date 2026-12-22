@@ -244,12 +244,14 @@
     {
       "files": ["convex/**/*.{ts,tsx}"],
       "rules": {
-        "@convex-dev/explicit-table-ids": "off",
+        "@convex-dev/explicit-table-ids": "error",
+        "@convex-dev/no-duplicate-indexes": "error",
         "@convex-dev/import-wrong-runtime": "error",
         "@convex-dev/no-filter-in-query": "warn",
         "@convex-dev/no-old-registered-function-syntax": "error",
+        "@convex-dev/no-process-env": "error",
+        "@convex-dev/no-time-or-random-in-queries": "warn",
         "@convex-dev/require-args-validator": "error",
-        "convex/explicit-table-ids": "error",
         "typescript/consistent-type-assertions": [
           "error",
           {
@@ -272,7 +274,7 @@
         "typescript/strict-boolean-expressions": "error",
         "typescript/switch-exhaustiveness-check": "error"
       },
-      "jsPlugins": ["@convex-dev/eslint-plugin", "@trestleinc/convex-oxlint"],
+      "jsPlugins": ["@convex-dev/eslint-plugin"],
       "plugins": ["typescript"]
     },
     {

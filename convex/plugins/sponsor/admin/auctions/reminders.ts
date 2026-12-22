@@ -1,3 +1,4 @@
+import { cancelScheduledFunction } from "@/convex/utils"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { internal } from "@/convex/_generated/api"
@@ -7,18 +8,6 @@ export const AUCTION_ACTIVE_REMINDER_LEAD_MS = 60 * 60 * 1000
 
 export function auctionActiveReminderScheduledFor(endsAt: number): number {
   return endsAt - AUCTION_ACTIVE_REMINDER_LEAD_MS
-}
-
-async function cancelScheduledIfPending(
-  ctx: MutationCtx,
-  id: Id<"_scheduled_functions"> | undefined
-): Promise<void> {
-  if (!id) return
-  try {
-    await ctx.scheduler.cancel(id)
-  } catch {
-    void 0
-  }
 }
 
 async function scheduleAuctionActiveReminder(
@@ -73,7 +62,7 @@ async function rescheduleAuctionActiveReminder(
   reminder: Doc<"sponsorshipAuctionReminders">,
   scheduledFor: number
 ): Promise<void> {
-  await cancelScheduledIfPending(ctx, reminder.scheduledFunctionId)
+  await cancelScheduledFunction(ctx, reminder.scheduledFunctionId)
   if (scheduledFor <= Date.now()) {
     await markReminderSkipped(ctx, reminder._id)
     return
@@ -158,7 +147,7 @@ export async function syncAuctionActiveReminders(
     if (!canonicalRemindersBySponsor.has(reminder.sponsorId)) {
       canonicalRemindersBySponsor.set(reminder.sponsorId, reminder)
     } else {
-      await cancelScheduledIfPending(ctx, reminder.scheduledFunctionId)
+      await cancelScheduledFunction(ctx, reminder.scheduledFunctionId)
       if (!reminder.sent) {
         await markReminderSkipped(ctx, reminder._id)
       }

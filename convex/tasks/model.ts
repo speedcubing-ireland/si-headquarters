@@ -24,7 +24,7 @@ export async function insertTask(
   })
   if (Array.isArray(assigneeIds)) {
     await insertAssignees(ctx, taskId, task.rootPhase.id, assigneeIds)
-    if (actorId)
+    if (actorId !== null)
       await scheduleNotificationEvent(ctx, {
         kind: "taskAssigned",
         taskId,

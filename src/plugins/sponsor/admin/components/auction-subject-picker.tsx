@@ -271,7 +271,7 @@ function HqCompetitionPicker({
           <CompetitionOverrideAlert
             competition={selectedCompetition}
             manualSponsorName={
-              selectedCompetition.manualSponsorId
+              selectedCompetition.manualSponsorId !== undefined
                 ? sponsorById.get(selectedCompetition.manualSponsorId)?.name
                 : undefined
             }

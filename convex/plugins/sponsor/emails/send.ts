@@ -80,8 +80,10 @@ export async function scheduleSponsorshipEmailBatch(
       subject: args.subject,
       message: args.message,
       ...(args.context ? { context: args.context } : {}),
-      ...(args.auctionId ? { auctionId: args.auctionId } : {}),
-      ...(recipient.sponsorId ? { sponsorId: recipient.sponsorId } : {}),
+      ...(args.auctionId !== undefined ? { auctionId: args.auctionId } : {}),
+      ...(recipient.sponsorId !== undefined
+        ? { sponsorId: recipient.sponsorId }
+        : {}),
       status: "pending",
       attempts: 0,
       createdAt: now,

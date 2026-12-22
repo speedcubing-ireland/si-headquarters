@@ -1,5 +1,6 @@
 import { resolve, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
+import type { ZodType } from "zod"
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -7,7 +8,8 @@ export type ConvexArgs = Record<string, string | undefined>
 
 export async function convexRun<T>(
   functionPath: string,
-  args: ConvexArgs
+  args: ConvexArgs,
+  resultSchema: ZodType<T>
 ): Promise<T> {
   const filteredArgs = Object.fromEntries(
     Object.entries(args).filter(
@@ -36,6 +38,5 @@ export async function convexRun<T>(
     const stdoutMessage = stdout.trim()
     throw new Error(stderrMessage !== "" ? stderrMessage : stdoutMessage)
   }
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- convex run stdout
-  return JSON.parse(stdout.trim()) as T
+  return resultSchema.parse(JSON.parse(stdout.trim()))
 }

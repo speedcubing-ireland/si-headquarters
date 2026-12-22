@@ -1,4 +1,5 @@
 import { ConvexError } from "convex/values"
+import { z } from "zod"
 import { components } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "@/convex/_generated/server"
@@ -56,29 +57,22 @@ interface SponsorAuthFindOneArgs {
   )[]
 }
 
-type JsonRecord = Record<string, string | number | boolean | null | undefined>
+const sponsorAuthDocument = z.looseObject({})
+export type SponsorAuthDocument = z.infer<typeof sponsorAuthDocument>
 
-async function querySponsorAuthDocument(
+export async function querySponsorAuthDocument(
   ctx: SponsorCtx,
   args: SponsorAuthFindOneArgs
-): Promise<object | null> {
-  // oxlint-disable-next-line typescript/no-unsafe-assignment -- adapter boundary
-  const queryResult: object | null = await ctx.runQuery(
-    components.sponsorAuth.adapter.findOne,
-    args
+): Promise<SponsorAuthDocument | null> {
+  const result = sponsorAuthDocument.safeParse(
+    await ctx.runQuery(components.sponsorAuth.adapter.findOne, args)
   )
-  if (typeof queryResult !== "object" || queryResult === null) {
-    return null
-  }
-  return queryResult
+  return result.success ? result.data : null
 }
 
-function isJsonRecord(value: object): value is JsonRecord {
-  return !Array.isArray(value)
-}
-
-function parseSponsorAuthUserDoc(value: object): SponsorAuthUserDoc | null {
-  if (!isJsonRecord(value)) return null
+function parseSponsorAuthUserDoc(
+  value: SponsorAuthDocument
+): SponsorAuthUserDoc | null {
   if (typeof value._id !== "string") return null
   if (typeof value.email !== "string") return null
   if (typeof value.name !== "string") return null
@@ -104,9 +98,8 @@ function parseSponsorAuthUserDoc(value: object): SponsorAuthUserDoc | null {
 }
 
 function parseSponsorAuthSessionDoc(
-  value: object
+  value: SponsorAuthDocument
 ): SponsorAuthSessionDoc | null {
-  if (!isJsonRecord(value)) return null
   if (typeof value._id !== "string") return null
   if (typeof value.token !== "string") return null
   if (typeof value.userId !== "string") return null
@@ -295,10 +288,8 @@ export async function ensureContactAuthAccount(
     return { authUserId: existingByEmail._id, created: false }
   }
 
-  // oxlint-disable-next-line typescript/no-unsafe-assignment -- adapter boundary
-  const newUser: object | null = await ctx.runMutation(
-    components.sponsorAuth.adapter.create,
-    {
+  const inserted = sponsorAuthDocument.safeParse(
+    await ctx.runMutation(components.sponsorAuth.adapter.create, {
       input: {
         model: "user",
         data: {
@@ -309,15 +300,11 @@ export async function ensureContactAuthAccount(
           updatedAt: now,
         },
       },
-    }
-  )
-  if (newUser === null || typeof newUser !== "object") {
-    throw new ConvexError({
-      code: "INTERNAL_ERROR",
-      message: "Failed to create sponsor auth account.",
     })
-  }
-  const newUserDoc = parseSponsorAuthUserDoc(newUser)
+  )
+  const newUserDoc = inserted.success
+    ? parseSponsorAuthUserDoc(inserted.data)
+    : null
   if (newUserDoc === null) {
     throw new ConvexError({
       code: "INTERNAL_ERROR",

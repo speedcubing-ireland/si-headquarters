@@ -43,7 +43,9 @@ export const getPageRoot = query({
         type: "competitions",
         id: args.id,
       }),
-      competition.phaseId ? ctx.db.get("phases", competition.phaseId) : null,
+      competition.phaseId !== null
+        ? ctx.db.get("phases", competition.phaseId)
+        : null,
       getCompetitionPeople(createPublicUserReader(ctx), competition.people),
     ])
     return {

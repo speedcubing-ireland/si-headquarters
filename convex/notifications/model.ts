@@ -225,7 +225,9 @@ async function getProjectParticipantIds(
 
   const members = await ctx.db
     .query("projectMembers")
-    .withIndex("by_projectId", (q) => q.eq("projectId", project._id))
+    .withIndex("by_projectId_and_member_type_and_member_id", (q) =>
+      q.eq("projectId", project._id)
+    )
     .take(MAX_PROJECT_MEMBERS + 1)
   if (members.length > MAX_PROJECT_MEMBERS) {
     throw new Error("Project has too many members for notifications.")
@@ -1238,7 +1240,7 @@ export const resolveEventDrafts = internalQuery({
 })
 
 export const resolveAssignableClaimedDiscordUpdate = internalQuery({
-  args: { taskId: v.id("tasks") },
+  args: { taskId: v.id("tasks"), updatedAt: v.number() },
   handler: async (ctx, args) => {
     const task = await ctx.db.get("tasks", args.taskId)
     if (task === null) return null
@@ -1288,7 +1290,7 @@ export const resolveAssignableClaimedDiscordUpdate = internalQuery({
             text: notificationFooterText(),
             icon_url: notificationIconUrl(),
           },
-          timestamp: new Date().toISOString(),
+          timestamp: new Date(args.updatedAt).toISOString(),
         },
       ],
       components: [

@@ -52,7 +52,9 @@ async function listProjectMembersForUpdate(
 ) {
   const members = await ctx.db
     .query("projectMembers")
-    .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
+    .withIndex("by_projectId_and_member_type_and_member_id", (q) =>
+      q.eq("projectId", projectId)
+    )
     .take(MAX_PROJECT_MEMBERS_UPDATE + 1)
 
   if (members.length > MAX_PROJECT_MEMBERS_UPDATE) {

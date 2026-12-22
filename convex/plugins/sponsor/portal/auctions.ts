@@ -65,7 +65,7 @@ export function sponsorBidEventLabel(input: {
   eventSponsorId: Id<"sponsors"> | undefined
   currentSponsorId: Id<"sponsors">
 }): string {
-  if (!input.eventSponsorId) return "System"
+  if (input.eventSponsorId === undefined) return "System"
   if (input.eventSponsorId === input.currentSponsorId) return "You"
   return "Bidder"
 }
@@ -218,8 +218,10 @@ export const getAuction = query({
     const bidHistoryVisible = isBidHistoryVisibleToSponsor(auction)
     const [competition, override, events, { latestIntent, status }] =
       await Promise.all([
-        competitionId ? ctx.db.get("competitions", competitionId) : null,
-        competitionId
+        competitionId !== undefined
+          ? ctx.db.get("competitions", competitionId)
+          : null,
+        competitionId !== undefined
           ? getCompetitionSponsorOverride(ctx, competitionId)
           : null,
         bidHistoryVisible

@@ -219,8 +219,7 @@ describe("admin impersonation", () => {
         token: tokenFromUrl(link.url),
       }
     )
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- adapter boundary
-    const session: object | null = await t.query(
+    const session: unknown = await t.query(
       components.sponsorAuth.adapter.findOne,
       {
         model: "session",

@@ -781,7 +781,7 @@ describe("auction active reminder email behavior", () => {
         .filter((dispatch) => dispatch.emailType === "auction_active_reminder")
         .map((dispatch) => ({
           sponsorId: dispatch.sponsorId,
-          context: dispatch.context as { sponsorHasBid?: boolean } | undefined,
+          context: dispatch.context,
         }))
     })
 

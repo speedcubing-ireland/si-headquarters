@@ -124,7 +124,7 @@ async function summarizeWork(
     rows.map(async (row) => {
       const id = row.task.root.id
       const phaseId = current.get(id)
-      if (!phaseId) return
+      if (phaseId == null) return
       const work = counts.get(id) ?? {
         activeTaskCount: 0,
         blockedTaskCount: 0,
@@ -148,7 +148,9 @@ async function summarizeWork(
     if (!work || work.activeTaskCount === 0) return null
     return {
       name: root.name,
-      phase: phaseSnapshot(root.phaseId ? phaseById.get(root.phaseId) : null),
+      phase: phaseSnapshot(
+        root.phaseId !== null ? phaseById.get(root.phaseId) : null
+      ),
       ...work,
     }
   }

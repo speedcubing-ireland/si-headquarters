@@ -139,7 +139,7 @@ function createTemplatePeople(
   ) {
     if (typeof value !== "string" || !value) return null
     const id = ctx.db.normalizeId("users", value)
-    if (!id || !(await getUser(id)))
+    if (id === null || !(await getUser(id)))
       userFacingError(`${label} references a user that no longer exists.`)
     return id
   }
@@ -159,7 +159,7 @@ function createTemplatePeople(
       input.type === "competitionRole"
         ? await resolveUser(people[input.role], input.role)
         : await resolveUser(variables[input.key], input.key)
-    return id ? { type: "users", id } : null
+    return id !== null ? { type: "users", id } : null
   }
 
   async function owner(
@@ -183,7 +183,7 @@ function createTemplatePeople(
     if (input.type === "competitionOrganisers") return people.organisers
     if (input.type === "competitionRole") {
       const id = await resolveUser(people[input.role], input.role)
-      return id ? [id] : null
+      return id !== null ? [id] : null
     }
     const value = variables[input.key]
     const ids = await Promise.all(
@@ -266,7 +266,8 @@ async function insertTaskTree(
     const labels = new Set(
       (task.labels ?? []).map((code) => {
         const labelId = labelIdsByCode.get(code)
-        if (!labelId) throw new Error(`Unknown template label: ${code}`)
+        if (labelId === undefined)
+          throw new Error(`Unknown template label: ${code}`)
         return labelId
       })
     )

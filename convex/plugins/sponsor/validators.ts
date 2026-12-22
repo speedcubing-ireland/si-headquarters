@@ -82,8 +82,7 @@ export const sponsorTables = {
     ])
     .index("by_wcaCompetitionId", ["wcaCompetitionId"])
     .index("by_state_and_end", ["state", "endsAt"])
-    .index("by_state_and_start", ["state", "startsAt"])
-    .index("by_competition_and_state", ["competitionId", "state"]),
+    .index("by_state_and_start", ["state", "startsAt"]),
 
   sponsorshipAuctionInvites: defineTable({
     auctionId: v.id("sponsorshipAuctions"),
@@ -92,6 +91,7 @@ export const sponsorTables = {
     invitedAt: v.number(),
     inviteSentAt: v.optional(v.number()),
   })
+    // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- Auction-wide reads retain invite creation order across sponsors.
     .index("by_auction", ["auctionId"])
     .index("by_sponsor", ["sponsorId"])
     .index("by_auction_and_sponsor", ["auctionId", "sponsorId"]),
@@ -105,6 +105,7 @@ export const sponsorTables = {
     scheduledFunctionId: v.optional(v.id("_scheduled_functions")),
   })
     .index("by_sent_and_scheduled", ["sent", "scheduledFor"])
+    // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- Reminder reconciliation reads reminders in creation order.
     .index("by_auction", ["auctionId"])
     .index("by_auction_and_sponsor", ["auctionId", "sponsorId"]),
 
@@ -165,6 +166,7 @@ export const sponsorTables = {
     isValid: v.boolean(),
     createdAt: v.number(),
   })
+    // oxlint-disable-next-line @convex-dev/no-duplicate-indexes -- Auction-wide reads retain insertion order across sponsors and bid timestamps.
     .index("by_auction", ["auctionId"])
     .index("by_auction_and_sponsor", ["auctionId", "sponsorId"])
     .index("by_auction_and_created_at", ["auctionId", "createdAt"])
@@ -177,9 +179,7 @@ export const sponsorTables = {
     isAuto: v.boolean(),
     intentId: v.optional(v.id("sponsorshipBidIntents")),
     createdAt: v.number(),
-  })
-    .index("by_auction", ["auctionId"])
-    .index("by_auction_and_created_at", ["auctionId", "createdAt"]),
+  }).index("by_auction_and_created_at", ["auctionId", "createdAt"]),
 
   sponsorContacts: defineTable({
     sponsorId: v.id("sponsors"),

@@ -165,7 +165,9 @@ export const ALL_HELP_SECTIONS = [
 ] as const satisfies readonly HelpSection[]
 
 export type HelpTopicRefs = {
-  [S in (typeof ALL_HELP_SECTIONS)[number] as S["slug"]]: S["topics"][number]["id"]
+  [
+    S in (typeof ALL_HELP_SECTIONS)[number] as S["slug"]
+  ]: S["topics"][number]["id"]
 }
 
 export type HelpSectionSlug = keyof HelpTopicRefs

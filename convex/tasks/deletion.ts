@@ -1,3 +1,4 @@
+import { cancelScheduledFunction } from "@/convex/utils"
 import {
   incomingBlockers,
   outgoingBlockers,
@@ -10,7 +11,6 @@ import {
   reserveDeletionWork,
   type DeletionBudget,
 } from "@/convex/deletion/budget"
-import { cancelScheduledFunction } from "@/convex/deletion/scheduledFunctions"
 import { runDeletionWork } from "@/convex/deletion/work"
 
 export const MAX_TASK_DELETE_COUNT = 200

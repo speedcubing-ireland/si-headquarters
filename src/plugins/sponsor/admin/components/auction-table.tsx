@@ -120,7 +120,7 @@ export function AuctionTable({
             <ItemContent className="basis-full @3xl/main:basis-1/3">
               {closed ? (
                 <ItemTitle>
-                  {winnerSponsorId
+                  {winnerSponsorId !== undefined
                     ? (names.get(winnerSponsorId) ?? "Unknown sponsor")
                     : "No winner"}
                 </ItemTitle>

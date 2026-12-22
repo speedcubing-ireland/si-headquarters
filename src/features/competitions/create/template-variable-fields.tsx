@@ -1,91 +1,107 @@
-"use client"
-
-import type { AutoFormFieldProps } from "@autoform/react"
-import { AutoForm } from "@/components/ui/autoform"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { useId } from "react"
+import { useQuery } from "convex/react"
+import { z } from "zod"
 import * as UserSelector from "@/components/data-selectors/user-selector"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
-import {
-  buildTemplateVariableSchema,
-  type TemplateVariableDefinition,
-  type TemplateVariableFormValues,
-} from "@/features/competitions/create/template-variable-schema"
-import { ZodProvider } from "@autoform/zod"
-import { z } from "zod/v3"
-import { useQuery } from "convex/react"
-import { useCallback, useEffect, useMemo, useRef } from "react"
-import type { UseFormReturn } from "react-hook-form"
-import { useFormContext } from "react-hook-form"
+import type { TemplateVariableValue } from "@/convex/templates/validators"
+import type {
+  TemplateVariableDefinition,
+  TemplateVariableFormValues,
+} from "./template-variable-values"
 
 const userIdValue = z.custom<Id<"users">>(
   (value) => typeof value === "string" && value.length > 0
 )
 const userIdsValue = userIdValue.array()
 
-function UserVariableField({ path, value }: AutoFormFieldProps) {
-  const form = useFormContext<TemplateVariableFormValues>()
-  const parsed = userIdValue.safeParse(value)
-  const userId = parsed.success ? parsed.data : null
-
-  return (
-    <UserSelector.SinglePropertyButton
-      value={userId}
-      onChange={(nextUserId) => {
-        form.setValue(path.join("."), nextUserId ?? "", {
-          shouldDirty: true,
-          shouldTouch: true,
-          shouldValidate: true,
-        })
-      }}
-    />
-  )
-}
-
-function UsersVariableField({ path, value }: AutoFormFieldProps) {
-  const form = useFormContext<TemplateVariableFormValues>()
-  const parsed = userIdsValue.safeParse(value)
-  const userIds = parsed.success ? parsed.data : []
-
-  return (
-    <UserSelector.MultiPropertyButton
-      value={userIds}
-      onChange={(nextUserIds) => {
-        form.setValue(path.join("."), nextUserIds, {
-          shouldDirty: true,
-          shouldTouch: true,
-          shouldValidate: true,
-        })
-      }}
-    />
-  )
-}
-
-function TeamVariableField({ id, path, value }: AutoFormFieldProps) {
-  const form = useFormContext<TemplateVariableFormValues>()
-  const teams = useQuery(api.teams.queries.listForTaskFilters, {})
-  const selected = typeof value === "string" ? value : ""
-
-  return (
-    <NativeSelect
-      id={id}
-      value={selected}
-      onChange={(event) => {
-        form.setValue(path.join("."), event.currentTarget.value, {
-          shouldDirty: true,
-          shouldTouch: true,
-          shouldValidate: true,
-        })
-      }}
-    >
-      <NativeSelectOption value="">None</NativeSelectOption>
-      {teams?.map((team) => (
-        <NativeSelectOption key={team._id} value={team.name}>
-          {team.name}
-        </NativeSelectOption>
-      ))}
-    </NativeSelect>
-  )
+function VariableInput({
+  id,
+  descriptionId,
+  variable,
+  value,
+  teams,
+  onChange,
+}: {
+  id: string
+  descriptionId: string | undefined
+  variable: TemplateVariableDefinition
+  value: TemplateVariableValue | undefined
+  teams: { _id: Id<"teams">; name: string }[] | undefined
+  onChange: (value: TemplateVariableValue) => void
+}) {
+  switch (variable.type) {
+    case "user": {
+      const parsed = userIdValue.safeParse(value)
+      return (
+        <UserSelector.SinglePropertyButton
+          value={parsed.success ? parsed.data : null}
+          onChange={onChange}
+        />
+      )
+    }
+    case "users": {
+      const parsed = userIdsValue.safeParse(value)
+      return (
+        <UserSelector.MultiPropertyButton
+          value={parsed.success ? parsed.data : []}
+          onChange={onChange}
+        />
+      )
+    }
+    case "team":
+      return (
+        <NativeSelect
+          id={id}
+          aria-describedby={descriptionId}
+          required={variable.required}
+          value={typeof value === "string" ? value : ""}
+          onChange={(event) => {
+            onChange(event.currentTarget.value)
+          }}
+        >
+          <NativeSelectOption value="">None</NativeSelectOption>
+          {teams?.map((team) => (
+            <NativeSelectOption key={team._id} value={team.name}>
+              {team.name}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      )
+    case "boolean":
+      return (
+        <Checkbox
+          id={id}
+          aria-describedby={descriptionId}
+          checked={value === true}
+          onCheckedChange={(checked) => {
+            onChange(checked === true)
+          }}
+        />
+      )
+    case "text":
+    case "date":
+    case "number":
+      return (
+        <Input
+          id={id}
+          aria-describedby={descriptionId}
+          type={variable.type}
+          step={variable.type === "number" ? "any" : undefined}
+          required={variable.required}
+          value={
+            typeof value === "string" || typeof value === "number" ? value : ""
+          }
+          onChange={(event) => {
+            onChange(event.currentTarget.value)
+          }}
+        />
+      )
+  }
 }
 
 export function TemplateVariableFields({
@@ -93,46 +109,53 @@ export function TemplateVariableFields({
   values,
   variables,
 }: {
-  onChange: (values: TemplateVariableFormValues) => void
+  onChange: (key: string, value: TemplateVariableValue) => void
   values: TemplateVariableFormValues
   variables: readonly TemplateVariableDefinition[]
 }) {
-  const unsubscribeRef = useRef<(() => void) | null>(null)
-  const schema = useMemo(
-    () => new ZodProvider(buildTemplateVariableSchema(variables)),
-    [variables]
+  const idPrefix = useId()
+  const teams = useQuery(
+    api.teams.queries.listForTaskFilters,
+    variables.some((variable) => variable.type === "team") ? {} : "skip"
   )
-  const handleFormInit = useCallback(
-    (form: UseFormReturn<TemplateVariableFormValues>) => {
-      unsubscribeRef.current?.()
-      const subscription = form.watch(() => {
-        onChange(form.getValues())
-      })
-      unsubscribeRef.current = () => {
-        subscription.unsubscribe()
-      }
-    },
-    [onChange]
-  )
-
-  useEffect(() => {
-    return () => {
-      unsubscribeRef.current?.()
-    }
-  }, [])
-
-  if (variables.length === 0) return null
 
   return (
-    <AutoForm
-      schema={schema}
-      values={values}
-      onFormInit={handleFormInit}
-      formComponents={{
-        user: UserVariableField,
-        users: UsersVariableField,
-        team: TeamVariableField,
-      }}
-    />
+    <div className="grid gap-4">
+      {variables.map((variable) => {
+        const id = `${idPrefix}-${variable.key}`
+        const labelId = `${id}-label`
+        const descriptionId =
+          (variable.description?.length ?? 0) > 0
+            ? `${id}-description`
+            : undefined
+        const hasPicker = variable.type === "user" || variable.type === "users"
+        return (
+          <Field
+            key={variable.key}
+            aria-labelledby={labelId}
+            aria-describedby={descriptionId}
+          >
+            <FieldLabel id={labelId} htmlFor={hasPicker ? undefined : id}>
+              {variable.label}
+            </FieldLabel>
+            <VariableInput
+              id={id}
+              descriptionId={descriptionId}
+              variable={variable}
+              value={values[variable.key]}
+              teams={teams}
+              onChange={(value) => {
+                onChange(variable.key, value)
+              }}
+            />
+            {descriptionId !== undefined ? (
+              <FieldDescription id={descriptionId}>
+                {variable.description}
+              </FieldDescription>
+            ) : null}
+          </Field>
+        )
+      })}
+    </div>
   )
 }
