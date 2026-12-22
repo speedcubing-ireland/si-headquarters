@@ -4,7 +4,7 @@ import { CertificateItem, BatchMembers } from "./certificate-item"
 import { describe, expect, test, vi } from "vitest"
 import CertificateWorkbench from "./workbench"
 import type { ProjectPageData } from "@/features/shared/page-data"
-import { usePaginatedQuery } from "convex/react"
+import { usePaginatedQuery, useQuery } from "convex/react"
 import {
   requireProjectId,
   requireCompetitionId,
@@ -70,7 +70,7 @@ function row(overrides: Partial<Details> = {}): CompleteRow {
 }
 
 describe("certificate board", () => {
-  test("summarises the current step without treating task completion as a purchase", () => {
+  test("summarises the current step and treats a completed print task as ordered", () => {
     expect(certificateStatus(null)).toBe("Setup incomplete")
     expect(certificateStatus({ ...details, designStatus: "to-do" })).toBe(
       "Not started"
@@ -80,9 +80,9 @@ describe("certificate board", () => {
     expect(
       certificateStatus({ ...details, designStatus: "done", canOrder: true })
     ).toBe("Ready to order")
-    const done = { ...details, orderStatus: "done" } as const
-    expect(certificateStatus(done)).toBe("Order unconfirmed")
-    expect(certificateStatus({ ...done, orderRecorded: true })).toBe("Ordered")
+    expect(certificateStatus({ ...details, orderStatus: "done" })).toBe(
+      "Ordered"
+    )
     expect(certificateStatus({ ...details, orderStatus: "cancelled" })).toBe(
       "Cancelled"
     )
@@ -112,31 +112,15 @@ describe("certificate board", () => {
 
   test("does not mistake a mixed selection for a shared action", () => {
     const actions = boardActions([
-      row({ canPlan: false, canOrder: true }),
-      row({ canPlan: true, canGenerate: true, canOrder: false }),
+      row({ canPlan: false }),
+      row({ canPlan: true, canGenerate: true }),
     ])
-    expect(actions.map(({ eligible }) => eligible)).toEqual([1, 0, 1, 1])
+    expect(actions.map(({ eligible }) => eligible)).toEqual([1, 0, 1])
     expect(actions.every(({ eligible }) => eligible < 2)).toBe(true)
     expect(
       boardActions([row({ canEdit: false })]).every(({ eligible }) => !eligible)
     ).toBe(true)
   })
-})
-
-test("one purchase cannot silently complete unrelated print batches", () => {
-  const planned = (id: string) =>
-    row({
-      canPlan: false,
-      canOrder: true,
-      batch: { id: requireTaskId(id), name: "Print run", dueDate: null },
-    })
-  const eligible = (other: CompleteRow) =>
-    boardActions([planned("a"), other]).find(
-      (action) => action.action === "order"
-    )?.eligible
-  expect(eligible(planned("a"))).toBe(2)
-  expect(eligible(planned("b"))).toBe(0)
-  expect(eligible(row({ canOrder: true }))).toBe(0)
 })
 
 test("the picker stays compact and competitions without artwork have no preview frame", () => {
@@ -193,24 +177,51 @@ test("review and active batches show the saved artwork without opening a batch",
     name: "Spring print run",
     dueDate: null,
   }
+  const unfinished = {
+    ...row({
+      batch,
+      orderId: requireTaskId("second-order"),
+      canPlan: false,
+      canGenerate: true,
+      designStatus: "to-do",
+    }),
+    flowId: requireTaskId("second"),
+    name: "Galway Spring",
+  }
+  const ready = {
+    ...row({
+      batch,
+      orderId: requireTaskId("ready-order"),
+      canPlan: false,
+      canOrder: true,
+      designStatus: "done",
+    }),
+    flowId: requireTaskId("ready"),
+  }
+  const batchedDesign = {
+    ...designed,
+    details: { ...designed.details, batch, canPlan: false },
+  }
+  const members = [batchedDesign, unfinished, ready]
+  vi.mocked(useQuery).mockReturnValueOnce({
+    members: [unfinished],
+    completion: {
+      ready: false,
+      blockers: [
+        {
+          flowId: unfinished.flowId,
+          name: unfinished.name,
+          reason: "Design incomplete",
+        },
+      ],
+    },
+  })
   vi.mocked(usePaginatedQuery).mockReturnValue({
     status: "Exhausted",
     isLoading: false,
     loadMore: vi.fn(),
     results: [
-      {
-        ...designed,
-        details: { ...designed.details, batch, canPlan: false },
-      },
-      {
-        ...row({
-          batch,
-          canPlan: false,
-          canGenerate: true,
-          designStatus: "to-do",
-        }),
-        flowId: requireTaskId("second"),
-      },
+      ...members,
       {
         ...row({ orderRecorded: true, orderStatus: "done" }),
         flowId: requireTaskId("closed"),
@@ -218,7 +229,7 @@ test("review and active batches show the saved artwork without opening a batch",
       },
     ],
   })
-  const active = renderToStaticMarkup(
+  const workbench = (
     <CertificateWorkbench
       project={
         { _id: requireProjectId("project"), canUpdate: true } as ProjectPageData
@@ -226,6 +237,7 @@ test("review and active batches show the saved artwork without opening a batch",
       actions={null}
     />
   )
+  const active = renderToStaticMarkup(workbench)
   expect(active).not.toContain("Select competitions for printing")
   expect(active).not.toContain("Review batch")
   expect(active).toContain("Spring print run")
@@ -233,7 +245,27 @@ test("review and active batches show the saved artwork without opening a batch",
   expect(active).toContain("Create certificate blank")
   expect(active).toContain("Download PDF")
   expect(active).toContain("Edit batch")
+  expect(active).toContain("Ready to order")
+  expect(active).toMatch(
+    /<button[^>]* disabled=""[^>]*>Mark batch ordered<\/button>/
+  )
+  expect(active).toContain(">1 blocker</button>")
   expect(active).not.toContain("Record order")
   expect(active).not.toContain("Open batch")
   expect(active).not.toContain("Finished competition")
+
+  const completion = {
+    ready: true,
+    orderIds: members.map(({ details }) => details.orderId),
+  }
+  vi.mocked(useQuery).mockReturnValueOnce({ members: [ready], completion })
+  expect(renderToStaticMarkup(workbench)).toMatch(
+    /<button[^>]* disabled=""[^>]*>Mark batch ordered<\/button>/
+  )
+  vi.mocked(useQuery).mockReturnValueOnce({ members, completion })
+  const readyButton = /<button[^>]*>Mark batch ordered<\/button>/.exec(
+    renderToStaticMarkup(workbench)
+  )?.[0]
+  expect(readyButton).toBeDefined()
+  expect(readyButton).not.toContain(' disabled=""')
 })

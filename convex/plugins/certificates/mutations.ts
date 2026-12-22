@@ -26,7 +26,12 @@ import {
   TaskStatusLoader,
   buildTaskStatusViewWithFlowPosition,
 } from "@/convex/tasks/status/resolver"
-import { liveCompetition, loadBatchMembership, readCertificate } from "./model"
+import {
+  liveCompetition,
+  loadBatchMembership,
+  readCertificate,
+  readPrintBatch,
+} from "./model"
 
 const target = v.object({
   flowId: v.id("tasks"),
@@ -187,7 +192,7 @@ export const planBatch = mutation({
       actor
     )
     await ctx.db.patch("tasks", batchTaskId, {
-      description: `[View the print batch](/projects/${projectId}?workbenchTask=${batchTaskId}) to check the competitions and download their certificate PDFs. After approval, place the order with the printer and record the supplier and reference in the workbench.`,
+      description: `[View the print batch](/projects/${projectId}?workbenchTask=${batchTaskId}) to check designs and download certificate PDFs. After placing the order with the printer, choose **Mark batch ordered** to complete this task and the competition order tasks.`,
     })
     await attachOrders(ctx, project, batchTaskId, rows)
     return batchTaskId
@@ -287,6 +292,57 @@ async function complete(
   const changes = await requestTaskStatusChange(ctx, taskId, status)
   await scheduleTaskStatusNotifications(ctx, changes, actor)
 }
+
+export const completeBatch = mutation({
+  args: {
+    projectId: v.id("projects"),
+    batchTaskId: v.id("tasks"),
+    orderIds: v.array(v.id("tasks")),
+  },
+  returns: v.null(),
+  handler: async (ctx, { projectId, batchTaskId, orderIds }) => {
+    const { principal, project } = await requireProjectForUpdate(ctx, projectId)
+    const { task } = await requireTaskManageAccess(ctx, batchTaskId)
+    if (
+      project.workbenches?.includes("certificates") !== true ||
+      task.root.type !== "projects" ||
+      task.root.id !== projectId ||
+      isTerminalComplete(task.status)
+    )
+      conflict("This print batch is no longer active.")
+
+    const batch = await readPrintBatch(ctx, principal, project, task)
+    if (!batch) conflict("The print batch is unavailable.")
+    if (!batch.completion.ready) {
+      const blockers = batch.completion.blockers.map(
+        ({ name, reason }) => `${name} (${reason})`
+      )
+      conflict(
+        `Check these competitions before completing the batch: ${blockers.join(", ")}.`
+      )
+    }
+    const expected = new Set(orderIds)
+    if (
+      expected.size !== orderIds.length ||
+      expected.size !== batch.completion.orderIds.length ||
+      batch.completion.orderIds.some((id) => !expected.has(id))
+    )
+      conflict(
+        "The print batch has changed. Check its current members before completing it."
+      )
+
+    for (const { details, inactiveReason } of batch.members) {
+      if (
+        details &&
+        inactiveReason === null &&
+        !isTerminalComplete(details.orderStatus)
+      )
+        await complete(ctx, details.orderId, principal.userId)
+    }
+    await complete(ctx, batchTaskId, principal.userId)
+    return null
+  },
+})
 
 async function finishBatch(
   ctx: MutationCtx,

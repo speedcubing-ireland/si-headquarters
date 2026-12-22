@@ -40,16 +40,9 @@ const copy = {
   },
   plan: {
     title: "Review print batch",
-    description: "The project task stays open until the orders are recorded.",
+    description: "Use the linked project task to track the print batch.",
     submit: "Create batch and task",
     success: "Print batch created",
-  },
-  order: {
-    title: "Record a print order",
-    description:
-      "Confirm once you have placed this order with the supplier. This completes the selected order tasks without sending anything externally.",
-    submit: "Record order",
-    success: "Order recorded",
   },
 }
 
@@ -58,7 +51,6 @@ export function BatchDialog({
   rows,
   project,
   expectedCount,
-  batchTaskId,
   close,
   onCreated,
 }: {
@@ -66,13 +58,11 @@ export function BatchDialog({
   rows: CompleteRow[]
   project: ProjectPageData
   expectedCount: number
-  batchTaskId?: Id<"tasks">
   close: (success: boolean) => void
   onCreated: (id: Id<"tasks">) => void
 }) {
   const generate = useMutation(api.plugins.certificates.mutations.generate)
   const plan = useMutation(api.plugins.certificates.mutations.planBatch)
-  const order = useMutation(api.plugins.certificates.mutations.recordOrder)
   const phases = useQuery(
     api.phases.queries.listForOwner,
     action === "plan"
@@ -88,8 +78,6 @@ export function BatchDialog({
   const [name, setName] = useState<string>()
   const [assigneeId, setAssigneeId] = useState<Id<"users"> | null>(null)
   const [dueOverride, setDueOverride] = useState<string | null>()
-  const [supplier, setSupplier] = useState("")
-  const [reference, setReference] = useState("")
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const labels = copy[action]
@@ -101,19 +89,15 @@ export function BatchDialog({
     (dueDate !== null
       ? `Order podium certificates · ${formatDate(dueDate)}`
       : "Order podium certificates")
-  const allowed =
-    boardActions(rows).some(
-      (item) => item.action === action && item.eligible === rows.length
-    ) &&
-    (action !== "order" ||
-      rows.every((row) => row.details.batch?.id === batchTaskId))
+  const allowed = boardActions(rows).some(
+    (item) => item.action === action && item.eligible === rows.length
+  )
   const canSubmit =
     project.canUpdate &&
     allowed &&
     !changedMembership &&
     rows.length > 0 &&
-    (action !== "plan" || (selectedPhase !== undefined && !!taskName.trim())) &&
-    (action !== "order" || !!supplier.trim())
+    (action !== "plan" || (selectedPhase !== undefined && !!taskName.trim()))
 
   async function submit() {
     if (pending || !canSubmit) return
@@ -135,22 +119,6 @@ export function BatchDialog({
             dueDate,
           })
           onCreated(id)
-          break
-        }
-        case "order": {
-          const outcome = await order({
-            ...args,
-            supplier,
-            reference,
-            batchTaskId,
-          })
-          if (outcome.openBatchTaskIds.length > 0) {
-            toast.success(
-              "Order recorded. The project task still has open work."
-            )
-            close(true)
-            return
-          }
           break
         }
       }
@@ -265,40 +233,6 @@ export function BatchDialog({
                         ? `Earliest competition order deadline: ${formatDate(earliest)}.`
                         : "No competition order deadlines are set."}
                     </FieldDescription>
-                  </Field>
-                </>
-              ) : null}
-
-              {action === "order" ? (
-                <>
-                  <Field>
-                    <FieldLabel htmlFor="batch-supplier">Supplier</FieldLabel>
-                    <Input
-                      id="batch-supplier"
-                      disabled={pending}
-                      required
-                      maxLength={150}
-                      value={supplier}
-                      onChange={(event) => {
-                        setSupplier(event.target.value)
-                      }}
-                      placeholder="Print supplier"
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="batch-reference">
-                      Order reference (optional)
-                    </FieldLabel>
-                    <Input
-                      id="batch-reference"
-                      disabled={pending}
-                      maxLength={150}
-                      value={reference}
-                      onChange={(event) => {
-                        setReference(event.target.value)
-                      }}
-                      placeholder="Invoice or order number"
-                    />
                   </Field>
                 </>
               ) : null}

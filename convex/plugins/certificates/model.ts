@@ -8,7 +8,12 @@ import {
 import { findIntegrationDefinition } from "@/convex/integrations/taskIntegrations/registry"
 import { canPerform, type Principal } from "@/convex/permissions/principal"
 import { createTaskReader } from "@/convex/tasks/view"
-import { buildSubtasksWithStatusViews } from "@/convex/tasks/status/resolver"
+import { canManageTaskWithRoots } from "@/convex/tasks/access"
+import {
+  TaskStatusLoader,
+  buildSubtasksWithStatusViews,
+  buildTaskStatusViewWithFlowPosition,
+} from "@/convex/tasks/status/resolver"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { CERTIFICATE_TASK_KEYS as keys } from "@/convex/templates/registry"
 import { MAX_BATCH_SIZE } from "./constants"
@@ -216,4 +221,119 @@ export async function readCertificate(
     },
   }
   return { row, integration, recordId: stored?._id ?? null, stored }
+}
+
+function memberCompletionBlocker(
+  row: NonNullable<Awaited<ReturnType<typeof readCertificate>>>["row"]
+) {
+  const { details, inactiveReason } = row
+  if (!details) return "Certificate setup changed"
+  if (inactiveReason !== null || details.orderStatus === "cancelled")
+    return null
+  if (details.designStatus === "awaiting-review")
+    return "Awaiting design approval"
+  if (details.designStatus !== "done") return "Design incomplete"
+  if (details.orderStatus === "done") return null
+  if (!details.canEdit)
+    return "You don’t have permission to complete this order task"
+  return details.canOrder ? null : "Order task is blocked"
+}
+
+export async function readPrintBatch(
+  ctx: QueryCtx,
+  principal: Principal,
+  project: Doc<"projects">,
+  task: Doc<"tasks">
+) {
+  const records = await loadBatchMembership(ctx, task._id)
+  if (!records.length || records.length > MAX_BATCH_SIZE) return null
+  const entries = await Promise.all(
+    records.map(async (record) => {
+      if (record.batchProjectId !== project._id) return null
+      const order = await ctx.db.get("tasks", record.taskId)
+      if (
+        order?.root.type !== "competitions" ||
+        order.root.id !== record.competitionId ||
+        order.parent.type !== "tasks"
+      ) {
+        return null
+      }
+      const flow = await ctx.db.get("tasks", order.parent.id)
+      const entry = flow
+        ? await readCertificate(ctx, principal, project, flow, true)
+        : null
+      if (!entry || entry.row.competitionId !== record.competitionId)
+        return null
+      if (entry.row.details?.orderId === order._id) return entry.row
+      return {
+        ...entry.row,
+        details: null,
+        inactiveReason: entry.row.inactiveReason ?? "Certificate setup changed",
+      }
+    })
+  )
+  const members = entries.filter((row) => row !== null)
+  if (!members.length) return null
+  const attachmentId = project.workbenchAttachmentIds?.certificates
+  const currentRecords = records.filter(
+    (record) =>
+      record.batchProjectId === project._id &&
+      record.batchAttachmentId === attachmentId
+  )
+  const active = !isTerminalComplete(task.status) && currentRecords.length > 0
+  const canManage =
+    active &&
+    (await canManageTaskWithRoots(ctx, principal, {
+      rootCompetition: null,
+      rootProject: project,
+    }))
+  const statusOptions = canManage
+    ? (
+        await buildTaskStatusViewWithFlowPosition(
+          new TaskStatusLoader(ctx),
+          task
+        )
+      ).statusOptions
+    : []
+  const completeMembership = members.length === records.length
+  const blockers: {
+    flowId: Id<"tasks"> | null
+    name: string
+    reason: string
+  }[] = members.flatMap((row) => {
+    const reason = memberCompletionBlocker(row)
+    return reason ? [{ flowId: row.flowId, name: row.name, reason }] : []
+  })
+  let batchBlocker: string | null = null
+  if (!active || currentRecords.length !== records.length)
+    batchBlocker = "This print batch has changed or is no longer active."
+  else if (!completeMembership)
+    batchBlocker =
+      "Some batch competitions are unavailable or you don’t have access to them."
+  else if (!canManage)
+    batchBlocker = "You don’t have permission to complete the batch task."
+  else if (!statusOptions.includes("done"))
+    batchBlocker =
+      "The batch task is blocked. Open it to check its status and approvals."
+  if (batchBlocker !== null)
+    blockers.unshift({ flowId: null, name: task.name, reason: batchBlocker })
+  return {
+    id: task._id,
+    name: task.name,
+    status: task.status,
+    dueDate: task.dueDate,
+    phaseId: task.rootPhase.id,
+    assigneeIds: task.assigneeIds,
+    members,
+    completeMembership,
+    active,
+    canCancel: statusOptions.includes("cancelled"),
+    completion:
+      blockers.length > 0
+        ? { ready: false as const, blockers }
+        : {
+            ready: true as const,
+            orderIds: records.map((record) => record.taskId),
+          },
+  }
 }

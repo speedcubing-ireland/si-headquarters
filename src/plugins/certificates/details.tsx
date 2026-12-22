@@ -335,11 +335,11 @@ export function CertificateDetails({
                   ) : null}
                 </div>
 
-                {d.orderRecorded ? (
+                {d.orderStatus === "done" ? (
                   <Alert>
                     <PackageCheckIcon />
                     <AlertTitle>
-                      Order recorded
+                      Ordered
                       {d.purchase ? ` · ${d.purchase.supplier}` : ""}
                     </AlertTitle>
                     {d.purchase || companions.length > 0 ? (
@@ -355,13 +355,6 @@ export function CertificateDetails({
                         ) : null}
                       </AlertDescription>
                     ) : null}
-                  </Alert>
-                ) : d.orderStatus === "done" ? (
-                  <Alert>
-                    <AlertCircleIcon />
-                    <AlertDescription>
-                      Task complete, no order recorded
-                    </AlertDescription>
                   </Alert>
                 ) : d.orderStatus === "cancelled" ? (
                   <p className="text-xs text-muted-foreground">
@@ -407,35 +400,23 @@ export function CertificateDetails({
                       </p>
                     ) : !d.canOrder ? (
                       <p className="text-xs text-muted-foreground">
-                        Finish design and approval before recording a purchase.
+                        Finish design and approval before completing the print
+                        order task.
                       </p>
                     ) : null}
 
-                    {editable && (d.canPlan || d.canOrder) ? (
-                      <div className="flex flex-wrap gap-2 pt-0.5">
-                        {d.canOrder ? (
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              onAction("order")
-                            }}
-                          >
-                            <PackageCheckIcon />
-                            {d.batch ? "Record this order" : "Record order"}
-                          </Button>
-                        ) : null}
-                        {d.canPlan ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              onAction("plan")
-                            }}
-                          >
-                            <LayersIcon />
-                            Create print batch
-                          </Button>
-                        ) : null}
+                    {editable && d.canPlan ? (
+                      <div className="flex pt-0.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            onAction("plan")
+                          }}
+                        >
+                          <LayersIcon />
+                          Create print batch
+                        </Button>
                       </div>
                     ) : null}
                   </>

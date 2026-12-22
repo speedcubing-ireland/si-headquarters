@@ -7,15 +7,8 @@ import {
   requireProjectForRead,
   requireProjectForUpdate,
 } from "@/convex/projects/access"
-import { canManageTaskWithRoots } from "@/convex/tasks/access"
-import {
-  TaskStatusLoader,
-  buildTaskStatusViewWithFlowPosition,
-} from "@/convex/tasks/status/resolver"
-import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { CERTIFICATE_TASK_KEYS } from "@/convex/templates/registry"
-import { loadBatchMembership, readCertificate } from "./model"
-import { MAX_BATCH_SIZE } from "./constants"
+import { readCertificate, readPrintBatch } from "./model"
 
 export const loadCertificatePdfPage = internalQuery({
   args: {
@@ -88,69 +81,6 @@ export const getBatch = query({
     ) {
       return null
     }
-    const records = await loadBatchMembership(ctx, batchTaskId)
-    if (!records.length || records.length > MAX_BATCH_SIZE) return null
-    const entries = await Promise.all(
-      records.map(async (record) => {
-        if (record.batchProjectId !== projectId) return null
-        const order = await ctx.db.get("tasks", record.taskId)
-        if (
-          order?.root.type !== "competitions" ||
-          order.root.id !== record.competitionId ||
-          order.parent.type !== "tasks"
-        ) {
-          return null
-        }
-        const flow = await ctx.db.get("tasks", order.parent.id)
-        const entry = flow
-          ? await readCertificate(ctx, principal, project, flow, true)
-          : null
-        if (!entry || entry.row.competitionId !== record.competitionId)
-          return null
-        if (entry.row.details?.orderId === order._id) return entry.row
-        return {
-          ...entry.row,
-          details: null,
-          inactiveReason:
-            entry.row.inactiveReason ?? "Certificate setup changed",
-        }
-      })
-    )
-    const members = entries.filter((row) => row !== null)
-    if (!members.length) return null
-    const active =
-      !isTerminalComplete(task.status) &&
-      records.some(
-        (record) =>
-          record.batchProjectId === projectId &&
-          record.batchAttachmentId ===
-            project.workbenchAttachmentIds?.certificates
-      )
-    const canManage =
-      active &&
-      (await canManageTaskWithRoots(ctx, principal, {
-        rootCompetition: null,
-        rootProject: project,
-      }))
-    const canCancel =
-      canManage &&
-      (
-        await buildTaskStatusViewWithFlowPosition(
-          new TaskStatusLoader(ctx),
-          task
-        )
-      ).statusOptions.includes("cancelled")
-    return {
-      id: task._id,
-      name: task.name,
-      status: task.status,
-      dueDate: task.dueDate,
-      phaseId: task.rootPhase.id,
-      assigneeIds: task.assigneeIds,
-      members,
-      completeMembership: members.length === records.length,
-      active,
-      canCancel,
-    }
+    return readPrintBatch(ctx, principal, project, task)
   },
 })

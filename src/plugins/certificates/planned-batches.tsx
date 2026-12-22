@@ -1,8 +1,9 @@
 import { BatchMembers } from "./certificate-item"
 import { Link } from "@tanstack/react-router"
 import { useMutation, useQuery } from "convex/react"
+import type { FunctionReturnType } from "convex/server"
 import { useEffect, useRef, useState } from "react"
-import { ArrowUpRightIcon, PrinterIcon } from "lucide-react"
+import { ArrowUpRightIcon, CircleAlertIcon, PrinterIcon } from "lucide-react"
 import { groupBy } from "@/convex/utils"
 import { toast } from "sonner"
 import {
@@ -16,11 +17,18 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { EditBatch } from "./edit-batch"
 import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { ProjectPageData } from "@/features/shared/page-data"
+import { isTerminalComplete } from "@/convex/tasks/status/rules"
 import { formatDate } from "@/lib/format/dates"
 import { unknownErrorMessage } from "@/convex/integrations/errorPayload"
 import {
@@ -31,6 +39,10 @@ import {
   type Row,
   type SelectionAction,
 } from "./board"
+
+type BatchData = NonNullable<
+  FunctionReturnType<typeof api.plugins.certificates.queries.getBatch>
+>
 
 interface BatchProps {
   project: Pick<ProjectPageData, "_id" | "canUpdate">
@@ -85,16 +97,32 @@ function PrintBatch({
       section.current?.scrollIntoView({ block: "nearest" })
   }, [focusedId, batch.id])
 
-  const outstanding = members.filter(
-    (row) =>
-      row.details.orderStatus !== "done" &&
-      row.details.orderStatus !== "cancelled"
+  const data = useQuery(
+    api.plugins.certificates.queries.getBatch,
+    project.canUpdate
+      ? { projectId: project._id, batchTaskId: batch.id }
+      : "skip"
   )
-  const editable = outstanding.filter(
-    (row) => project.canUpdate && row.details.canEdit
+  let completion = data === null ? null : data?.completion
+  if (completion?.ready === true && data) {
+    const visibleOrders = new Set(members.map(({ details }) => details.orderId))
+    const currentOrders = data.members.filter(
+      (row) => row.inactiveReason === null
+    )
+    if (
+      currentOrders.length !== visibleOrders.size ||
+      currentOrders.some(
+        (row) => !row.details || !visibleOrders.has(row.details.orderId)
+      )
+    )
+      completion = undefined
+  }
+  const blanks = members.filter(
+    ({ details }) =>
+      details.canEdit &&
+      details.canGenerate &&
+      !isTerminalComplete(details.orderStatus)
   )
-  const blanks = editable.filter((row) => row.details.canGenerate)
-  const ready = editable.filter((row) => row.details.canOrder)
   const pdfs = members
     .filter(hasCanvaDesign)
     .filter((row) => row.details.canEdit)
@@ -155,6 +183,7 @@ function PrintBatch({
               onClick={() => {
                 run("generate", blanks)
               }}
+              variant="outline"
             >
               {blanks.length === 1
                 ? "Create certificate blank"
@@ -174,42 +203,139 @@ function PrintBatch({
                 : `Download ${String(pdfs.length)} PDFs`}
             </Button>
           ) : null}
-          {ready.length ? (
-            <Button
-              size="sm"
-              onClick={() => {
-                run("order", ready)
-              }}
-            >
-              Record order ({ready.length})
-            </Button>
-          ) : null}
-          <CancelPrintBatch id={batch.id} projectId={project._id} />
+          <CompletePrintBatch
+            id={batch.id}
+            projectId={project._id}
+            completion={completion}
+            members={members}
+            openCompetition={openCompetition}
+          />
+          <CancelPrintBatch
+            id={batch.id}
+            canCancel={data?.canCancel === true}
+          />
         </div>
       ) : null}
     </section>
   )
 }
 
-function CancelPrintBatch({
+function CompletePrintBatch({
   id,
   projectId,
+  completion,
+  members,
+  openCompetition,
 }: {
   id: Id<"tasks">
   projectId: Id<"projects">
+  completion: BatchData["completion"] | null | undefined
+  members: CompleteRow[]
+  openCompetition: BatchProps["openCompetition"]
+}) {
+  const complete = useMutation(api.plugins.certificates.mutations.completeBatch)
+  const [pending, setPending] = useState(false)
+  const [showBlockers, setShowBlockers] = useState(false)
+  const blockers = completion?.ready === false ? completion.blockers : []
+
+  async function markOrdered() {
+    if (completion?.ready !== true || pending) return
+    setPending(true)
+    try {
+      await complete({
+        projectId,
+        batchTaskId: id,
+        orderIds: completion.orderIds,
+      })
+      toast.success("Print batch and order tasks completed")
+    } catch (caught) {
+      toast.error(unknownErrorMessage(caught, { includeConvexError: true }))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        size="sm"
+        disabled={completion?.ready !== true || pending}
+        onClick={() => {
+          void markOrdered()
+        }}
+      >
+        {pending ? <Spinner /> : null}
+        Mark batch ordered
+      </Button>
+      {blockers.length > 0 ? (
+        <Popover open={showBlockers} onOpenChange={setShowBlockers}>
+          <PopoverTrigger asChild>
+            <Button type="button" size="sm" variant="outline">
+              <CircleAlertIcon />
+              {blockers.length === 1
+                ? "1 blocker"
+                : `${String(blockers.length)} blockers`}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" aria-label="Batch blockers">
+            <PopoverTitle>Batch blockers</PopoverTitle>
+            <ul className="space-y-2">
+              {blockers.map(({ flowId, name, reason }) => (
+                <li key={flowId ?? id} className="grid gap-0.5">
+                  {flowId !== null &&
+                  members.some((member) => member.flowId === flowId) ? (
+                    <button
+                      type="button"
+                      className="w-fit rounded-sm text-left font-medium underline underline-offset-2 focus-visible:outline-ring"
+                      onClick={() => {
+                        setShowBlockers(false)
+                        openCompetition(flowId)
+                      }}
+                    >
+                      {name}
+                    </button>
+                  ) : (
+                    <Link
+                      to="/tasks/$id"
+                      params={{ id: flowId ?? id }}
+                      className="w-fit rounded-sm font-medium underline underline-offset-2 focus-visible:outline-ring"
+                    >
+                      {name}
+                    </Link>
+                  )}
+                  <span className="text-xs text-muted-foreground">
+                    {reason}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </PopoverContent>
+        </Popover>
+      ) : completion === undefined ? (
+        <span role="status" className="text-xs text-muted-foreground">
+          Checking batch readiness…
+        </span>
+      ) : completion === null ? (
+        <span className="text-xs text-muted-foreground">Batch unavailable</span>
+      ) : null}
+    </div>
+  )
+}
+
+function CancelPrintBatch({
+  id,
+  canCancel,
+}: {
+  id: Id<"tasks">
+  canCancel: boolean
 }) {
   const updateStatus = useMutation(api.tasks.mutations.setTaskStatus)
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const batch = useQuery(
-    api.plugins.certificates.queries.getBatch,
-    open ? { projectId, batchTaskId: id } : "skip"
-  )
-
   async function cancel() {
-    if (batch?.canCancel !== true) return
+    if (!canCancel) return
     setPending(true)
     setError(null)
     try {
@@ -248,10 +374,10 @@ function CancelPrintBatch({
           <AlertDialogTitle>Cancel this print batch?</AlertDialogTitle>
           <AlertDialogDescription>
             This cancels the project task and releases competitions that haven’t
-            been ordered. Recorded orders stay in place.
+            been ordered. Completed order tasks stay complete.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {batch !== undefined && batch?.canCancel !== true ? (
+        {!canCancel ? (
           <p role="alert" className="text-sm">
             This task can’t be cancelled in its current state.
           </p>
@@ -266,7 +392,7 @@ function CancelPrintBatch({
           <Button
             type="button"
             variant="destructive"
-            disabled={pending || batch?.canCancel !== true}
+            disabled={pending || !canCancel}
             onClick={() => {
               void cancel()
             }}

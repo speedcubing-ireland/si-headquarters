@@ -19,7 +19,7 @@ import { CERTIFICATE_TASK_KEYS as keys } from "@/convex/templates/registry"
 installFakeConvexTimers()
 const { getBatch, list } = api.plugins.certificates.queries
 const name = "Order podium certificates · January print run"
-const { planBatch, editBatch, recordOrder, generate } =
+const { planBatch, editBatch, completeBatch, recordOrder, generate } =
   api.plugins.certificates.mutations
 const { setAttached } = api.workbenches.mutations
 const purchase = { supplier: "  Printer  ", reference: " A42 " }
@@ -256,6 +256,114 @@ describe("certificate workbench", () => {
     expect(
       await client.query(getBatch, { projectId, batchTaskId: id })
     ).toMatchObject({ active: true })
+  })
+
+  test("completes the batch and its order tasks together once all designs are approved", async () => {
+    const { t, client, projectId, phaseId, lead, batch, ready, a, b, rows } =
+      await setup()
+    const batchTaskId = await client.mutation(planBatch, {
+      ...batch,
+      phaseId,
+      name,
+    })
+    const args = { projectId, batchTaskId }
+    const orderIds = [a.orderId, b.orderId]
+    await ready(a)
+    expect(await client.query(getBatch, args)).toMatchObject({
+      completion: {
+        ready: false,
+        blockers: [{ flowId: b.flowId, reason: "Design incomplete" }],
+      },
+    })
+    await expect(
+      client.mutation(completeBatch, { ...args, orderIds })
+    ).rejects.toThrow("Design incomplete")
+
+    const review = {
+      taskId: b.designId,
+      reviewer: { type: "users", id: lead },
+    } as const
+    await client.mutation(api.tasks.reviews.mutations.addReviewer, review)
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: b.flowId,
+      status: "auto",
+    })
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: b.designId,
+      status: "awaiting-review",
+    })
+    expect(await client.query(getBatch, args)).toMatchObject({
+      completion: {
+        ready: false,
+        blockers: [{ flowId: b.flowId, reason: "Awaiting design approval" }],
+      },
+    })
+    await expect(
+      client.mutation(completeBatch, { ...args, orderIds })
+    ).rejects.toThrow("Awaiting design approval")
+    expect(
+      (await rows()).find((row) => row.flowId === a.flowId)?.details
+        ?.orderStatus
+    ).toBe("to-do")
+    await client.mutation(api.tasks.reviews.mutations.approveReviewer, review)
+
+    const batchReview = { ...review, taskId: batchTaskId }
+    await client.mutation(api.tasks.reviews.mutations.addReviewer, batchReview)
+    await expect(
+      client.mutation(completeBatch, { ...args, orderIds })
+    ).rejects.toThrow("The batch task is blocked")
+    expect((await rows()).map((row) => row.details?.orderStatus)).toEqual([
+      "to-do",
+      "to-do",
+    ])
+    await client.mutation(
+      api.tasks.reviews.mutations.removeReviewer,
+      batchReview
+    )
+
+    await expect(
+      client.mutation(completeBatch, { ...args, orderIds: [a.orderId] })
+    ).rejects.toThrow("batch has changed")
+    await client.mutation(completeBatch, { ...args, orderIds })
+    expect(
+      await t.run((ctx) => ctx.db.get("tasks", batchTaskId))
+    ).toMatchObject({ status: "done" })
+    for (const row of await rows()) {
+      expect(row.details).toMatchObject({
+        orderStatus: "done",
+        batch: null,
+        purchase: null,
+      })
+    }
+  })
+
+  test("leaves already completed and cancelled order tasks in their current states", async () => {
+    const { t, client, projectId, phaseId, batch, ready, a, b } = await setup()
+    const batchTaskId = await client.mutation(planBatch, {
+      ...batch,
+      phaseId,
+      name,
+    })
+    await ready(a)
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: a.orderId,
+      status: "done",
+    })
+    await ready(b)
+    await client.mutation(api.tasks.mutations.setTaskStatus, {
+      id: b.orderId,
+      status: "cancelled",
+    })
+    const orderIds = [a.orderId, b.orderId]
+    await client.mutation(completeBatch, { projectId, batchTaskId, orderIds })
+    const statuses = await t.run((ctx) =>
+      Promise.all(
+        [...orderIds, batchTaskId].map(
+          async (id) => (await ctx.db.get("tasks", id))?.status
+        )
+      )
+    )
+    expect(statuses).toEqual(["done", "cancelled", "done"])
   })
 
   test("reopening a task never takes a competition from its replacement batch", async () => {

@@ -110,7 +110,7 @@ export function BatchMembers({
             <span className="text-xs text-muted-foreground">
               {row.inactiveReason ?? certificateStatus(d)}
               {preview ? ` · Page ${String(row.details.pdfPage)}` : ""}
-              {d?.dueDate != null && !d.orderRecorded
+              {d?.dueDate != null && d.orderStatus !== "done"
                 ? ` · Order by ${formatDate(d.dueDate)}`
                 : ""}
             </span>

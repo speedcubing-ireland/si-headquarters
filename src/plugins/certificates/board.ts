@@ -6,13 +6,12 @@ export type Row = FunctionReturnType<
 >["page"][number]
 export type Details = NonNullable<Row["details"]>
 export type CompleteRow = Row & { details: Details }
-export type BatchAction = "generate" | "plan" | "order"
+export type BatchAction = "generate" | "plan"
 export type SelectionAction = BatchAction | "pdf"
 
 export function certificateStatus(d: Row["details"]) {
   if (!d) return "Setup incomplete"
-  if (d.orderRecorded) return "Ordered"
-  if (d.orderStatus === "done") return "Order unconfirmed"
+  if (d.orderStatus === "done") return "Ordered"
   if (d.orderStatus === "cancelled" || d.designStatus === "cancelled")
     return "Cancelled"
   if (d.otherProject) return "Batched elsewhere"
@@ -84,11 +83,6 @@ const actionSpecs = [
     label: "Review batch",
     allows: (row: CompleteRow) => row.details.canPlan,
   },
-  {
-    action: "order",
-    label: "Record order",
-    allows: (row: CompleteRow) => row.details.canOrder,
-  },
 ] as const satisfies readonly {
   action: SelectionAction
   label: string
@@ -96,15 +90,10 @@ const actionSpecs = [
 }[]
 
 export function boardActions(rows: CompleteRow[]) {
-  const batchId = rows[0]?.details.batch?.id
-  const mixedBatches = rows.some((row) => row.details.batch?.id !== batchId)
   return actionSpecs.map(({ action, label, allows }) => ({
     action,
     label,
-    eligible:
-      action === "order" && mixedBatches
-        ? 0
-        : rows.filter((row) => row.details.canEdit && allows(row)).length,
+    eligible: rows.filter((row) => row.details.canEdit && allows(row)).length,
   }))
 }
 

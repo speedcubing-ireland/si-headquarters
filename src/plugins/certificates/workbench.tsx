@@ -48,7 +48,6 @@ type Dialog =
   | {
       kind: "batch"
       action: BatchAction
-      batchTaskId?: Id<"tasks">
       flowIds: Id<"tasks">[]
       returnTo?: Id<"tasks">
     }
@@ -101,7 +100,6 @@ export default function CertificateWorkbench({
             kind: "batch",
             action,
             flowIds,
-            batchTaskId: rows[0]?.details.batch?.id,
             ...context,
           }
     )
@@ -240,7 +238,6 @@ export default function CertificateWorkbench({
         action={dialog.action}
         rows={rows}
         expectedCount={dialog.flowIds.length}
-        batchTaskId={dialog.batchTaskId}
         project={project}
         close={(success) => {
           if (success) {
