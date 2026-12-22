@@ -53,8 +53,8 @@ Configuration lives in three places:
   (`SITE_URL`, `SPONSOR_SITE_URL`, `DEPLOYMENT_CONTEXT`, …).
 - **Admin → Settings** — stored in the database, edited by directors at
   runtime: Canva brand templates and output folders, weekly records email
-  recipients and sender, the sponsorship email sender, and the SI Achievements
-  site.
+  recipients and sender, the sponsorship email sender, the SI Achievements
+  site, and the dates of a [Discord pause](docs/services.md#pausing-discord-messages).
 
 To change the appearance of emails, you will need to modify `convex/plugins/sponsor/emails/_design.tsx`
 
@@ -117,7 +117,7 @@ scripts/
 | **Sheets**  | Schedule transfer via Google Sheets/Drive                         |
 | **WCA**     | Competition API, 2FA code generation, SI Achievements badges link |
 | **Canva**   | Certificate and lanyard exports from brand templates              |
-| **Discord** | Guild member lookup for account linking                           |
+| **Discord** | Notifications, with pause; member lookup for account linking      |
 | **Sponsor** | Auction portal, admin tooling, transactional email (Resend)       |
 
 ## License

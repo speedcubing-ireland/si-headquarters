@@ -15,6 +15,7 @@ export const APP_SETTING_KEYS = [
   "recordsEmail",
   "sponsorshipEmail",
   "achievements",
+  "discordPause",
 ] as const
 
 export type AppSettingKey = (typeof APP_SETTING_KEYS)[number]
@@ -58,6 +59,16 @@ export const achievementsSettingsFields = {
   siteUrl: v.string(),
 }
 
+/** Calendar dates (YYYY-MM-DD) in the configured timezone, both included. */
+export const discordPauseSettingsFields = {
+  startDate: v.string(),
+  endDate: v.string(),
+}
+export interface DiscordPauseSettings {
+  startDate: string
+  endDate: string
+}
+
 export const appSettingsTable = defineTable(
   v.union(
     v.object({ key: v.literal("canva"), ...canvaSettingsFields, ...audit }),
@@ -74,6 +85,11 @@ export const appSettingsTable = defineTable(
     v.object({
       key: v.literal("achievements"),
       ...achievementsSettingsFields,
+      ...audit,
+    }),
+    v.object({
+      key: v.literal("discordPause"),
+      ...discordPauseSettingsFields,
       ...audit,
     })
   )

@@ -1,5 +1,6 @@
 "use node"
 
+import type { FunctionReturnType } from "convex/server"
 import { v } from "convex/values"
 import { z } from "zod"
 import { internal } from "@/convex/_generated/api"
@@ -14,6 +15,11 @@ import {
   DISCORD_CUSTOM_ID_LIMIT,
   encodeNotificationAction,
 } from "@/convex/notifications/actionCodec"
+import {
+  catchUpDraft,
+  layoutCatchUp,
+  pausePeriod,
+} from "@/convex/notifications/catchUpFormat"
 import { resolveDeploymentContext } from "@/convex/deploymentContext"
 import { requireConvexEnv } from "@/convex/envTypes"
 import {
@@ -30,6 +36,9 @@ const DISCORD_MAX_ACTION_ROWS = 5
 const DISCORD_MAX_BUTTONS_PER_ROW = 5
 const discordIdResponse = z.object({ id: z.string().min(1) })
 const discordRateLimit = z.object({ retry_after: z.number().positive() })
+const MAX_CATCH_UP_RATE_LIMIT_RETRIES = 3
+// Longer waits are left to the next hourly run, so two never overlap.
+const MAX_CATCH_UP_RETRY_AFTER_MS = 10 * 60_000
 const DELETE_RETRY_DELAYS_MS = [5_000, 30_000, 300_000]
 
 function discordBotToken(): string {
@@ -46,6 +55,25 @@ function discordActionSecret(): string {
   )
 }
 
+/** A request Discord answered with an error status. */
+class DiscordRequestError extends Error {
+  /** How long Discord asked us to wait, when it is rate limiting. */
+  readonly retryAfterMs: number | null
+
+  constructor(message: string, retryAfterMs: number | null) {
+    super(message)
+    this.name = "DiscordRequestError"
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+async function discordRequestError(action: string, response: Response) {
+  return new DiscordRequestError(
+    `${action} failed (${String(response.status)}).`,
+    response.status === 429 ? await discordRetryAfterMs(response) : null
+  )
+}
+
 async function createDmChannel(discordUserId: string): Promise<string> {
   const response = await fetch(`${DISCORD_API}/users/@me/channels`, {
     method: "POST",
@@ -56,9 +84,7 @@ async function createDmChannel(discordUserId: string): Promise<string> {
     body: JSON.stringify({ recipient_id: discordUserId }),
   })
   if (!response.ok) {
-    throw new Error(
-      `Discord DM channel creation failed (${String(response.status)}).`
-    )
+    throw await discordRequestError("Discord DM channel creation", response)
   }
   const body = discordIdResponse.safeParse(await response.json())
   if (!body.success) {
@@ -219,17 +245,19 @@ async function sendDiscordMessage(
     }
   )
   if (!response.ok) {
-    throw new Error(`Discord message send failed (${String(response.status)}).`)
+    throw await discordRequestError("Discord message send", response)
   }
   return response
 }
 
+async function resolveChannelId(target: ResolvedNotificationDraft["target"]) {
+  return target.kind === "discordChannel"
+    ? target.channelId
+    : await createDmChannel(target.discordUserId)
+}
+
 async function sendDraft(draft: ResolvedNotificationDraft) {
-  const channelId =
-    draft.target.kind === "discordChannel"
-      ? draft.target.channelId
-      : await createDmChannel(draft.target.discordUserId)
-  return await sendDiscordMessage(channelId, draft)
+  return await sendDiscordMessage(await resolveChannelId(draft.target), draft)
 }
 
 async function recordOverdueSummary(
@@ -348,6 +376,17 @@ export const dispatchEvent = internalAction({
       internal.notifications.model.resolveEventDrafts,
       { event: args.event }
     )
+    // Reminders wait in `_fireReminder` instead, so they keep their buttons.
+    if (
+      args.event.kind !== "taskReminder" &&
+      drafts.length > 0 &&
+      (await ctx.runMutation(internal.notifications.catchUp.holdIfPaused, {
+        event: args.event,
+        drafts,
+      }))
+    ) {
+      return null
+    }
     let reminderSendError: string | null = null
     let reminderSendSucceeded = false
 
@@ -396,5 +435,73 @@ export const dispatchEvent = internalAction({
       )
     }
     return null
+  },
+})
+
+/**
+ * Sends one person or channel everything held for them. Messages are forgotten
+ * only once Discord has accepted them; whatever is left is tried again by the
+ * next hourly run.
+ */
+export const sendCatchUp = internalAction({
+  args: { targetKey: v.string(), attempt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { targetKey, attempt }) => {
+    let channelId: string | null = null
+    let continued = false
+
+    for (;;) {
+      const batch: FunctionReturnType<
+        typeof internal.notifications.catchUp.nextBatch
+      > = await ctx.runQuery(internal.notifications.catchUp.nextBatch, {
+        targetKey,
+      })
+      if (batch === null) return null
+      if (!batch.deliverable) {
+        console.warn("Dropping undeliverable Discord catch-up", targetKey)
+        await ctx.runMutation(internal.notifications.catchUp.forget, {
+          ids: batch.items.map((item) => item.id),
+        })
+        continue
+      }
+
+      const period = batch.pause === null ? null : pausePeriod(batch.pause)
+      for (const message of layoutCatchUp(batch.items)) {
+        try {
+          channelId ??= await resolveChannelId(batch.target)
+          await sendDiscordMessage(
+            channelId,
+            catchUpDraft(batch.target, message.description, {
+              period,
+              continued,
+            })
+          )
+        } catch (error) {
+          console.warn("Discord catch-up send failed", error)
+          const retryAfterMs =
+            error instanceof DiscordRequestError ? error.retryAfterMs : null
+          if (retryAfterMs === null) {
+            await ctx.runMutation(
+              internal.notifications.catchUp.recordFailure,
+              { ids: batch.items.map((item) => item.id) }
+            )
+          } else if (
+            attempt < MAX_CATCH_UP_RATE_LIMIT_RETRIES &&
+            retryAfterMs <= MAX_CATCH_UP_RETRY_AFTER_MS
+          ) {
+            await ctx.scheduler.runAfter(
+              retryAfterMs,
+              internal.notifications.dispatch.sendCatchUp,
+              { targetKey, attempt: attempt + 1 }
+            )
+          }
+          return null
+        }
+        await ctx.runMutation(internal.notifications.catchUp.forget, {
+          ids: message.items.map((item) => item.id),
+        })
+        continued = true
+      }
+    }
   },
 })

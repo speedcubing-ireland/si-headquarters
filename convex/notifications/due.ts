@@ -9,6 +9,7 @@ import {
   localToday,
   isConfiguredLocalTimeInWindow,
 } from "@/convex/notifications/localTime"
+import { isDiscordPaused } from "@/convex/notifications/pause"
 import { scheduleNotificationEvent } from "@/convex/notifications/events"
 import { discordOverdueSummaryMessageFields } from "@/convex/notifications/validators"
 import { isTerminalComplete } from "@/convex/tasks/status/rules"
@@ -142,6 +143,10 @@ async function scanDueSoonPage(
     )
     return
   }
+
+  // Due-soon messages are held for the catch-up. Overdue ones are left to the
+  // first scan after the pause, which reports whatever is still overdue.
+  if (await isDiscordPaused(ctx, nowMs)) return
 
   await scheduleSelectOverdueOwner(
     ctx,

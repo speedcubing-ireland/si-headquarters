@@ -1,5 +1,6 @@
 import { mutation, type QueryCtx } from "@/convex/_generated/server"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
+import { isDiscordPaused } from "@/convex/notifications/pause"
 import { scheduleNotificationEvent } from "@/convex/notifications/events"
 import { concreteAssigneeIds } from "@/convex/tasks/assignees"
 import { requireTaskReadAccess } from "@/convex/tasks/access"
@@ -49,6 +50,7 @@ export async function getNudgeEligibility(
 
 export const nudgeTask = mutation({
   args: { taskId: v.id("tasks") },
+  returns: v.object({ heldByPause: v.boolean() }),
   handler: async (ctx, { taskId }) => {
     const { principal, task } = await requireTaskReadAccess(ctx, taskId)
     const now = Date.now()
@@ -77,6 +79,6 @@ export const nudgeTask = mutation({
       actorId: principal.userId,
       recipientIds: recipients.map(({ assigneeId }) => assigneeId),
     })
-    return null
+    return { heldByPause: await isDiscordPaused(ctx) }
   },
 })

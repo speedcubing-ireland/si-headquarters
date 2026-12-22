@@ -4,6 +4,7 @@ import {
   type AdminSettingsFeature,
   enabledAdminSettingsFeatures,
 } from "@/features/admin/settings/availability"
+import { CATCH_UP_TIME } from "@/features/admin/settings/discord-pause"
 import {
   Definitions,
   HelpTopicLink,
@@ -46,6 +47,10 @@ const SETTINGS_CARDS: Record<
     term: "SI Achievements",
     description:
       "Where the badges link on competition tasks points. Leave it empty to hide the link.",
+  },
+  discord: {
+    term: "Discord pause",
+    description: `The first and last day of a break from Discord messages. HQ sends none during it and saves them instead. At ${CATCH_UP_TIME} on the first day back, each person and channel gets one catch-up with everything saved, and reminders people set on tasks arrive then too. Messages then carry on by themselves. Ending the pause early sends the catch-up within about an hour in the daytime, or the next morning. Emails are not paused.`,
   },
 }
 

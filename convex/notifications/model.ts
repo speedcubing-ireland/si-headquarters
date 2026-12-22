@@ -9,6 +9,7 @@ import {
   isChannelTarget,
   projectDraftShell,
   statusLabel,
+  targetKey,
   taskDraftShell,
   truncateDiscordPreview,
   userDisplayName,
@@ -117,12 +118,6 @@ function competitionUrl(competitionId: Id<"competitions">) {
 
 function projectUrl(projectId: Id<"projects">) {
   return mainSiteUrl(`/projects/${projectId}`)
-}
-
-function targetKey(target: ResolvedNotificationDraft["target"]) {
-  return target.kind === "discordUser"
-    ? `u:${target.discordUserId}`
-    : `c:${target.channelId}`
 }
 
 function dedupeDrafts(drafts: ResolvedNotificationDraft[]) {

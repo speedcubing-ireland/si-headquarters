@@ -74,8 +74,12 @@ export default function DynamicActionButton({
       onClick={() => {
         void (async () => {
           try {
-            await nudgeTask({ taskId: task._id })
-            toast.success("Nudge sent.")
+            const { heldByPause } = await nudgeTask({ taskId: task._id })
+            toast.success(
+              heldByPause
+                ? "Nudge saved. It will be delivered when the Discord pause ends."
+                : "Nudge sent."
+            )
           } catch (error) {
             toast.error(
               error instanceof Error ? error.message : "Could not send nudge."

@@ -11,6 +11,13 @@ crons.cron(
 )
 
 crons.cron(
+  "discord pause catch-up hourly",
+  "0 * * * *",
+  internal.notifications.catchUp.queueCatchUps,
+  {}
+)
+
+crons.cron(
   "service oauth attempt sweep hourly",
   "20 * * * *",
   internal.integrations.serviceAccountConnect.purgeExpiredAttempts,
