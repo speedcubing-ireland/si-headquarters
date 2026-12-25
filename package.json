@@ -33,7 +33,7 @@
     "@auth/core": "0.41.3",
     "@base-ui/react": "^1.10.0",
     "@chenglou/pretext": "^1.0.0",
-    "@convex-dev/auth": "^0.0.100",
+    "@convex-dev/auth": "^2.1.0",
     "@convex-dev/better-auth": "^0.13.1",
     "@convex-dev/resend": "^0.2.10",
     "@convex/reactions": "https://pkg.pr.new/convex/reactions/@convex/reactions@2914a6493eb2dd6161f455eea2a6714c3a993c97",
