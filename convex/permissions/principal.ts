@@ -42,6 +42,7 @@ const TEAM_GRANTS: Partial<Record<TeamName, readonly Permission[]>> = {
     { action: "read", subject: "User" },
     { action: "access", subject: "Wca2fa" },
     { action: "access", subject: "EventsDashboard" },
+    { action: "access", subject: "RefundsDashboard" },
   ],
   [TEAM_NAMES.DELEGATES]: [
     { action: "access", subject: "Wca2fa" },
@@ -283,7 +284,7 @@ export async function requireRefundsAccess(ctx: AuthCtx): Promise<Id<"users">> {
     "access",
     "RefundsDashboard",
     undefined,
-    "Directors or Delegates only."
+    "Directors, Delegates, or Competitions Team members only."
   )
   return principal.userId
 }

@@ -39,8 +39,8 @@ export const notificationTarget = v.union(
 )
 
 function notificationActionWithIds<
-  TaskId extends Validator<string, "required">,
-  ReminderId extends Validator<string, "required">,
+  TaskId extends Validator<string>,
+  ReminderId extends Validator<string>,
 >(taskId: TaskId, reminderId: ReminderId) {
   return v.union(
     v.object({ kind: v.literal("claimTask"), taskId }),

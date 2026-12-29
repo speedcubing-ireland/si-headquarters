@@ -13,30 +13,33 @@ import schema from "@/convex/schema"
 import { modules } from "@/convex/test.setup"
 
 describe("refunds security", () => {
-  test("delegates can list volunteers", async () => {
-    const t = convexTest(schema, modules)
-    const delegateId = await t.run(async (ctx) => {
-      const userId = await insertTestUser(ctx, "Delegate User")
-      await addUserToTeam(ctx, userId, TEAM_NAMES.DELEGATES)
-      return userId
-    })
-    await t.run(async (ctx) => {
-      await ctx.db.insert("refundVolunteers", {
-        name: "Refund Volunteer",
-        wcaId: "2024TEST01",
-        transferToWcaIds: [],
-        archived: false,
+  test.each([TEAM_NAMES.DELEGATES, TEAM_NAMES.COMPETITIONS])(
+    "%s members can list refund volunteers",
+    async (teamName) => {
+      const t = convexTest(schema, modules)
+      const memberId = await t.run(async (ctx) => {
+        const userId = await insertTestUser(ctx, "Team Member")
+        await addUserToTeam(ctx, userId, teamName)
+        return userId
       })
-    })
+      await t.run(async (ctx) => {
+        await ctx.db.insert("refundVolunteers", {
+          name: "Refund Volunteer",
+          wcaId: "2024TEST01",
+          transferToWcaIds: [],
+          archived: false,
+        })
+      })
 
-    const delegate = t.withIdentity({ subject: delegateId })
-    const volunteers = await delegate.query(
-      api.plugins.refunds.api.listVolunteers,
-      {}
-    )
-    expect(volunteers.length).toBe(1)
-    expect(volunteers[0]?.name).toBe("Refund Volunteer")
-  })
+      const member = t.withIdentity({ subject: memberId })
+      const volunteers = await member.query(
+        api.plugins.refunds.api.listVolunteers,
+        {}
+      )
+      expect(volunteers.length).toBe(1)
+      expect(volunteers[0]?.name).toBe("Refund Volunteer")
+    }
+  )
 
   test("volunteers cannot list volunteers", async () => {
     const t = convexTest(schema, modules)

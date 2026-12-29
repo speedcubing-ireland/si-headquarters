@@ -11,7 +11,7 @@ function RefundsRoute() {
     <AbilityRouteGuard
       action="access"
       subject="RefundsDashboard"
-      deniedMessage="Directors or Delegates only."
+      deniedMessage="Directors, Delegates, or Competitions Team access is required."
     >
       <RefundsDashboard />
     </AbilityRouteGuard>

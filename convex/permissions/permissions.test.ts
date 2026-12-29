@@ -70,7 +70,11 @@ describe("permissions", () => {
       ])
     )
     expect(competitions?.permissions.map(permissionKey)).toEqual(
-      expect.arrayContaining(["manage:Competition", "read:User"])
+      expect.arrayContaining([
+        "manage:Competition",
+        "read:User",
+        "access:RefundsDashboard",
+      ])
     )
     expect(finance?.permissions.map(permissionKey)).toEqual([
       "access:SponsorPortalAdmin",
