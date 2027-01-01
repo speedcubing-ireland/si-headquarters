@@ -83,7 +83,7 @@
     "@convex-dev/eslint-plugin": "^6.0.1",
     "@edge-runtime/vm": "^5.0.0",
     "@hey-api/openapi-ts": "^0.99.0",
-    "@react-email/ui": "6.11.21",
+    "@react-email/ui": "6.11.23",
     "@tailwindcss/typography": "^0.5.20",
     "@tanstack/router-plugin": "^1.170.1",
     "@types/bun": "^1.5.0",
