@@ -128,6 +128,7 @@ async function runCatchUps(t: Harness) {
 }
 
 interface SentMessage {
+  content?: string
   embeds: { title: string; description?: string }[]
 }
 
@@ -240,6 +241,11 @@ describe("holding messages", () => {
       { kind: "updatePublished", object, updateId, actorId: ann },
       { kind: "sponsorSet", competitionId, actorId: ann, sponsorName: "Cubes" },
       {
+        kind: "sponsorshipAuctionClosed",
+        competitionId,
+        sponsorName: "KewbzIE",
+      },
+      {
         kind: "commentAdded",
         target: { type: "tasks", id: taskId },
         actorId: bob,
@@ -262,6 +268,39 @@ describe("holding messages", () => {
         event.kind
       ).toEqual(drafts.map((draft) => draft.target))
     }
+  })
+})
+
+describe("plain-text messages", () => {
+  const closed = (competitionId: Id<"competitions">): NotificationEvent => ({
+    kind: "sponsorshipAuctionClosed",
+    competitionId,
+    sponsorName: "KewbzIE",
+  })
+
+  test("are sent as content without embeds", async () => {
+    const { t, competitionId } = await setup(FIRST_MORNING)
+    const { posts } = spyOnDiscord()
+
+    await dispatch(t, closed(competitionId))
+
+    expect(posts()).toEqual([
+      expect.objectContaining({ content: "KewbzIE sponsor", embeds: [] }),
+    ])
+  })
+
+  test("keep their wording in the catch-up", async () => {
+    const { t, competitionId } = await setup()
+    await dispatch(t, closed(competitionId))
+
+    vi.setSystemTime(FIRST_MORNING)
+    const { posts } = spyOnDiscord()
+    await runCatchUps(t)
+
+    expect(posts()).toHaveLength(1)
+    const description = posts()[0].embeds[0].description
+    expect(description).toContain("Sponsorship: KewbzIE sponsor")
+    expect(description).toContain(`/competitions/${competitionId}`)
   })
 })
 

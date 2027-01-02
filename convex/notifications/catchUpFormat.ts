@@ -84,13 +84,13 @@ export function summariseDraft(
     label,
     subject,
     detail: truncateDiscordPreview(
-      parts
+      [draft.plainText?.content ?? "", ...parts]
         .map((part) => part.replace(/\s+/g, " ").trim())
         .filter((part) => part !== "")
         .join(" · "),
       DETAIL_LIMIT
     ),
-    url: embed?.url ?? mainSiteUrl("/"),
+    url: draft.plainText?.url ?? embed?.url ?? mainSiteUrl("/"),
   }
 }
 

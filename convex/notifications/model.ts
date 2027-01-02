@@ -386,6 +386,7 @@ function actorSuppressionId(event: NotificationEvent): Id<"users"> | null {
     case "ownerOverdueSummary":
     case "taskReminder":
     case "taskNudge":
+    case "sponsorshipAuctionClosed":
       return null
   }
 }
@@ -1131,6 +1132,31 @@ async function buildSponsorSetDrafts(
   })
 }
 
+async function buildSponsorshipAuctionClosedDrafts(
+  ctx: ReadCtx,
+  event: Extract<NotificationEvent, { kind: "sponsorshipAuctionClosed" }>
+): Promise<NotificationDraft[]> {
+  const [competition, targets] = await Promise.all([
+    ctx.db.get("competitions", event.competitionId),
+    competitionChannelTarget(ctx, event.competitionId),
+  ])
+  if (competition === null) return []
+  const plainText = {
+    content:
+      event.sponsorName === null
+        ? "Sponsorship auction completed with no sponsor :-("
+        : `${event.sponsorName} sponsor`,
+    url: competitionUrl(event.competitionId),
+  }
+  return targets.map((target) => ({
+    target,
+    fallbackText: `Sponsorship: ${competition.name}`,
+    embeds: [],
+    buttons: [],
+    plainText,
+  }))
+}
+
 async function buildCommentDrafts(
   ctx: ReadCtx,
   event: Extract<NotificationEvent, { kind: "commentAdded" }>
@@ -1223,6 +1249,8 @@ async function buildEventDrafts(
       return await buildUpdatePublishedDrafts(ctx, event)
     case "sponsorSet":
       return await buildSponsorSetDrafts(ctx, event)
+    case "sponsorshipAuctionClosed":
+      return await buildSponsorshipAuctionClosedDrafts(ctx, event)
     case "commentAdded":
       return await buildCommentDrafts(ctx, event)
   }

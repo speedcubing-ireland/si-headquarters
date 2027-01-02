@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { convexTest } from "convex-test"
+import { convexTest, type TestConvex } from "convex-test"
 import { describe, expect, test } from "vitest"
 import { internal } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -1399,6 +1399,87 @@ describe("status and review notifications", () => {
           kind: "taskApprovalOverridden",
           taskId,
           actorId,
+        },
+      }
+    )
+
+    expect(drafts).toHaveLength(0)
+  })
+})
+
+describe("sponsorship auction result", () => {
+  async function seedCompetition(
+    t: TestConvex<typeof schema>,
+    options: { linkChannel: boolean }
+  ) {
+    return await t.run(async (ctx) => {
+      const { competitionId } = await seedTaskInCompetition(ctx)
+      const followerId = await insertLinkedUser(ctx, "Follower", "follower")
+      await ctx.db.insert("subscriptions", {
+        userId: followerId,
+        object: { type: "competitions", id: competitionId },
+      })
+      if (options.linkChannel) {
+        await ctx.db.insert("objectLinkedResources", {
+          object: { type: "competitions", id: competitionId },
+          resourceType: "discordChannel",
+          resourceKey: "default",
+          data: {
+            resourceType: "discordChannel",
+            channelId: "comp-channel-1",
+            channelName: "spring-open",
+            guildId: "guild-1",
+          },
+        })
+      }
+      return competitionId
+    })
+  }
+
+  test.each([
+    { sponsorName: "KewbzIE", content: "KewbzIE sponsor" },
+    {
+      sponsorName: null,
+      content: "Sponsorship auction completed with no sponsor :-(",
+    },
+  ])(
+    "posts “$content” to the channel only",
+    async ({ sponsorName, content }) => {
+      const t = convexTest(schema, modules)
+      const competitionId = await seedCompetition(t, { linkChannel: true })
+
+      const drafts = await t.query(
+        internal.notifications.model.resolveEventDrafts,
+        {
+          event: {
+            kind: "sponsorshipAuctionClosed",
+            competitionId,
+            sponsorName,
+          },
+        }
+      )
+
+      expect(drafts).toHaveLength(1)
+      expect(drafts[0]).toMatchObject({
+        target: { kind: "discordChannel", channelId: "comp-channel-1" },
+        embeds: [],
+        buttons: [],
+      })
+      expect(drafts[0]?.plainText?.content).toBe(content)
+    }
+  )
+
+  test("produces no draft when no channel is linked", async () => {
+    const t = convexTest(schema, modules)
+    const competitionId = await seedCompetition(t, { linkChannel: false })
+
+    const drafts = await t.query(
+      internal.notifications.model.resolveEventDrafts,
+      {
+        event: {
+          kind: "sponsorshipAuctionClosed",
+          competitionId,
+          sponsorName: "KewbzIE",
         },
       }
     )

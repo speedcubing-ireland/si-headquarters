@@ -4,6 +4,7 @@ import { internalMutation, mutation } from "@/convex/_generated/server"
 import type { Doc } from "@/convex/_generated/dataModel"
 import type { MutationCtx } from "@/convex/_generated/server"
 import { internal } from "@/convex/_generated/api"
+import { scheduleNotificationEvent } from "@/convex/notifications/events"
 import { requireSponsorPortalAdmin } from "@/convex/permissions/principal"
 import { resolveAuctionOutcome } from "../../lib/auctionState"
 import { resolveAuctionStartTargetState } from "../../lib/lifecycle"
@@ -123,6 +124,27 @@ async function assertAuctionStartReadiness(
   return buildReadinessSnapshot(competition)
 }
 
+/** Tells the competition's Discord channel who won its sponsorship. */
+async function announceAuctionResult(
+  ctx: MutationCtx,
+  auction: Doc<"sponsorshipAuctions">
+): Promise<void> {
+  const subject = resolveAuctionSubject(auction)
+  if (subject.kind !== "hq_competition") return
+  let sponsorName: string | null = null
+  if (auction.winnerSponsorId !== undefined) {
+    const sponsor = await ctx.db.get("sponsors", auction.winnerSponsorId)
+    // Saying there was no sponsor would be wrong.
+    if (sponsor === null) return
+    sponsorName = sponsor.name
+  }
+  await scheduleNotificationEvent(ctx, {
+    kind: "sponsorshipAuctionClosed",
+    competitionId: subject.competitionId,
+    sponsorName,
+  })
+}
+
 export async function closeAuctionInternal(
   ctx: MutationCtx,
   auction: Doc<"sponsorshipAuctions">
@@ -164,6 +186,10 @@ export async function closeAuctionInternal(
   const closedAuction = await ctx.db.get("sponsorshipAuctions", auction._id)
   if (closedAuction) {
     await sendAuctionClosureEmails(ctx, closedAuction)
+    // An auction closed before bidding opened never happened.
+    if (auction.state === "active") {
+      await announceAuctionResult(ctx, closedAuction)
+    }
   }
 }
 

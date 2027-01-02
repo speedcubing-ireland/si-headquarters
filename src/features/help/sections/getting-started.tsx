@@ -261,6 +261,9 @@ export function WorkingOnATask() {
           you change the due date by hand, it is left alone from then on.
           Closing the auction does not change the task's status — mark the steps
           done yourself once the sponsor is confirmed.
+          {isFeatureEnabled("discord")
+            ? " When bidding ends, the result is posted to the competition's Discord channel, if one is linked."
+            : null}
         </Note>
       ) : null}
       <p>

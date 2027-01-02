@@ -68,6 +68,7 @@ function attentionUserIds(event: NotificationEvent): "all" | Id<"users">[] {
     case "wcaLinkBroken":
     case "updatePublished":
     case "sponsorSet":
+    case "sponsorshipAuctionClosed":
       return []
   }
 }

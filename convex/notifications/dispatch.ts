@@ -182,6 +182,7 @@ async function toDiscordPayload(
   )
 
   return {
+    content: draft.plainText?.content,
     embeds,
     components,
     allowed_mentions: { parse: [] },

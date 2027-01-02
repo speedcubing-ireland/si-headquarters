@@ -170,6 +170,12 @@ export const notificationEvent = v.union(
     sponsorName: v.union(v.string(), v.null()),
   }),
   v.object({
+    kind: v.literal("sponsorshipAuctionClosed"),
+    competitionId: v.id("competitions"),
+    /** Null when the auction closed without a winner. */
+    sponsorName: v.union(v.string(), v.null()),
+  }),
+  v.object({
     kind: v.literal("commentAdded"),
     target: commentTargetRef,
     actorId: v.id("users"),
@@ -226,12 +232,20 @@ export const notificationEmbed = v.object({
   imageAttachment: v.optional(v.string()),
 })
 
+/** A message sent as ordinary text rather than an embed. */
+export const notificationPlainText = v.object({
+  content: v.string(),
+  /** Where the catch-up links if Discord was paused. Not sent otherwise. */
+  url: v.string(),
+})
+
 export const notificationDraft = v.object({
   target: notificationTarget,
   fallbackText: v.string(),
   embeds: v.array(notificationEmbed),
   buttons: v.array(notificationButton),
   attachments: v.optional(v.array(notificationAttachmentRequest)),
+  plainText: v.optional(notificationPlainText),
 })
 
 export const resolvedNotificationTarget = v.union(
@@ -251,6 +265,7 @@ export const resolvedNotificationDraft = v.object({
   embeds: v.array(notificationEmbed),
   buttons: v.array(notificationButton),
   attachments: v.optional(v.array(notificationAttachmentRequest)),
+  plainText: v.optional(notificationPlainText),
 })
 
 /** A message that was not sent because Discord was paused. */
